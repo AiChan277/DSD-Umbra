@@ -33,6 +33,16 @@ $failed = 0
 foreach ($d in $docs) {
     if ($Id.Count -gt 0 -and $Id -notcontains $d.id) { continue }
     $dest = Join-Path $OutDir $d.file
+    if (($Force -or -not (Test-Path $dest)) -and $d.local) {
+        $src = $d.local -replace '\\\\', '\'
+        if (-not (Test-Path $src)) {
+            Write-Warning "$($d.id): local file not found: $src (install DaVinci Resolve there or skip this id)"
+            $failed++
+            continue
+        }
+        Write-Host "copy $($d.id): $src"
+        Copy-Item -LiteralPath $src -Destination $dest -Force
+    }
     if ($Force -or -not (Test-Path $dest)) {
         Write-Host "download $($d.id): $($d.url)"
         try {

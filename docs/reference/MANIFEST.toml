@@ -10,6 +10,16 @@
 # same commit that first cites the document.
 
 [[doc]]
+id = "RM21"
+title = "DaVinci Resolve 21.1 Reference Manual (installed copy, 4 351 pages)"
+publisher = "Blackmagic Design"
+url = ""
+local = "D:\\BlackMagicDesign\\Documents\\DaVinci Resolve.pdf"
+file = "DaVinci_Resolve_21.1_Reference_Manual.pdf"
+sha256 = "5dad6e417159ade62b69e9c38295b80cac3f33a7381b6d29c21fba0e47fe4224"
+used_by = ["REFERENCES §1.2", "PAR tasks", "SPEC_STUDIO_FEATURES (features new in 21)"]
+
+[[doc]]
 id = "DWG-DI"
 title = "DaVinci Resolve 17 Wide Gamut Intermediate (information note)"
 publisher = "Blackmagic Design"

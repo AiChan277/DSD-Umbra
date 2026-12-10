@@ -71,6 +71,7 @@ make every claim of "done" checkable by a command.
 | R-16 | **Hardware first, with a software twin**: decode and encode run on the GPU video engine wherever the probe says it can (HR-13, ADR-0007); every hardware path has a software twin and a parity test; fallbacks are visible, never a silent codec change. `unsafe` only in `umbra-gpu/src/interop/` with `SAFETY:` comments. |
 | R-17 | **Memory budgets**: allocate GPU memory only through the labelled pools, respect ARCHITECTURE 9.3 and rules ME-1 to ME-11; long-lived frames are `Rgba16Float` or compressed, never `Rgba32Float`; out-of-memory must degrade (tile, lower playback resolution), never crash. |
 | R-18 | **Studio scope and licences**: every Studio feature of UMBRA-SPEC-STUDIO is implemented or listed as licence-gated in STATUS; never imitate a proprietary technology (Dolby, Auro, EasyDCP, Blackmagic RAW) without the Licensor's licence. Neural models are admitted only when code and weights allow commercial redistribution (ADR-0008); weights are never committed. |
+| R-19 | **DaVinci Resolve installation is clean-room only**: `D:\BlackMagicDesign` (Resolve 21.1.1) may be used, observed, measured and scripted through its documented API, and its manual and Developer READMEs may be read (REFERENCES 1.2). Never disassemble, decompile, debug, hook or extract anything from it, never copy any of its files into the repository; its EULA forbids this, also for automated agents. |
 
 ## 3. Definition of done for a task
 

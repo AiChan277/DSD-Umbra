@@ -48,6 +48,56 @@ p.3568 to 3569, Deliver p.4023 to 4024, image processing order p.3168 to 3169) i
 `docs/reference/_external/ui/`. They are the layout reference for M1-09 to M1-12 and for
 `docs/design/ui-mockup-resolve-style.html`; they are never committed or redistributed.
 
+### 1.2 Installed DaVinci Resolve 21.1.1 (clean-room study, normative)
+
+The Licensor's machine has DaVinci Resolve 21.1.1.10 installed:
+
+| Item | Path |
+|---|---|
+| Program | `D:\BlackMagicDesign\` (`Resolve.exe`, `fuscript.exe`, DLLs, `Fusion\`, `Plugins\`) |
+| Reference manual [RM21] (4 351 pages) | `D:\BlackMagicDesign\Documents\DaVinci Resolve.pdf`, copied by `tools/fetch_references.ps1 -Id RM21` into `_external/` |
+| Licence (EULA) and third-party licence list | `D:\BlackMagicDesign\Documents\License.html`, `Third Party Licenses.rtf` |
+| Developer SDK [DEV] | `C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\` (`Scripting\README.md`, `DaVinciCTL\README.txt`, `OpenFX\README.txt`, `CodecPlugin\README.txt`, `Workflow Integrations\README.txt`, `LUT\README.txt`, `Fusion Fuse\Fusion Fuse SDK.pdf`) |
+
+Clause 8(a) of the EULA forbids users to "reverse engineer, decompile, disassemble, or create
+derivative works" of the Software, and forbids using or enabling an "Automated Controller" to do so,
+which includes an AI coding agent. Umbra therefore uses the installation **only as a black box and
+through its published interfaces**. This also keeps the public repository free of Blackmagic code
+and assets.
+
+Allowed:
+
+| Activity | How | What may enter the repository |
+|---|---|---|
+| Read the manual and the Developer READMEs | cite `[RM21 p.N]`, `[DEV Scripting/README.md]` | specs in our own words, quotations of at most 15 words |
+| Use the GUI and observe | layouts, menus, shortcuts, defaults, panel behaviour, timings; screenshots of the running app go to `docs/reference/_external/ui-r21/` | descriptions and measurements in specs (R-05); never the screenshots |
+| Drive Resolve through its documented scripting API | `fuscript.exe` or Python with the `DaVinciResolveScript` module per `[DEV Scripting/README.md]`; external scripting needs Preferences > System > General > External scripting using = Local (Studio), otherwise use Workspace > Console | PAR scripts written by us (they contain no Blackmagic code) under `tools/par/`; results as numbers and hashes |
+| Black-box measurement | feed generated test media (ramps, charts, `testsrc2`) through one control at a time, render, compare or fit the response (Lift/Gamma/Gain, Offset, curves, blend modes, scopes, retime, NR strength) | PAR items with measured tolerances; the fitted maths documented in the spec; reference renders stay in `docs/reference/_external/par/` |
+| Interchange test cases | export our own test timelines from Resolve to open formats (FCPXML, EDL, AAF, OTIO, ALE) | small exported files of our own content as test fixtures, after review |
+| Compatibility with published plugin interfaces | write original DCTL, OpenFX, Fuse and codec-plugin test files against the documented interfaces (OpenFX headers from the upstream BSD project, not from the install) | our own test files only |
+| Learn which open-source libraries Resolve uses | read `Third Party Licenses.rtf` | then take those libraries from their upstream projects under their own licences |
+
+Forbidden (no exceptions, also not "just to look"):
+
+* disassembling, decompiling or debugging any `.exe` or `.dll` of the installation (Ghidra, IDA,
+  Binary Ninja, x64dbg, dnSpy, `dumpbin /disasm`), API hooking, DLL injection, memory dumps, tracing
+  its GPU command streams to recover shaders;
+* extracting resources: icons, images, QML, shaders, fonts, translations, presets, LUTs, UI strings in
+  bulk, or the private resource files (`CrmRsc*.bin`, `AfResources\`);
+* reverse engineering undocumented formats (`.drp`, `.drx`, `.dra`, the project database); interchange
+  uses documented formats only, and a native-format importer needs an ADR and the Licensor's legal
+  review first;
+* copying any file from `D:\BlackMagicDesign\` or the Developer folder into the repository (including
+  the sample `.dctl` files, ACES DCTLs, LUTs, OpenFX samples and `DaVinciResolveScript.pyi`);
+* loading Blackmagic's or bundled third-party DLLs from Umbra (`BlackmagicRawAPI.dll`,
+  `ArriImageSdk*.dll`, `DNxSDK*.dll`, `DolbyAtmosBridge.dll`, `DirectML.dll` from that folder);
+* touching activation or licensing, inspecting network traffic, circumventing any protection,
+  modifying the installation.
+
+Workflow: observation first goes into the spec as a PAR item or a behaviour description (R-05), then
+the code implements the spec. A behaviour that can only be learned by a forbidden method is recorded
+as an open PAR question for the Licensor instead.
+
 ## 2. Reuse policy (normative)
 
 1. **Permissive code** (MIT, Apache-2.0, BSD-2/3-Clause, Zlib, ISC, CC0, MPL-2.0 file-level) MAY be

@@ -6,14 +6,16 @@
 | Version | 1.1 |
 | Date | 2026-12-11 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Rules | `AGENTS.md` (R-01 to R-18). A box is checked only when the task's acceptance check and `.\tools\ci.ps1` pass. |
+| Rules | `AGENTS.md` (R-01 to R-19). A box is checked only when the task's acceptance check and `.\tools\ci.ps1` pass. |
 
 Conventions:
 
 * Task id `M<milestone>-<nn>`; commit messages start with the id (R-06).
 * "Spec" names the normative sections; "Accept" is the task's own check, run in addition to the full
   gate. Tolerances are ARCHITECTURE section 11.3 unless the task states otherwise.
-* PAR tasks compare against DaVinci Resolve 20 on the Licensor's machine; reference frames and exports
+* PAR tasks compare against DaVinci Resolve on the Licensor's machine (Resolve 21.1.1 installed at
+  `D:\BlackMagicDesign`, used clean-room only per REFERENCES 1.2 and R-19: GUI, black-box
+  measurement and the documented scripting API, never disassembly); reference frames and exports
   stay outside the repository, with hashes in `docs/reference/MANIFEST.toml`.
 * Each milestone ends with a **Verification Gate**: run every command, in order, from a clean
   `cargo clean` build; every pass criterion must hold; then write `docs/phases/M<n>-report.md`.

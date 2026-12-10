@@ -245,7 +245,7 @@ from a typical GitHub repository:
 2. **Wait for written approval.** Unapproved pull requests may be closed without review.
 3. Once approved, you may modify a private working copy only to prepare that contribution, and
    submit it to this repository. You may not publish the modified copy anywhere else.
-4. Follow [`AGENTS.md`](AGENTS.md) rules R-01 to R-18 and run `tools\ci.ps1`.
+4. Follow [`AGENTS.md`](AGENTS.md) rules R-01 to R-19 and run `tools\ci.ps1`.
 
 By submitting a contribution you agree to the contribution terms in [`LICENSE`](LICENSE) §5.
 

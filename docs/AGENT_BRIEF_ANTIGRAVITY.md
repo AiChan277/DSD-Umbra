@@ -14,27 +14,70 @@
 
 ## 0. The message to paste into Antigravity
 
-> You are the implementation agent for DSD Umbra, a 1:1 DaVinci Resolve Studio-class post-production
-> suite (Media, Edit, Stage, Color, Audio, Deliver) written in Rust with C++20 and WGSL, in the
-> repository `https://github.com/AiChan277/DSD-Umbra` (local clone `D:\Project\DSD-Umbra`).
->
-> 1. Read `docs/AGENT_BRIEF_ANTIGRAVITY.md` completely, then `AGENTS.md`, `TASKS.md`,
->    `docs/ARCHITECTURE.md`, `docs/STATUS.md`. The specs are normative; do not invent behaviour.
-> 2. Set up the environment of brief section 5 and run `.\tools\ci.ps1`. It must print
->    `ALL GATES PASSED` before you change anything.
-> 3. Work through `TASKS.md` in order, starting at the first unchecked task (M1-07). One task id per
->    commit; every gate green before every commit; tick a box only when its Accept check and the
->    gate pass on this machine.
-> 4. The app must run on NVIDIA, AMD and Intel GPUs (ADR-0006), decode and encode on the GPU video
->    engines wherever possible with a software twin (ADR-0007), stay within the memory budgets
->    (ARCHITECTURE 9.3 to 9.5), and reach every DaVinci Resolve Studio feature listed in
->    `docs/SPEC_STUDIO_FEATURES.md` (M8, M9).
-> 5. Never fake a result, never weaken a gate, never copy GPL code, never add emoji. When blocked,
->    follow AGENTS.md section 5 and ask the Licensor.
-> 6. At the end of each milestone write `docs/phases/M<n>-report.md`, update `docs/STATUS.md`, and stop
->    for the Licensor's review before starting the next milestone.
+Copy everything inside the block below into Antigravity as the first message.
 
----
+```text
+You are the implementation agent for DSD Umbra: a DaVinci Resolve Studio-class post-production
+suite (pages Media, Edit, Stage, Color, Audio, Deliver) in Rust, C++20 and WGSL.
+Repository: D:\Project\DSD-Umbra (remote https://github.com/AiChan277/DSD-Umbra, branch main).
+
+START
+1. Read, in this order: docs/AGENT_BRIEF_ANTIGRAVITY.md (all of it), AGENTS.md, TASKS.md,
+   docs/ARCHITECTURE.md, docs/STATUS.md, docs/REFERENCES.md. The specs in docs/ are normative:
+   implement what they say, do not invent behaviour; if something is missing, add it to the spec
+   first (R-05).
+2. Set up the environment of brief section 5 (Rust from rust-toolchain.toml, VS 2022 Build Tools
+   with C++ at D:\VS2022\BuildTools, CMake, Python, vcpkg with VCPKG_ROOT for milestone M2).
+   Use Windows PowerShell, not Git Bash, for the native build.
+3. Run .\tools\fetch_references.ps1 (copies the Resolve 21.1 manual from the local install and
+   downloads the other manuals into the gitignored docs\reference\_external\).
+4. Run .\tools\ci.ps1. It must print ALL GATES PASSED before you change anything.
+5. Start at the first unchecked task in TASKS.md (M1-07) and continue strictly in order.
+
+HOW TO WORK
+- One task id per commit, message "M1-07: <what>" with a body listing the commands you ran and
+  their results. Every gate green before every commit (.\tools\ci.ps1). Tick a task box only when
+  its Accept check and the gate pass on this machine.
+- No fake implementations, no todo!/unimplemented!, no weakened tests or tolerances, no
+  re-blessed golden images without a root cause, no emoji anywhere, no secrets.
+- Dependencies only from docs/dependencies_allowlist.toml. Never copy GPL code (ADR-0005).
+- At the end of each milestone run its Verification Gate, write docs/phases/M<n>-report.md,
+  update docs/STATUS.md, push, and stop for my review before the next milestone.
+- When blocked (missing hardware, unclear spec, licence question): stop and ask me with options
+  and your recommendation (AGENTS.md section 5).
+
+PRODUCT REQUIREMENTS YOU MUST HOLD THROUGHOUT
+- Every DaVinci Resolve Studio feature in docs/SPEC_STUDIO_FEATURES.md (milestones M8, M9).
+- NVIDIA, AMD and Intel GPUs, DX12 and Vulkan (ADR-0006, rules GV-1..GV-10). Test every GPU task
+  on the NVIDIA and Intel GPUs of this laptop and on WARP; there is no AMD GPU yet, so mark AMD
+  rows "pending hardware" and tell me.
+- Hardware decode and encode first, zero-copy, with a software twin (ADR-0007, EMAD 7.6).
+- Memory efficiency: budgets and rules ME-1..ME-11 (ARCHITECTURE 9.3 to 9.5).
+
+SOURCES YOU MAY USE
+- FilmCraft (MIT OR Apache-2.0): clone https://github.com/storytold/filmcraft into
+  D:\Project\_ext\filmcraft (outside this repository) and adapt modules per REFERENCES 3.1.1,
+  with attribution headers and THIRD_PARTY_NOTICES.md. Do not take its UI, brand, icons or fonts.
+- DaVinci Resolve 21.1.1 is installed at D:\BlackMagicDesign. Use it to learn the behaviour we
+  need, clean-room only (REFERENCES 1.2, rule R-19):
+    * read its manual (docs\reference\_external\DaVinci_Resolve_21.1_Reference_Manual.pdf, cite
+      [RM21 p.N]) and the Developer READMEs in
+      C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\;
+    * run Resolve, observe and measure the GUI and its results with our own generated test media;
+    * automate parity tests through its documented scripting API (fuscript.exe or Python
+      DaVinciResolveScript); keep renders and screenshots in docs\reference\_external\;
+    * write what you learn into the specs in your own words, then implement the spec.
+  Its licence forbids reverse engineering, decompiling and disassembling, explicitly also by an
+  automated agent. So never disassemble, decompile, debug, hook or inject into its binaries, never
+  extract icons, shaders, QML, LUTs, presets or other resources, never reverse its .drp/.drx or
+  database formats, never copy any file from D:\BlackMagicDesign or the Developer folder into the
+  repository, never load its DLLs, never touch its activation. If a behaviour can only be learned
+  that way, record it as an open PAR question for me instead.
+- Online sources: brief section 11 and REFERENCES sections 3.4 and 3.5.
+
+Begin now with steps 1 to 4, report the gate result and the environment you found, then
+implement M1-07.
+```
 
 ## 1. Mission and what "finished" means
 
@@ -64,7 +107,7 @@ Gate passes on the vendor matrix** (NVIDIA, AMD, Intel; DX12 and Vulkan; WARP in
 ## 3. Read order
 
 1. This brief.
-2. `AGENTS.md` (rules R-01 to R-18, definition of done, when blocked).
+2. `AGENTS.md` (rules R-01 to R-19, definition of done, when blocked).
 3. `TASKS.md` (the plan; each task names its spec sections and its Accept check).
 4. `docs/ARCHITECTURE.md` (threads, GPU, vendor rules GV-1 to GV-10, memory rules ME-1 to ME-11,
    hard rules HR-01 to HR-15).
@@ -279,7 +322,24 @@ EG20 editor's guide, DaVinci Wide Gamut white paper). Cite pages as `[RM18 p.N]`
 renders: `python -I tools/render_reference_pages.py` writes PNGs of key manual pages into
 `docs/reference/_external/ui/`.
 
-## 12. Commits, reports, and when to stop
+## 12. Using the installed DaVinci Resolve (REFERENCES 1.2, R-19)
+
+DaVinci Resolve 21.1.1 at `D:\BlackMagicDesign` is the parity target you can run. Use it the way an
+expert user and a test engineer would, never the way a reverse engineer would:
+
+1. **Learn**: the manual [RM21] and the Developer READMEs (scripting API, DCTL, OpenFX, codec
+   plugins, workflow integrations, LUT formats, Fuse SDK) describe behaviour and public interfaces.
+2. **Observe**: open the pages, panels, menus and dialogs; note layouts, defaults, shortcuts and
+   behaviour in the spec in your own words. Screenshots stay in `docs/reference/_external/ui-r21/`.
+3. **Measure**: build small projects from generated test media, change one control, render, and
+   compare or fit the response; record the result as a PAR item with tolerance.
+4. **Automate**: PAR scripts under `tools/par/` use the documented `DaVinciResolveScript` API to
+   create projects, apply settings, render and export, so a PAR run is repeatable.
+5. **Stay clean**: nothing from the installation enters the repository; no disassembly, debugging,
+   hooking or resource extraction; no undocumented formats. The EULA forbids it, including for
+   automated agents, and the repository is public.
+
+## 13. Commits, reports, and when to stop
 
 * One task id per commit, message `M2-12: zero-copy D3D12 decode interop` plus a body with what was
   verified (commands and numbers). End every commit message with the co-author line the Licensor
