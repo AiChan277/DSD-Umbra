@@ -96,6 +96,47 @@ Licences as published by each project at the time of writing; re-check before ad
 | OpenH264, SVT-AV1 | BSD-2-Clause, BSD-3-Clause-Clear | software encode fallbacks through FFmpeg |
 | Tracy profiler | BSD-3-Clause | optional frame profiling during M1-07 onward |
 
+### 3.1.1 FilmCraft (primary code source, adapt to Umbra's specs)
+
+[storytold/filmcraft](https://github.com/storytold/filmcraft), inspected at commit
+`ec446e4e42a601818c766c46b484a215b1394601` (2026-12-10): a non-linear video editor written in Rust,
+**MIT OR Apache-2.0** (workspace `license` field, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`), with
+pure-Rust containers and codecs from [storytold/craft-libs](https://github.com/storytold/craft-libs)
+(Apache-2.0 per GitHub, MIT OR Apache-2.0 per crate manifests). Same GPU stack as Umbra: **wgpu 30.0.1,
+naga 30.0.1**, Rust edition 2024 (MSRV 1.95). UI is egui 0.37 (forked) with a Premiere-style layout,
+so its UI is **not** reused (Umbra is Dear ImGui with a Resolve layout, ADR-0002).
+
+Rules for using it (in addition to section 2):
+
+* Adapt module by module; every adapted file starts with the header of section 2 naming
+  `storytold/filmcraft`, the commit, the original path and "MIT OR Apache-2.0"; add the entry to
+  `THIRD_PARTY_NOTICES.md` and carry the relevant parts of FilmCraft's `NOTICE` (Apache-2.0 section 4).
+* Excluded: the ArtCraft and FilmCraft names, logos and app icons (`docs/brand/`, `assets/app-icon/`;
+  trademark terms in `docs/brand/LICENSE-brand.txt`), its screenshots and demo media, its i18n
+  catalogues, its fonts (Umbra ships its own per UI_TOKENS), and its emoji font features.
+* Adapted code must be brought to Umbra's contracts: `Rgba32Float` premultiplied scene-linear in UWG
+  (HR-05), Umbra's error types and `Unsupported` policy (HR-03, HR-09), the vendor rules GV-1 to GV-10,
+  memory rules ME-1 to ME-11, Umbra's crate layering (ARCHITECTURE 3.1), and Umbra's tests and goldens.
+  FilmCraft's own tests may be ported with their fixtures only when the fixture licence allows it
+  (its `ATTRIBUTION.md` lists each one).
+
+Module map (FilmCraft path, size in lines of Rust, Umbra target, use):
+
+| FilmCraft | Lines | Umbra target | Use |
+|---|---|---|---|
+| `crates/platform` (`nvenc/`, `nvdec/`, `amf/`, `media_foundation/`, `hybrid.rs`, `hardware_encode.rs`) | 21 600 | `umbra-gpu/src/interop`, `cpp/media_io` hardware paths (M2-11, M2-12) | Direct FFI to NVENC, NVDEC, AMF and Media Foundation/DXVA with a hybrid decoder that falls back to software mid-stream: reference for ADR-0007 option 3 and for the software-twin fallback (`HybridDecoder`). No QSV module: Intel encode goes through Media Foundation there; Umbra keeps QSV through FFmpeg. |
+| `crates/gpu/src/adapter.rs` | (part of 6 900) | `umbra-gpu::device` (M1-07, M1-13) | Adapter ranking and the documented Intel Gen 9 to Gen 11 exception (use DX12, not Vulkan, on those iGPUs): adopt as a GV-6 rule after verifying on hardware. |
+| `crates/gpu` (`composite.wgsl`, `fx.wgsl`, `lut.wgsl`, `mask.wgsl`, `transition.wgsl`) | 6 900 | `shaders/compositing`, `shaders/color` | Compare blend and LUT maths with Umbra's CPU references; port only what passes Umbra's parity tests. |
+| `crates/codecs` (H.264, HEVC, ProRes, DNxHR, VP9, AV1 parsing, `gop/`, `stream_color.rs`) and craft-libs codecs | 19 800 | `umbra-ffi` software twins, M2-13 | Pure-Rust ProRes and DNxHR (decode and encode) are the starting point for the GPU-accelerated intra codecs: keep the entropy stage, move dequantisation and DCT to WGSL. `stream_color.rs` for colour tag handling. |
+| `crates/export` (`encoders.rs`, `presets.rs`, `pipeline.rs`, `mxf_out.rs`, `determinism_tests.rs`) | 13 300 | Deliver (M7-15, M2-07) | Preset model, MXF OP1a/OP-Atom writing, determinism tests as a pattern. |
+| `crates/interchange` (`aaf/`, `omf/`, `edl.rs`, `fcp7.rs`, `fcpxml.rs`, `otio.rs`, `ale.rs`) | 17 000 | interchange (M3-14) | Largest time saver: AAF, OMF, EDL, FCP 7 XML, FCPXML, OTIO and ALE import/export. Map to Umbra's timeline model (EMAD 9). |
+| `crates/audio-dsp` (`biquad`, `loudness`, `resample`, `stretch`, `ducking`, `oversample`, `fft`) | 15 200 | `umbra-audio` (M2-05, M7-11 to M7-14) | Cross-check against Umbra's CPU references; `stretch` and `ducking` cover Fairlight features. |
+| `crates/scopes` | 1 400 | `shaders/scopes` (M4-09) | Compare scope definitions (waveform, parade, vectorscope). |
+| `crates/color` (`log.rs`, `lut.rs`, `spaces.rs`, `grade.rs`) | 3 000 | `umbra-color` | Cross-check camera log curves and LUT parsing; Umbra's colour science stays per SPEC_COLOR. |
+| `crates/time`, `crates/edit`, `crates/project` | 19 000 | `umbra-core` | Integer-time edit operations as a test oracle for EMAD 4 (ripple, roll, slip, slide). |
+| `crates/captions`, `crates/text`, `crates/tts*` | 10 900 | M3-12, M9-01, M9-12 | Caption formats (SRT, WebVTT, SCC); TTS is out of Umbra's scope. |
+| `crates/ui-egui`, `crates/engine`, `apps/*` | 196 000 | none | Different UI toolkit and product layout; study only for behaviour. |
+
 ### 3.2 Study-only (copyleft)
 
 | Project | Licence | What to study |
@@ -120,6 +161,45 @@ Licences as published by each project at the time of writing; re-check before ad
 | Spine runtimes | Spine Runtimes License requires a Spine editor licence |
 | libx264, libx265 | GPL-2.0 (ADR-0005) |
 | Blackmagic RAW SDK | proprietary; post-v1 ADR at the earliest |
+
+### 3.4 Neural Engine model candidates (ADR-0008)
+
+Licences of code **and** weights must both permit commercial redistribution; re-verify at the start of
+M9-00 and record the model card URL and weight file SHA-256 in `assets/models/models.toml`.
+
+| Model | Use | Code / weights licence (as published, to re-verify) |
+|---|---|---|
+| Whisper (OpenAI) | transcription, subtitles (M9-01) | MIT / MIT |
+| Segment Anything 2 (Meta) | Magic Mask (M9-03) | Apache-2.0 / Apache-2.0 |
+| Depth Anything V2 Small | Depth Map, Relight (M9-05) | Apache-2.0 / Apache-2.0 (Base and Large weights are CC BY-NC: forbidden) |
+| RIFE | Speed Warp (M9-04) | MIT / MIT |
+| Real-ESRGAN | Super Scale (M9-04) | BSD-3-Clause / BSD-3-Clause |
+| LaMa | Object Removal (M9-06) | Apache-2.0 / Apache-2.0 |
+| Demucs (htdemucs) | Voice Isolation (M9-14) | MIT / MIT |
+| Silero VAD | IntelliCut, Dialogue Leveler (M9-13, M9-14) | MIT / MIT |
+| YuNet (OpenCV Zoo) | face detection (M9-08) | MIT / MIT |
+| TransNetV2 | shot boundaries (M9-09) | MIT / MIT |
+| PANNs | audio classification (M9-07) | MIT / MIT |
+
+### 3.5 Hardware video and runtime sources (fetch at task time)
+
+| Source | URL | Used by |
+|---|---|---|
+| NVIDIA Video Encode and Decode GPU Support Matrix | https://developer.nvidia.com/video-encode-and-decode-gpu-support-matrix-new | EMAD 7.6, M2-10 |
+| NVIDIA Video Codec SDK documentation | https://docs.nvidia.com/video-technologies/video-codec-sdk/ | M2-11 |
+| AMD AMF SDK | https://github.com/GPUOpen-LibrariesAndSDKs/AMF | M2-11 |
+| Intel Video Processing Library (oneVPL) | https://github.com/intel/libvpl | M2-11 |
+| FFmpeg hardware acceleration overview | https://trac.ffmpeg.org/wiki/HWAccelIntro | M2-03, M2-12 |
+| FFmpeg legal (LGPL build rules) | https://ffmpeg.org/legal.html | ADR-0005, M2-10 |
+| FFmpeg Vulkan ProRes decoder source | https://ffmpeg.org/doxygen/trunk/vulkan__prores_8c_source.html | M2-13 |
+| vcpkg FFmpeg port (features) | https://github.com/microsoft/vcpkg/tree/master/ports/ffmpeg | M2-10 |
+| Direct3D 12 video overview | https://learn.microsoft.com/en-us/windows/win32/medfound/direct3d-12-video-overview | M2-12 |
+| DXGI `QueryVideoMemoryInfo` | https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo | M1-13, M2-14 |
+| Windows Advanced Rasterization Platform (WARP) | https://learn.microsoft.com/en-us/windows/win32/direct3darticles/directx-warp | M1-13 |
+| NVIDIA Optimus rendering policies | https://docs.nvidia.com/gameworks/content/technologies/desktop/optimus.htm | M1-13 |
+| AMD PowerXpress high-performance export | https://gpuopen.com/learn/amdpowerxpressrequesthighperformance/ | M1-13 |
+| Windows ML overview and execution providers | https://learn.microsoft.com/windows/ai/new-windows-ml/overview | M9-00 |
+| ONNX Runtime DirectML execution provider | https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html | M9-00 |
 
 ## 4. Papers and technical references
 

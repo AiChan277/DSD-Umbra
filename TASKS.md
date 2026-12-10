@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Document ID | UMBRA-TASKS |
-| Version | 1.0 |
-| Date | 2026-12-10 |
+| Version | 1.1 |
+| Date | 2026-12-11 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Rules | `AGENTS.md` (R-01 to R-14). A box is checked only when the task's acceptance check and `.\tools\ci.ps1` pass. |
+| Rules | `AGENTS.md` (R-01 to R-18). A box is checked only when the task's acceptance check and `.\tools\ci.ps1` pass. |
 
 Conventions:
 
@@ -17,6 +17,10 @@ Conventions:
   stay outside the repository, with hashes in `docs/reference/MANIFEST.toml`.
 * Each milestone ends with a **Verification Gate**: run every command, in order, from a clean
   `cargo clean` build; every pass criterion must hold; then write `docs/phases/M<n>-report.md`.
+* Every gate ends with row **V** (vendor matrix, R-15): the GPU steps are repeated on NVIDIA, AMD and
+  Intel, on DX12 and Vulkan, plus Microsoft WARP in CI, and the results are recorded per adapter.
+* Scope: M1 to M7 build the product; M8 (classical Studio features) and M9 (Neural Engine features)
+  complete DaVinci Resolve Studio parity (UMBRA-SPEC-STUDIO).
 
 ---
 
@@ -28,12 +32,14 @@ Conventions:
 - [x] **M1-04 CPU reference math.** `umbra-color` (transfer functions DI/ACEScct/sRGB/BT.1886/PQ/HLG, UWG matrices, Bradford, CCT, luma, Primaries in RM18 order), `umbra-stage` (optics magnification and penumbra, lens CoC and FOV, fog and Henyey-Greenstein, PCG noise), `umbra-audio` (RBJ biquads, K-weighting, compressor/gate curves, pan laws). Spec: SPEC_COLOR 3, 7.1; SPEC_STAGE 3, 5, 6; EMAD 5. Accept: VG-CLR-001, VG-CLR-002, VG-STG-001, VG-AUD-001.
 - [x] **M1-05 Shader library.** 28 WGSL files (`common`, `color`, `compositing`, `scopes`, `stage`, `user_fx_examples`), `//!include` preprocessor, user FX annotation parser, VRAM budget model. Spec: ARCH 6.3, 6.4; EMAD 12.2. Accept: `umbra-app --validate-shaders --shaders shaders` reports 28 passed, 0 failed.
 - [x] **M1-06 CLI and CPU reference renderer, UI data.** `umbra-app --info`, `--validate-shaders`, `--make-test-scene`, `--render-test` (CPU reference: solid and gradient generators, Normal composite, Rec.709/sRGB output) with golden images; command registry, DaVinci/Premiere/Blender keymaps, themes, workspace presets with invariants. Spec: ARCH 11, 13; EMAD 12. Accept: `cargo test -p umbra-app` (golden byte-exact), `cargo test -p umbra-ui`.
-- [ ] **M1-07 GPU device, texture pool and render graph.** Enable reserved pins `wgpu`, `pollster`, `bytemuck`, `slotmap`. `umbra-gpu::device` (adapter selection: high performance, DX12 first on Windows, required features and limits per ARCH 6.1, device-lost handling), `TexturePool` (`Rgba32Float` storage textures keyed by size/format, frame-scoped leases, VRAM budget from `budget.rs`), `RenderGraph` (passes declare reads/writes; topological order; transient aliasing; one submit per frame), shader module cache with include expansion. Implement `--render-test --backend gpu` for everything the CPU reference supports (generators, Normal composite, output encode) with readback to PNG. Spec: ARCH 6.1, 6.2, 6.5, 6.6, 11. Accept: new test `gpu_matches_cpu_reference` renders both golden scenes on the GPU, max abs diff <= 1 and mean <= 0.05 against the CPU PNG; test `pool_reuses_textures` (second frame allocates 0 textures); on a machine without an adapter the test prints the reason and the gate records it as skipped only in CI, never locally (R-13).
+- [ ] **M1-07 GPU device, texture pool and render graph.** Enable reserved pins `wgpu`, `pollster`, `bytemuck`, `slotmap`. `umbra-gpu::device` (adapter enumeration and selection per GV-6, DX12 first on Windows, shaders and passes follow GV-1 to GV-5, required features and limits per ARCH 6.1, device-lost handling), `TexturePool` (`Rgba32Float` storage textures keyed by size/format, frame-scoped leases, VRAM budget from `budget.rs`), `RenderGraph` (passes declare reads/writes; topological order; transient aliasing; one submit per frame), shader module cache with include expansion. Implement `--render-test --backend gpu` for everything the CPU reference supports (generators, Normal composite, output encode) with readback to PNG. Spec: ARCH 6.1, 6.2, 6.5, 6.6, 11. Accept: new test `gpu_matches_cpu_reference` renders both golden scenes on the GPU, max abs diff <= 1 and mean <= 0.05 against the CPU PNG; test `pool_reuses_textures` (second frame allocates 0 textures); on a machine without an adapter the test prints the reason and the gate records it as skipped only in CI, never locally (R-13).
 - [ ] **M1-08 Theme, fonts and icon atlas.** `tools/fetch_fonts.ps1` (Open Sans with tnum, Noto Sans JP subset; pinned SHA-256; OFL texts copied to `assets/fonts/`), theme loader applies tokens (UI_TOKENS 1 to 5) including density and per-monitor DPI, icon atlas built from `docs/design/icons/**/*.svg` with `resvg` (allowlist entry first) into an SDF or MSDF atlas at build time. Spec: UI_TOKENS. Accept: unit test renders every icon into the atlas without missing glyphs; contrast test asserts the AA ratios in UI_TOKENS 2.
 - [ ] **M1-09 GUI shell.** Enable `winit`, `dear-imgui-*`. Main window with menu bar, page content dock space and bottom page switcher (EMAD 1.1, 1.2); six pages with their default panels as empty but titled panels; multi-viewport tear-off (`ConfigFlags::VIEWPORTS_ENABLE`), docking; UI renders through the shared wgpu device. `umbra-app` with no headless flag opens the GUI (remove the exit-3 path from STATUS). Spec: ADR-0002, ARCH 10, EMAD 1. Accept: `umbra-app --gui-smoke` (new flag) opens the window offscreen-capable, switches through the six pages, tears off the Scopes panel into an OS window, re-docks it, exits 0, and prints frame times (idle p95 <= 8 ms on the reference machine).
 - [ ] **M1-10 Command dispatch, keymaps, command palette.** Menu items, toolbar buttons and shortcuts dispatch command ids through one dispatcher with page context (EMAD 12.4); keymap preset switching at runtime; user overlay file; command palette (Ctrl+Shift+P) with fuzzy search; keyboard customisation dialog listing bindings and conflicts. Spec: EMAD 12.4. Accept: test that every command id bound in each preset has a handler or an explicit "disabled until <task>" state shown greyed in menus; `--gui-smoke` presses Shift+6 and asserts the Color page is active.
 - [ ] **M1-11 Workspace presets in the GUI.** Translate `WorkspacePreset` to ImGui dock builder and viewports and back; save current layout as preset, reset page layout, load the four built-ins; missing monitor fallback to primary. Spec: EMAD 12.1. Accept: VG-UI-003: `--gui-smoke --workspace dual-monitor-grading` loads, saves to a temp file, reloads, and the saved TOML equals the loaded one after normalisation.
 - [ ] **M1-12 Viewer and display transform.** Viewer panel shows a GPU texture from the render graph with zoom (fit, 100 %, 200 %), pan, checkerboard for alpha, safe-area overlay, pixel picker (scene-linear and display values), display transform per ARCH 7 (UWG/UI or ACEScct working space to Rec.709 Gamma 2.4 or sRGB). Spec: ARCH 7, EMAD 1.3, SPEC_COLOR 12. Accept: picking the centre pixel of `solid_grey` reports the documented scene-linear value and the display value equal to the golden PNG's 8-bit value.
+
+- [ ] **M1-13 GPU vendor matrix support.** `--gpu-adapter <index|name|warp>` and Preferences > Hardware; `--info` lists every adapter (vendor id, device id, backend, driver, limits, memory budget); `umbra-app.exe` exports `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance` (linker `/EXPORT` in `build.rs`); DXGI `QueryVideoMemoryInfo` and budget-change notification in `cpp/common` through the bridge (enable `windows` crate or C++ DXGI); device-loss recovery (rebuild pools and graph, viewer notice); CI job runs the GPU tests on WARP (`--gpu-adapter warp`). Spec: ARCH 6.1.1 (GV-6 to GV-10), 9.3, 15.1, ADR-0006. Accept: `dumpbin /exports target\release\umbra-app.exe` lists both symbols; `--info` on the developer laptop lists the NVIDIA and the Intel adapters; `gpu_matches_cpu_reference` passes with `--gpu-adapter` set to each of them and to WARP; a simulated device loss (`--debug-lose-device-after 30`) recovers and the next frame equals the golden frame.
 
 ### M1 Verification Gate
 
@@ -45,6 +51,9 @@ Conventions:
 | 4 | `cargo run -p umbra-app --release -- --gui-smoke` | exit 0; log shows six pages visited, one tear-off and redock, idle UI frame p95 <= 8 ms |
 | 5 | `cargo run -p umbra-app --release -- --gui-smoke --workspace dual-monitor-grading` | exit 0; preset round trip equal |
 | 6 | `python tools/check_gates.py` | 0 violations; `docs/STATUS.md` no longer lists the GUI and GPU backend stubs |
+| 7 | `dumpbin /exports target\release\umbra-app.exe` | `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance` exported |
+| 8 | `cargo run -p umbra-app --release -- --info` | every adapter listed with vendor id and memory budget |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M1-report.md`; an AMD row marked "pending hardware" blocks the close |
 
 ---
 
@@ -52,13 +61,19 @@ Conventions:
 
 - [ ] **M2-01 FFmpeg backend and probe.** vcpkg FFmpeg with LGPL features only (ADR-0005; configure line printed by `--info`), `UMBRA_WITH_FFMPEG=ON` in `windows-full`, `probe()` fills `MediaInfo` including colour tags and start timecode; `umbra-app --probe <file>` prints JSON. Test media generated at test time with the FFmpeg CLI from vcpkg (`testsrc2`, `sine`; 8-bit 4:2:0 H.264 via `h264_mf` or OpenH264, ProRes 422 HQ 10-bit, DNxHR HQX, PNG sequence, WAV) into `target/test-media/`, never committed. Spec: EMAD 7. Accept: VG-MED-001.
 - [ ] **M2-02 Decode and frame-accurate seek.** Reader with packet demux, decoder, 8-frame look-ahead, PTS to frame mapping, VFR conform, reader pool. Spec: EMAD 7.1. Accept: VG-MED-002 (200 random seeks bit-exact against sequential decode for each test file).
-- [ ] **M2-03 Hardware decode.** D3D12VA, D3D11VA, NVDEC, QSV on Windows (VAAPI, VideoToolbox code paths compile behind cfg), fallback to software on error, `hw_decoders` reported. Spec: EMAD 7.2. Accept: decode of the H.264 and HEVC test files with hardware equals software decode within 1 code value per plane (decoder rounding), and a forced hardware failure falls back without error.
+- [ ] **M2-03 Hardware decode.** Hardware first (HR-13). D3D12VA, D3D11VA, NVDEC, QSV on Windows, Vulkan Video on the Vulkan backend, dav1d for software AV1 (VAAPI, VideoToolbox code paths compile behind cfg), fallback to software on error, `hw_decoders` reported. Spec: EMAD 7.2. Accept: decode of the H.264 and HEVC test files with hardware equals software decode within 1 code value per plane (decoder rounding), and a forced hardware failure falls back without error.
 - [ ] **M2-04 Planes to RGBA32F on the GPU.** Staging upload (row pitch 256), `yuv_to_rgb.wgsl` (BT.601/709/2020 NCL, video/full range, chroma siting, 4:2:0 and 4:2:2 upsampling), input colour space conversion to the working space. Spec: EMAD 7.3, ARCH 9. Accept: VG-MED-003 golden frames; GPU vs CPU reference conversion 1e-4 relative.
 - [ ] **M2-05 Audio decode and resample.** Planar f32 decode, `rubato` sinc resampler to the project rate, 2 s read-ahead cache. Spec: EMAD 7.4. Accept: 44.1 kHz sine resampled to 48 kHz has THD+N below -100 dB and the expected frequency within 0.01 Hz.
 - [ ] **M2-06 Proxies and caches.** Proxy generation on T6 (ProRes 422 Proxy half resolution), fingerprint with `sha2`, proxy mode switch, thumbnail and waveform caches, render cache key. Spec: EMAD 8, ARCH 6.6. Accept: proxy of a moved original is found by fingerprint; proxy frame N equals original frame N downscaled within 8-bit tolerance 2.
 - [ ] **M2-07 Encode and mux.** Encoders per EMAD 6.3 (NVENC/AMF/QSV/MF for H.264/HEVC/AV1, OpenH264 and SVT-AV1 fallbacks, `prores_ks` with the six profiles, `dnxhd` DNxHR profiles, AAC, PCM, FLAC, Opus), containers MP4/MOV/MKV/MXF, colour tags, HDR metadata; explicit error when a hardware encoder is missing. Spec: EMAD 6.3, 7.5. Accept: for each codec and profile, encode 48 frames of `testsrc2`, probe back: codec, profile FourCC (`apco`, `apcs`, `apcn`, `apch`, `ap4h`, `ap4x` for ProRes), size, rate, frames, colour tags as configured.
 - [ ] **M2-08 Image sequences.** PNG 8/16-bit and OpenEXR half/float (PIZ, ZIP, DWAA) read and write with chromaticities; sequence pattern detection with gap report. Enable `exr`, `png`, `half`. Spec: EMAD 2.3, 6.3. Accept: EXR float round trip bit-exact; half round trip within half precision; 16-bit PNG round trip exact.
 - [ ] **M2-09 Media in the render path.** Media clips render through `--render-test` (GPU and CPU reference via the decoded frames); `render_ref` no longer returns Unsupported for media sources. Spec: ARCH 2, 11.2. Accept: new golden scene `media_testsrc2.umbra` (references generated test media) renders frame 0 and frame 47 matching blessed goldens; STATUS updated.
+
+- [ ] **M2-10 Hardware video spike and codec probe.** Build FFmpeg with `--enable-d3d12va --enable-d3d11va --enable-vulkan --enable-nvenc --enable-nvdec --enable-amf --enable-libvpl --enable-libdav1d` (LGPL, no nonfree; update `vcpkg.json` features and the `--info` configure line). `umbra-app --info --codecs [--json]` opens a 64x64 session for every codec, profile, bit depth and chroma format of EMAD 7.6 per adapter, records maximum size and session limit, caches by adapter and driver version. Write `docs/phases/M2-hw-matrix.md` with the measured matrix on each available machine and which zero-copy surface type each encoder accepts. Spec: EMAD 7.6, ARCH 9.4, ADR-0007. Accept: VG-HW-001 on the NVIDIA, Intel (and AMD when available) adapters.
+- [ ] **M2-11 Hardware codec matrix.** Decode and encode every profile the probe reports, including 10-bit and 4:2:2 where supported; Deliver page encoder options (rate control, quality, preset, B-frames, look-ahead, GOP, bit depth, chroma, profile, HDR10 SEI) mapped per encoder, unsupported combinations disabled; split encode across engines with IDR joins. Spec: EMAD 7.5, 7.6. Accept: VG-HW-004 for each probed encoder; a split encode decodes identically to a single-session encode of the same settings within PSNR 0.1 dB.
+- [ ] **M2-12 Zero-copy interop.** Enable `wgpu-hal`. `crates/umbra-gpu/src/interop/` (D3D12 and Vulkan surface import, fences, plane views) and `cpp/media_io/src/hw_device.cpp` (FFmpeg device and frames contexts created on the renderer's device); Path A decode and GPU encode (ARCH 9.1, 9.2); metric `frames_copied_cpu`; software twin fallback with notice. `unsafe` only in `interop/` with `SAFETY:` comments. Spec: ARCH 9.1 to 9.4, ADR-0007. Accept: VG-HW-002, VG-HW-003, VG-HW-005 on every available vendor, DX12 and Vulkan.
+- [ ] **M2-13 GPU-accelerated ProRes and DNxHR.** `shaders/codec/` (`idct8x8.wgsl`, `fdct8x8.wgsl`, `prores_dequant.wgsl`, `dnx_dequant.wgsl`) with CPU twins; slice-parallel entropy decode and encode on T4; FFmpeg Vulkan compute ProRes decoder used when probed on the Vulkan backend. FilmCraft's ProRes and DNxHR Rust code (MIT OR Apache-2.0) MAY be adapted under REFERENCES section 2. Spec: ARCH 9.1, EMAD 7.6. Accept: VG-HW-006; 4K ProRes 422 HQ decode >= 48 fps and encode >= 24 fps on the developer laptop's NVIDIA GPU.
+- [ ] **M2-14 Memory accounting and efficiency.** Labelled pools for every GPU allocation, budgets of ARCH 9.3 from the OS budget with change notifications, `--mem-report` and Help > Memory panel, cache formats per ME-2, eviction per ME-6, forced tiling switch for tests (`--debug-force-tiles 4`). Spec: ARCH 6.5, 9.3, 9.5. Accept: VG-MEM-001 to VG-MEM-003; idle and 4K playback memory targets of ARCH 9.5 on each available vendor.
 
 ### M2 Verification Gate
 
@@ -70,6 +85,11 @@ Conventions:
 | 4 | `cargo run -p umbra-app --release -- --decode-bench target/test-media/hevc_4k_10bit.mp4 --seconds 60` (new flag) | hardware decode + upload + RGBA32F conversion sustains >= 24 fps, 0 dropped frames |
 | 5 | `cargo test -p umbra-app -- media_` | media golden frames exact |
 | 6 | `python tools/check_gates.py` | 0 violations; FFmpeg probe stub removed from STATUS |
+| 7 | `cargo run -p umbra-app --release -- --info --codecs --json` | matrix recorded in `docs/phases/M2-hw-matrix.md` for each adapter (VG-HW-001) |
+| 8 | `cargo test -p umbra-app --release -- --include-ignored hw_` | VG-HW-002 to VG-HW-006 pass on each adapter |
+| 9 | `cargo run -p umbra-app --release -- --decode-bench target/test-media/hevc_4k_10bit.mp4 --seconds 60 --mem-report` | `frames_copied_cpu = 0`; VRAM and RAM within ARCH 9.5 targets (VG-MEM-001) |
+| 10 | `cargo test -p umbra-gpu -p umbra-app --release -- mem_` | VG-MEM-002 and VG-MEM-003 pass |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M2-report.md`; an AMD row marked "pending hardware" blocks the close |
 
 ---
 
@@ -103,6 +123,7 @@ Conventions:
 | 5 | `cargo run -p umbra-app --release -- --gui-smoke --script tests/ui/edit_basic.rhai` | scripted import, insert, trim, blade, transition, undo all succeed; exit 0 |
 | 6 | `cargo test -p umbra-app -- interchange` | VG-EDT-004 round trips equal |
 | 7 | M3-PAR checklist in `docs/phases/M3-report.md` | every item verified or recorded as PAR with a decision |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M3-report.md`; an AMD row marked "pending hardware" blocks the close |
 
 ---
 
@@ -133,6 +154,7 @@ Conventions:
 | 4 | `cargo run -p umbra-app --release -- --scope-bench --seconds 10` (new flag) | VG-CLR-008: p95 <= 2.0 ms for all five scopes at 1080p, 60 Hz update |
 | 5 | `cargo run -p umbra-app --release -- --gui-smoke --script tests/ui/color_nodes.rhai` | every node shortcut of SPEC_COLOR 13 produces the expected graph |
 | 6 | `docs/phases/M4-report.md` PAR tables | VG-CLR-PAR thresholds met for M4-PAR-01..03 |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M4-report.md`; an AMD row marked "pending hardware" blocks the close |
 
 ---
 
@@ -157,6 +179,7 @@ Conventions:
 | 3 | `cargo test -p umbra-gpu --release -- tracker` | synthetic tracks <= 0.1 px RMS |
 | 4 | `cargo run -p umbra-app --release -- --gui-smoke --script tests/ui/color_secondaries.rhai` | qualifier pick, window draw, track, still grab and apply succeed |
 | 5 | `docs/phases/M5-report.md` | PAR comparison for Matte Finesse and window softness recorded |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M5-report.md`; an AMD row marked "pending hardware" blocks the close |
 
 ---
 
@@ -180,6 +203,7 @@ Conventions:
 | 2 | `cargo test -p umbra-stage -p umbra-app -- --include-ignored stage` | VG-STG-002 to 007 pass |
 | 3 | `cargo run -p umbra-app --release -- --render-test tests/scenes/wayang_two_lamps_colored.umbra --frame 24 --backend gpu --out target/m6.png` | exit 0; matches blessed golden |
 | 4 | `cargo run -p umbra-app --release -- --playback-bench tests/scenes/stage_bench.umbra --seconds 30` (new flag) | 1080p 24p, 3 video tracks + 2 Stage layers with penumbra and fog in real time, 0 dropped frames |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M6-report.md`; an AMD row marked "pending hardware" blocks the close |
 
 ---
 
@@ -202,6 +226,7 @@ Conventions:
 - [ ] **M7-15 Deliver page.** Render settings, presets in `assets/render_presets/`, render queue with snapshots, `.part` files, background rendering, `umbra-app --render`. Spec: EMAD 6. Accept: VG-DLV-001 for every built-in preset; ProRes 422 HQ 1080p renders >= 2x real time.
 - [ ] **M7-16 Hot-reload WGSL user FX.** Enable `notify`. File watching, re-parse and validate, pipeline swap between frames, parameter preservation by name, error badges. Spec: EMAD 12.2. Accept: test edits a user FX file while rendering frames; next frame uses the new shader; a syntax error keeps the old pipeline and reports line and column.
 - [ ] **M7-17 Lua and Rhai scripting.** Enable `mlua`, `rhai`. Sandboxed API, undo grouping, macros recorder, script console. Spec: EMAD 12.5. Accept: sandbox escape tests (no `io`, `os.execute`, native `require`); recorded macro replays to the identical project RON.
+- [ ] **M7-18 Windows packaging.** Installer (WiX or MSIX, decided in an ADR) and a portable zip: `umbra-app.exe`, FFmpeg as separate DLLs (LGPL dynamic linking, with the FFmpeg source offer and configure line in `THIRD_PARTY_NOTICES.md`), OCIO config, fonts with OFL texts, shaders, presets, keymaps; no models (downloaded on demand, ADR-0008); file associations for `.umbra`; per-user settings folder; uninstall keeps user data. Spec: ADR-0005, README Getting started. Accept: clean Windows 11 VM (no SDKs) installs, opens the GUI on WARP, renders the golden scene, and uninstalls cleanly; `THIRD_PARTY_NOTICES.md` lists every shipped binary.
 
 ### M7 Verification Gate
 
@@ -214,3 +239,76 @@ Conventions:
 | 5 | `cargo test -p umbra-stage -p umbra-app -- --include-ignored rig toon gltf` | VG-STG-007 (`toon_glb`), 008, 009 pass |
 | 6 | `cargo test -p umbra-gpu -- hot_reload` and `cargo test -p umbra-ui -- scripting` | pass |
 | 7 | `python tools/check_gates.py` and `docs/STATUS.md` | 0 violations; Open Stubs table contains only optional runtime features |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M7-report.md`; an AMD row marked "pending hardware" blocks the close |
+
+---
+
+## M8 — Studio parity: classical image, audio and delivery features
+
+Every feature below is marked "Studio Version Only" in the Resolve manuals (UMBRA-SPEC-STUDIO section 1). Each Resolve FX gets a CPU reference and a GPU/CPU parity test (VG-STU-002) and a PAR comparison item.
+
+- [ ] **M8-01 Video clean feed.** Borderless full-screen output window on a chosen monitor with the display transform, no UI; follows the viewer. Spec: STUDIO 1.1. Accept: `--gui-smoke --clean-feed 1` shows the frame on monitor 1 equal to the viewer texture (read back) bit-exactly.
+- [ ] **M8-02 HDR output and light level reports.** HDR10 / scRGB swapchain on HDR-capable Windows displays, PQ and HLG viewer output, MaxCLL/MaxFALL analysis over a range exported to CSV and XML, HDR10 metadata into Deliver. Spec: STUDIO 1.1, SPEC_COLOR HDR sections. Accept: light level report of a generated PQ ramp equals the analytic MaxCLL/MaxFALL; HDR swapchain presents without clipping on the developer laptop display when HDR is on.
+- [ ] **M8-03 External scripting API and workflow integrations.** Local JSON-RPC over a named pipe / socket exposing the scripting API of M7-17 (projects, media pool, timelines, render queue); network mode opt-in with a random token; workflow integration panels written in Rhai/Lua. Spec: STUDIO 1.1, EMAD 12.5. Accept: a Python test client imports media, builds a timeline, queues a render and receives completion; unauthenticated network calls are rejected.
+- [ ] **M8-04 Remote monitor.** Low-latency viewer stream encoded with the hardware H.264/HEVC encoder (M2-11) over the network to a second Umbra or a browser client (WebCodecs). Spec: STUDIO 1.1. Accept: end-to-end latency <= 150 ms on a LAN measured with an embedded frame counter; the stream stops when the token is revoked.
+- [ ] **M8-05 Large formats, high frame rates, second GPU.** Timelines up to 32768 px per side through tiling (ME-4), rates up to 120 fps, render-queue jobs and background analysis on a second adapter. Spec: STUDIO 1.1, ARCH 9.5. Accept: 16K and 32K renders of the golden scenes equal the tiled reference; a render job on the Intel adapter while the viewer plays on NVIDIA completes and matches.
+- [ ] **M8-06 Stereoscopic 3D and MV-HEVC.** Stereo clip pairs, side-by-side and top-bottom decode, eye-specific grades, convergence, stereo viewer modes, MV-HEVC encode where probed. Spec: STUDIO 1.1. Accept: SBS round trip exact; MV-HEVC output decodes both views in FFmpeg.
+- [ ] **M8-07 Multi-layer EXR, PSD layers, Cryptomatte.** Multi-part EXR and layer selection, PSD layer import, Cryptomatte ID matte picker. Spec: STUDIO 1.1. Accept: Cryptomatte sample files (downloaded at test time) give mattes equal to the reference within 1e-6.
+- [ ] **M8-08 Scene cut detection.** Histogram and edge-change detector with adaptive threshold, cut list review UI, apply cuts to the timeline and media page. Spec: STUDIO 1.2. Accept: on a generated 20-shot test film, all 19 cuts found, 0 false positives.
+- [ ] **M8-09 IMF and DCP CPL to timeline.** Parse CPL, PKL and ASSETMAP (SMPTE ST 2067, ST 429) into a timeline. Spec: STUDIO 1.2. Accept: the public IMF sample package builds the timeline with exact durations and reel order.
+- [ ] **M8-10 Beat detection and music retiming.** Onset strength and dynamic-programming beat tracker (Ellis 2007), beat markers, music editor that retimes a cue to a target duration at beat boundaries with crossfades. Spec: STUDIO 1.2, 1.4. Accept: beat F-measure >= 0.85 on a generated click-track set; retimed cue duration within 1 frame of the target.
+- [ ] **M8-11 Motion effects.** Motion-compensated temporal NR and spatial NR, flow-based motion blur, Motion Trails, Smear, Resolve FX Noise Reduction. Spec: STUDIO 1.3. Accept: PSNR gain >= 6 dB on synthetic noisy sequences with known motion; GPU vs CPU parity.
+- [ ] **M8-12 Lens distortion and warping.** Brown-Conrady correction with line analysis, Resolve FX Lens Distortion and Warper (mesh pins, shared with M7-02). Spec: STUDIO 1.3. Accept: distortion of a synthetic grid recovered within 0.1 px RMS.
+- [ ] **M8-13 Colour and refine Resolve FX.** Lens Blur, Color Compressor, Color Stabilizer, Contrast Pop, Dehaze, False Color, Gamut Mapping, Color Palette, Alpha Matte Shrink and Grow, Sharpen, Sharpen Edges, Soften and Sharpen. Spec: STUDIO 1.3. Accept: VG-STU-002 for each effect; PAR items recorded.
+- [ ] **M8-14 DCTL support.** Parser for the DCTL subset (transform and transition kernels, built-ins mapped to WGSL), translation to WGSL validated by naga, errors with line and column. Spec: STUDIO 1.3. Accept: a set of original DCTL test files (written for the test, no third-party DCTL committed) render equal to hand-written WGSL twins within 1e-6.
+- [ ] **M8-15 Light and stylise Resolve FX.** Aperture Diffraction, Halation, Lens Flare, Lens Reflections, Abstraction, Pencil Sketch, Stylize, Tilt-Shift Blur, Watercolor, Analog Damage, Detail Recovery, Film Grain, Texture Pop. Spec: STUDIO 1.3. Accept: VG-STU-002 for each effect.
+- [ ] **M8-16 Restoration Resolve FX.** Automatic Dirt Removal, Dust Buster, Dead Pixel Fixer, Chromatic Aberration Removal, Deband, Deflicker, Frame Replacer, Patch Replacer. Spec: STUDIO 1.3. Accept: synthetic defects (dust, dead pixels, flicker, banding, lateral CA) reduced by the documented metric per effect.
+- [ ] **M8-17 Surface tracker, Match Move, Camera Shake.** Deformable mesh tracker on top of M5-04, match move of a graphic onto a tracked surface, procedural camera shake. Spec: STUDIO 1.3. Accept: tracked mesh error <= 0.5 px on a synthetic warped texture sequence.
+- [ ] **M8-18 Patch warping and VR 180.** Vector warp patch tool on the Stage page, VR 180 equirectangular viewer and reframing. Spec: STUDIO 1.3. Accept: reframing of an equirectangular test pattern equals the analytic projection within 0.25 px.
+- [ ] **M8-19 Immersive audio.** Channel buses up to 22.2 and 9.1.6, VBAP panning, B-chain monitoring (room EQ, delays), ADM BWF metadata writing (ITU-R BS.2076). Dolby Atmos and Auro-3D renderers stay licence-gated. Spec: STUDIO 1.4. Accept: VBAP gains match the analytic solution; ADM XML validates against the BS.2076 schema.
+- [ ] **M8-20 Dialogue matcher and audio assistant.** EQ and reverb matching by spectral envelope, rule-based mix suggestions from loudness and classification. Spec: STUDIO 1.4. Accept: matched EQ reduces the long-term spectral distance by >= 80 % on a synthetic pair.
+- [ ] **M8-21 IMF and DCP delivery.** JPEG 2000 (OpenJPEG) with DCI profiles, XYZ conversion, SMPTE ST 429 DCP and IMF App 2E packaging, unencrypted. Spec: STUDIO 1.5. Accept: packages validate with an open DCP/IMF validator; round trip decode equals the source within the codec's PSNR target.
+- [ ] **M8-22 Codec plugin interface.** Stable C ABI for third-party encoder plugins, discovery and sandboxed loading; no proprietary encoder shipped. Spec: STUDIO 1.5. Accept: a test plugin (raw YUV writer) appears in Deliver and produces correct output.
+
+### M8 Verification Gate
+
+| # | Command | Pass criterion |
+|---|---|---|
+| 1 | `.\tools\ci.ps1 -Full` | `ALL GATES PASSED` |
+| 2 | `python tools/check_gates.py` | VG-STU-001: every task id in UMBRA-SPEC-STUDIO exists in TASKS.md |
+| 3 | `cargo test --workspace --release -- --include-ignored studio_` | VG-STU-002 for every M8 effect |
+| 4 | PAR session against Resolve Studio 20 | VG-STU-PAR items recorded in `docs/phases/M8-report.md` |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M8-report.md`; an AMD row marked "pending hardware" blocks the close |
+
+---
+
+## M9 — Studio parity: Umbra Neural Engine features
+
+Models, licences and runtime per UMBRA-SPEC-STUDIO section 3 and ADR-0008. Every model: VG-STU-003.
+
+- [ ] **M9-00 Neural runtime spike.** New crate `umbra-neural` with the `NeuralRuntime` trait; implementations with `ort` (Windows ML / DirectML / vendor providers and CPU) and with Burn on wgpu; benchmark segmentation, depth and speech models on each vendor; record the decision in ADR-0008; `assets/models/models.toml` with URL, SHA-256, licences; consent dialog and verified download. Spec: STUDIO 3, ADR-0008, ARCH ME-9. Accept: GPU vs CPU provider within the recorded tolerances on all available vendors; tampered download rejected.
+- [ ] **M9-01 Speech recognition and subtitles from audio.** Word-timestamped transcription, subtitle segmentation rules (characters per line, lines, duration, gaps). Spec: STUDIO 1.2. Accept: word error rate on a public-domain speech test set within 2 points of the model's published figure; subtitle rules never violated.
+- [ ] **M9-02 Transcript panel and text-based editing.** Transcript view, search, select text to set In/Out, delete text to ripple-delete, append to timeline. Spec: STUDIO 1.2. Accept: deleting a sentence removes exactly its word-time range (frame-accurate).
+- [ ] **M9-03 Magic Mask.** Promptable segmentation with temporal propagation, stroke prompts, refinement controls, mask output to the node key input. Spec: STUDIO 1.3. Accept: IoU >= 0.85 on a public-licence segmentation test clip set.
+- [ ] **M9-04 Super Scale and Speed Warp.** Super-resolution 2x/3x/4x with tiling; neural frame interpolation for retime (Speed Warp). Spec: STUDIO 1.1. Accept: PSNR above bicubic by the model's documented margin; tiled output equals untiled within 1e-3.
+- [ ] **M9-05 Depth Map and Relight.** Monocular depth (commercially licensed weights only), depth-derived normals, virtual lights. Spec: STUDIO 1.3. Accept: depth ordering accuracy on a synthetic rendered scene >= 0.9.
+- [ ] **M9-06 Object Removal.** Clean-plate temporal fill from optical flow plus neural inpainting for unseen pixels. Spec: STUDIO 1.3. Accept: removal of a synthetic moving object on a static background reconstructs within PSNR 35 dB.
+- [ ] **M9-07 Audio classification.** Dialogue, music, effects, ambience tags into clip metadata; inputs for the audio assistant (M8-20). Spec: STUDIO 1.2. Accept: accuracy >= 0.9 on a CC0 test set.
+- [ ] **M9-08 Faces: people keywords, Beauty, Face Refinement.** Face detection and embedding clustering, user-named clusters, landmarks and skin mask for retouching. Spec: STUDIO 1.2, 1.3. Accept: clustering purity >= 0.95 on a consented or synthetic face set.
+- [ ] **M9-09 Neural shot boundary detection.** Quality mode of M8-08. Spec: STUDIO 1.2. Accept: F1 above the classical detector on the dissolve test set.
+- [ ] **M9-10 Smart Reframe.** Saliency and object tracking, smoothed reframing path to a target aspect, editable keyframes. Spec: STUDIO 1.2. Accept: tracked subject stays inside the frame for 100 % of a synthetic test sequence.
+- [ ] **M9-11 IntelliScript.** Align takes' transcripts to a script, build the assembly timeline with best takes. Spec: STUDIO 1.2. Accept: a generated three-take test project assembles in script order.
+- [ ] **M9-12 Animated subtitles.** Word-timed subtitle styles driven by transcript timestamps. Spec: STUDIO 1.2. Accept: highlight timing equals the word timestamps within one frame.
+- [ ] **M9-13 IntelliCut and multicam SmartSwitch.** Voice activity, silence removal, speaker diarisation, active-speaker angle switching. Spec: STUDIO 1.2. Accept: diarisation error rate within the model's published range on a test set; switch points within 2 frames of speaker changes.
+- [ ] **M9-14 Voice Isolation and Dialogue Leveler.** Source separation as a real-time-safe track FX with latency reporting, dialogue leveler as VAD-gated loudness rider. Spec: STUDIO 1.4. Accept: SDR improvement on a mixed speech/music set within the model's published range; plugin delay compensated.
+- [ ] **M9-15 Voice Convert.** Only voice models with documented consent shipped by the Licensor; no import of arbitrary voice models. Spec: STUDIO 1.4, ADR-0008. Accept: conversion runs offline; the UI refuses models without a consent record.
+
+### M9 Verification Gate
+
+| # | Command | Pass criterion |
+|---|---|---|
+| 1 | `.\tools\ci.ps1 -Full` | `ALL GATES PASSED` |
+| 2 | `cargo test -p umbra-neural --release -- --include-ignored` | VG-STU-003 for every model on each available vendor |
+| 3 | `cargo run -p umbra-app --release -- --mem-report --neural-bench 8k` | peak memory within the Neural Engine budget (ARCH 9.3) at 4K and 8K |
+| 4 | PAR session against Resolve Studio 20 | VG-STU-PAR items recorded in `docs/phases/M9-report.md` |
+| V | Vendor matrix (R-15): repeat every GPU step above on NVIDIA, AMD and Intel, DX12 and Vulkan; WARP in CI | results per adapter in `docs/phases/M9-report.md`; an AMD row marked "pending hardware" blocks the close |

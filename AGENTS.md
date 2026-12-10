@@ -37,6 +37,8 @@ make every claim of "done" checkable by a command.
 
 ## 1. Read order before writing code
 
+0. External implementation agents (Antigravity and others) start with
+   `docs/AGENT_BRIEF_ANTIGRAVITY.md`: order of work, environment, sources to fetch, done criteria.
 1. `TASKS.md`: find the first unchecked task of the current milestone. Work strictly in order unless
    the task says it can run in parallel.
 2. The spec sections the task cites (`docs/ARCHITECTURE.md`, `docs/SPEC_*.md`). The spec is
@@ -65,6 +67,10 @@ make every claim of "done" checkable by a command.
 | R-12 | **No secrets, no personal data** in the repository. Copyrighted reference documents stay in the gitignored `_external` folders. |
 | R-13 | **Do not weaken a gate** (lower tolerances, skip a test, remove a shader from validation, mark a lint `allow`) to get green. If a gate is wrong, fix the gate in its own commit with a reason. |
 | R-14 | **Report each milestone**: `docs/phases/M<n>-report.md` with the gate output summary, performance numbers measured against ARCHITECTURE section 12, open PAR items, and STATUS changes. Update `docs/STATUS.md` in the same commit. |
+| R-15 | **Three GPU vendors**: every GPU test and gate runs on NVIDIA, AMD and Intel (DX12 and Vulkan) and on WARP in CI; follow GV-1 to GV-10 (ARCHITECTURE 6.1.1, ADR-0006). No vendor `if` in shaders or the graph. A milestone with an AMD row "pending hardware" is not closed; record it in STATUS and ask the Licensor. |
+| R-16 | **Hardware first, with a software twin**: decode and encode run on the GPU video engine wherever the probe says it can (HR-13, ADR-0007); every hardware path has a software twin and a parity test; fallbacks are visible, never a silent codec change. `unsafe` only in `umbra-gpu/src/interop/` with `SAFETY:` comments. |
+| R-17 | **Memory budgets**: allocate GPU memory only through the labelled pools, respect ARCHITECTURE 9.3 and rules ME-1 to ME-11; long-lived frames are `Rgba16Float` or compressed, never `Rgba32Float`; out-of-memory must degrade (tile, lower playback resolution), never crash. |
+| R-18 | **Studio scope and licences**: every Studio feature of UMBRA-SPEC-STUDIO is implemented or listed as licence-gated in STATUS; never imitate a proprietary technology (Dolby, Auro, EasyDCP, Blackmagic RAW) without the Licensor's licence. Neural models are admitted only when code and weights allow commercial redistribution (ADR-0008); weights are never committed. |
 
 ## 3. Definition of done for a task
 

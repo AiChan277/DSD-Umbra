@@ -25,6 +25,12 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
   atmosphere and noise already exists).
 - **M7 — Rigging, Flattened 3D, Audio page, Deliver, hot reload, scripting**: Not started (CPU
   reference for biquads, dynamics curves and loudness constants already exists).
+- **M8 — Studio parity, classical features**: Not started.
+- **M9 — Studio parity, Neural Engine features**: Not started.
+
+Test hardware (R-15): NVIDIA GeForce RTX 5060 Laptop GPU and Intel integrated graphics are available
+on the developer laptop. **No AMD GPU is available yet**: AMD rows of every vendor-matrix gate are
+"pending hardware" until the Licensor provides an RDNA 2 or newer GPU (discrete or Radeon 680M/780M).
 
 Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 
@@ -51,9 +57,22 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 
 | Feature | Condition | Behaviour when absent |
 |---|---|---|
-| Hardware decode | FFmpeg built with the platform hwaccel and a capable GPU | software decode (M2-03) |
+| Hardware decode | FFmpeg built with the platform hwaccel and a capable GPU | software decode (Path B) with a notice in the clip attributes (M2-03, M2-12) |
 | Hardware HEVC / AV1 encode | NVENC, AMF, QSV or Media Foundation encoder available | the Deliver job fails with a message naming the missing encoder (no silent codec change) |
 | GPU timestamp queries | adapter supports `TIMESTAMP_QUERY` | performance overlays show "n/a"; gates that need timings run on the reference machine only |
+
+## Licence-gated features (UMBRA-SPEC-STUDIO section 2)
+
+Not implemented until the Licensor holds the licence; the UI states that the feature is unavailable.
+
+| Feature | Licence holder |
+|---|---|
+| Dolby Vision analysis and trims | Dolby Laboratories |
+| Dolby Atmos renderer and object authoring | Dolby Laboratories |
+| Auro-3D renderer | Auro Technologies |
+| Encrypted DCP (KDM) | certified DCP tooling vendor |
+| MainConcept codecs | MainConcept |
+| Blackmagic RAW, RED R3D, ARRIRAW SDK decoding | Blackmagic Design, RED, ARRI (SDK terms to be reviewed) |
 
 ## Deviations from the specs
 

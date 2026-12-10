@@ -51,6 +51,15 @@ swash            = { version = "pin-at-first-use", license = "Apache-2.0 OR MIT"
 quick-xml        = { version = "pin-at-first-use", license = "MIT",               status = "reserved", first_use = "M3-14", purpose = "FCPXML" }
 assert_no_alloc  = { version = "pin-at-first-use", license = "BSD-2-Clause",      status = "reserved", first_use = "M3-10", purpose = "test-only: audio callback allocation check (HR-02)" }
 png              = { version = "pin-at-first-use", license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-08", purpose = "16-bit PNG sequences (also via image)" }
+wgpu-hal         = { version = "same-as-wgpu",    license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-12", purpose = "zero-copy interop with hardware video surfaces (ADR-0007), unsafe confined to umbra-gpu/src/interop" }
+windows          = { version = "pin-at-first-use", license = "MIT OR Apache-2.0", status = "reserved", first_use = "M1-13", purpose = "DXGI adapter budget and notifications, D3D12 shared handles" }
+ort              = { version = "pin-at-first-use", license = "MIT OR Apache-2.0", status = "reserved", first_use = "M9-00", purpose = "ONNX Runtime bindings for the Neural Engine (ADR-0008), candidate" }
+burn             = { version = "pin-at-first-use", license = "MIT OR Apache-2.0", status = "reserved", first_use = "M9-00", purpose = "Neural Engine on the wgpu backend (ADR-0008), candidate" }
+# FilmCraft (https://github.com/storytold/filmcraft, MIT OR Apache-2.0) and craft-libs (Apache-2.0):
+# code may be adapted file by file with the header of REFERENCES section 2 and an entry in
+# THIRD_PARTY_NOTICES.md, or depended on by git revision. Brand assets in docs/brand/ are excluded.
+filmcraft        = { version = "git rev at first use", license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-12", purpose = "reference and source for hardware codec FFI, interchange (AAF, OMF, EDL, FCP XML, OTIO), audio DSP, scopes" }
+craft-libs       = { version = "git rev at first use", license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-12", purpose = "pure-Rust containers and codecs (MXF, AAF/CFB, EXR ZIP, DPX)" }
 
 [native]
 ffmpeg        = { license = "LGPL-2.1-or-later", link = "dynamic", note = "build without --enable-gpl / --enable-nonfree; NVENC/AMF/QSV headers are MIT", first_use = "M2-01" }
@@ -61,7 +70,15 @@ ozz-animation = { license = "MIT",               link = "static", first_use = "M
 openh264      = { license = "BSD-2-Clause",      link = "dynamic", first_use = "M2-07", note = "software H.264 encode fallback through FFmpeg libopenh264" }
 svt-av1       = { license = "BSD-3-Clause-Clear", link = "dynamic", first_use = "M2-07", note = "software AV1 encode through FFmpeg libsvtav1" }
 
+dav1d         = { license = "BSD-2-Clause",      link = "dynamic", first_use = "M2-03", note = "software AV1 decode through FFmpeg libdav1d" }
+nv-codec-headers = { license = "MIT",            link = "header-only", first_use = "M2-12", note = "NVENC/NVDEC through FFmpeg; no --enable-nonfree" }
+amf-headers   = { license = "MIT",               link = "header-only", first_use = "M2-12", note = "AMD AMF through FFmpeg" }
+libvpl        = { license = "MIT",               link = "dynamic", first_use = "M2-12", note = "Intel Quick Sync through FFmpeg --enable-libvpl" }
+openjpeg      = { license = "BSD-2-Clause",      link = "dynamic", first_use = "M8-21", note = "JPEG 2000 for DCP and IMF" }
+onnxruntime   = { license = "MIT",               link = "dynamic", first_use = "M9-00", note = "Neural Engine runtime; Windows ML / DirectML / vendor EP binaries are redistributed under their own Microsoft or vendor terms, verified in M9-00" }
+
 [forbidden]
 # Study-only references: reading the code for ideas is fine, copying any of it is not.
+models = ["any model whose weights are non-commercial or research-only (for example Depth Anything V2 Base/Large)"]
 codecs = ["libx264 (GPL-2.0)", "libx265 (GPL-2.0)", "any FFmpeg build configured with --enable-gpl or --enable-nonfree"]
 gpl = ["Olive (GPL-3.0)", "Natron (GPL-2.0)", "Kdenlive/MLT GPL parts", "Shotcut (GPL-3.0)", "Gyroflow (GPL-3.0)", "Synfig (GPL-3.0)", "obs-color-monitor (GPL-2.0)", "Blender (GPL-2.0+)"]

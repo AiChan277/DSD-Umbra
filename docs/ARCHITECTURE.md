@@ -33,7 +33,7 @@ validated** on the reference machine (section 12) unless it cites a test.
 13. [Errors, logging, exit codes](#13-errors-logging-exit-codes)
 14. [Security and robustness](#14-security-and-robustness)
 15. [Platform matrix](#15-platform-matrix)
-16. [Hard rules HR-01 to HR-12](#16-hard-rules-hr-01-to-hr-12)
+16. [Hard rules HR-01 to HR-15](#16-hard-rules-hr-01-to-hr-15)
 
 ---
 
@@ -261,8 +261,29 @@ frame 1800 at 29.97 DF is `00:01:00;02`, frame 17982 is `00:10:00;00`).
 * Required features: `TIMESTAMP_QUERY` (profiling; optional at runtime), `TEXTURE_FORMAT_16BIT_NORM`
   (10/12-bit uploads, optional with a fallback path), `FLOAT32_FILTERABLE` (optional: every core
   pass uses `textureLoad` and manual filtering so it is not required; see `shaders/common/bindings.wgsl`).
-* Required limits: `max_storage_textures_per_shader_stage >= 4`, `max_texture_dimension_2d >= 16384`,
-  `max_compute_workgroup_size_x/y >= 16`, `max_storage_buffer_binding_size >= 256 MiB`.
+* Required limits: the WebGPU default limits (`wgpu::Limits::default()`) plus
+  `max_texture_dimension_2d >= 16384`. Everything else MUST work within the defaults
+  (`max_storage_buffer_binding_size` 128 MiB, which holds one 3840x2160 `Rgba32Float` frame of
+  132 710 400 bytes; `max_compute_workgroup_storage_size` 16 KiB; 4 bind groups; 4 storage textures
+  per stage). Larger adapter limits MAY be requested to go faster, never to be correct.
+
+### 6.1.1 GPU vendor neutrality (normative, ADR-0006)
+
+Umbra MUST run correctly on **NVIDIA, AMD and Intel** GPUs, discrete and integrated, on both the DX12
+and the Vulkan backend. Rules:
+
+| Id | Rule |
+|---|---|
+| GV-1 | No vendor-specific code path in WGSL or in the render graph. Vendor differences are handled only by optional features with a tested fallback. |
+| GV-2 | Storage textures in `Rgba32Float` are **write-only** (`texture_storage_2d<rgba32float, write>`); a pass that needs to read and write the same image ping-pongs between two textures. `read_write` storage access is used only for `r32float`, `r32uint`, `r32sint` (WebGPU core). |
+| GV-3 | No assumption about subgroup size (NVIDIA 32, AMD 32 or 64, Intel 8 to 32). Subgroup operations are not used in v1. Reductions use workgroup memory and `u32`/`i32` atomics only (no 64-bit or float atomics). |
+| GV-4 | No reliance on behaviour that differs between drivers: out-of-range `textureLoad` (clamp coordinates explicitly), NaN and infinity propagation (sanitise inputs at decode and after every user FX with `select(x, 0.0, x != x)`), division by zero (guard), uninitialised variables, denormals. |
+| GV-5 | `TIMESTAMP_QUERY`, `TEXTURE_FORMAT_16BIT_NORM`, `FLOAT32_FILTERABLE`, `SHADER_F16` are optional. Missing features change speed or the available profiling, never pixels. |
+| GV-6 | Adapter selection: enumerate all adapters (`Instance::enumerate_adapters`), prefer `DeviceType::DiscreteGpu`, then `IntegratedGpu`; never pick a CPU adapter unless `--gpu-adapter warp` is given. The user can force an adapter by index or name substring (`--gpu-adapter`, Preferences > Hardware). `umbra-app --info` lists every adapter with vendor id (`0x10DE` NVIDIA, `0x1002` AMD, `0x8086` Intel, `0x1414` Microsoft WARP), device id, backend, driver name and version, and limits. |
+| GV-7 | Hybrid laptops (NVIDIA Optimus, AMD switchable graphics): `umbra-app.exe` exports `NvOptimusEnablement = 1` and `AmdPowerXpressRequestHighPerformance = 1` (linker `/EXPORT`, verified with `dumpbin /exports` in the M1-13 gate) so the driver starts it on the discrete GPU. |
+| GV-8 | Memory budget: on Windows the budget comes from DXGI `QueryVideoMemoryInfo` for the adapter matched by vendor and device id (queried in `cpp/common`, exposed through the bridge). Integrated GPUs share system memory: the default budget is 50 % of the reported shared budget, proxies default to on above 1080p, and the render cache uses `Rgba16Float` frames only. |
+| GV-9 | Device loss (driver reset, TDR, adapter removed) is recovered: the render graph and pools are rebuilt on a new device, the project is untouched, the viewer shows a notice. |
+| GV-10 | Every GPU-vs-CPU parity test and golden test runs on the vendor matrix of section 15.1 before a milestone is closed. |
 
 ### 6.2 Pixel format contract
 
@@ -326,7 +347,7 @@ without padding rules surprises. Each shader documents the field meaning of ever
    texture when their lifetimes do not overlap (interval colouring; `budget.rs` computes the peak).
 5. **Record and submit.** One command encoder per graph; wgpu inserts barriers.
 
-The pool is bounded by a VRAM budget (default 60 % of the adapter's reported memory, overridable).
+The pool is bounded by the render graph budget (section 9.3, rules ME-1 and ME-4).
 When the budget would be exceeded the graph is split into tiles (vertical strips with an overlap equal
 to the largest filter radius in the graph) instead of failing.
 
@@ -334,9 +355,9 @@ to the largest filter radius in the graph) instead of failing.
 
 | Cache | Key | Location | Eviction |
 |---|---|---|---|
-| Decoded frame cache | (media id, frame, decode params) | RAM (YUV planes) | LRU, budget 25 % of RAM |
+| Decoded frame cache | (media id, frame, decode params) | decoder surfaces (GPU) or RAM (YUV planes) | LRU, budget per 9.3 |
 | Clip render cache | (clip id, frame, clip hash) | VRAM, spills to RAM as `Rgba16Float` | LRU |
-| Node cache (Color page "Node Cache") | (node id, frame, upstream hash) | VRAM | LRU, user can pin |
+| Node cache (Color page "Node Cache") | (node id, frame, upstream hash) | VRAM as `Rgba16Float` | LRU, user can pin |
 | Thumbnail and waveform cache | (media id, frame or block) | disk `<cache>/thumbs` | size-bounded |
 
 Hashes are computed from the immutable snapshot (content hash of every parameter that affects the
@@ -427,47 +448,107 @@ Native unit tests run separately through CTest (`tests/cpp`, `cmake --preset win
 ## 9. Frames, memory and zero-copy
 
 "Zero-copy" in Umbra has a precise, testable meaning: **between the decoder's output surface and the
-first GPU shader that reads the frame there is at most one copy, and it writes directly into
-GPU-visible memory.** No intermediate CPU buffers, no format conversion on the CPU.
+first GPU shader that reads the frame there is no copy through CPU memory.** Hardware decode and
+hardware encode are the default for every stream the adapter's video engine supports, on NVIDIA,
+AMD and Intel (ADR-0007, codec matrix in UMBRA-SPEC-EMAD 7.6). Software decode is the fallback and
+the correctness oracle, never the primary path.
 
-### 9.1 Decode to GPU path (M2-02 to M2-04)
+### 9.1 Decode to GPU paths (M2-02 to M2-04, M2-12)
+
+Two paths produce **identical** `Rgba32Float` output (VG-HW-002); the path is chosen per reader when
+the clip is opened and reported in the clip's Media page attributes.
+
+**Path A, hardware zero-copy (default, ADR-0007).** The hardware decoder runs on the **same adapter
+and the same device** as the renderer: Rust gives the raw device of the wgpu device to `media_io`
+through the bridge (`wgpu-hal` `as_hal`), and the FFmpeg hardware device context is created from it
+instead of creating a second device.
 
 ```text
-FFmpeg (software or hw) --> AVFrame
-   hw frames: av_hwframe_transfer_data into system-memory planes is avoided where possible:
-     Windows D3D11VA/D3D12VA: copy surface -> shared staging (see 9.3, phase 2)
-     phase 1 (M2): av_hwframe_transfer_data -> CPU planes (one copy, counted)
-   --> planes written with av_image_copy_plane directly into a mapped wgpu staging buffer slice
-       lent by Rust through the bridge (&mut [u8], row pitch aligned to 256 bytes)
-   --> copy_buffer_to_texture (GPU, async)
-   --> yuv_to_rgb.wgsl --> Rgba32Float
+packet --> FFmpeg hwaccel on the renderer's device
+   DX12 backend:   d3d12va  --> ID3D12Resource (NV12 / P010 / P016 / Y210 / Y410 / AYUV)
+   Vulkan backend: vulkan (Vulkan Video) --> VkImage (multi-planar)
+   --> wrapped as wgpu textures through wgpu-hal (texture_from_raw), one view per plane
+       (R8Unorm / Rg8Unorm or R16Unorm / Rg16Unorm), decoder fence waited on the wgpu queue
+   --> yuv_to_rgb.wgsl reads the plane views --> Rgba32Float
+   --> the surface returns to the decoder pool when the fence of the frame that read it signals
 ```
 
-The staging buffers come from a ring of `wgpu::Buffer`s (`MAP_WRITE | COPY_SRC`), sized for the
-largest active media format, recycled after the GPU fence of the frame that used them signals.
+**Path B, upload.** Software decode (or a stream whose profile the video engine does not support):
+planes are written with `av_image_copy_plane` directly into a mapped wgpu staging buffer slice lent
+by Rust (row pitch 256), `copy_buffer_to_texture`, then the same `yuv_to_rgb.wgsl`. Exactly one copy,
+counted by the `frames_copied_cpu` metric.
 
-### 9.2 Memory budgets (defaults, overridable in Preferences)
+**Intra-frame codecs** (ProRes, DNxHR/DNxHD) have no fixed-function engine on PC GPUs. They are
+GPU-accelerated as a split: entropy decoding of the independent slices on the T4 worker threads,
+dequantisation, inverse DCT and colour conversion in WGSL compute (`shaders/codec/idct8x8.wgsl`,
+`shaders/codec/prores_dequant.wgsl`, `shaders/codec/dnx_dequant.wgsl`); encode mirrors it (forward DCT
+and quantisation on the GPU, entropy coding on T4). On the Vulkan backend the FFmpeg Vulkan compute
+ProRes decoder MAY be used instead when the probe finds it; both must pass the same parity test.
 
-| Pool | Default | Notes |
+### 9.2 Encode from the GPU (M2-07, M2-12)
+
+Deliver renders into `Rgba32Float`, applies the output transform and `rgb_to_yuv.wgsl` (8/10/12-bit,
+4:2:0/4:2:2/4:4:4). The packed planes are written by the shader into a GPU buffer and copied on the
+GPU (`copy_buffer_to_texture`) into a surface of the hardware encoder's frame pool, which is
+allocated on the renderer's device (D3D12 resource, D3D11 texture opened from a D3D12 shared handle,
+or VkImage, whichever the encoder accepts on that adapter according to the probe). No read-back to
+CPU memory on Path A. Software encoders and image sequences read back with `MAP_READ` buffers (one
+copy). EXR output reads back `Rgba32Float` (or `Rgba16Float` when the user selects half).
+
+### 9.3 Memory budgets (defaults, overridable in Preferences > Memory)
+
+Budgets are computed from the adapter at start-up and whenever the OS budget changes (DXGI
+`RegisterVideoMemoryBudgetChangeNotificationEvent`, Vulkan `VK_EXT_memory_budget` when present).
+
+| Pool | Discrete GPU default | Integrated GPU default | Notes |
+|---|---|---|---|
+| Render graph (transient textures) | 50 % of the OS video memory budget | 30 % of the shared budget | aliasing (ME-1), tiles when exceeded (ME-4) |
+| Hardware decoder surface pools | 8 surfaces per open reader, max 6 readers playing | 6 surfaces, max 4 readers | NV12/P010 at 1.5 to 3 bytes per pixel |
+| GPU frame caches (clip, node) | 20 % of the budget | 10 % | `Rgba16Float` (ME-2) |
+| RAM frame caches | 15 % of system RAM | 10 % | compressed YUV, never RGBA float |
+| Audio ahead of playhead | 2 s per track at 48 kHz f32 | same | ring buffers |
+| Undo history | 500 entries or 128 MiB | same | parameter diffs, never pixels |
+| Neural Engine (M9) | 25 % of the budget, released after each job | 15 % | tiled inference (ME-9) |
+
+### 9.4 Hardware interop rules
+
+* The decoder and encoder use the renderer's device; a second device is never created for video
+  (one device means no cross-adapter copies and one memory budget).
+* Hybrid laptops: if the hardware video engine needed by a stream exists only on the other adapter
+  (for example an Intel iGPU decoding a codec the discrete GPU cannot), the reader falls back to
+  Path B on the renderer's adapter; cross-adapter sharing is not used in v1.
+* Every hardware session has a software twin used by the parity tests and as the automatic fallback
+  on error (logged and shown as a notice, the codec never changes silently).
+* Surface formats are probed, never assumed: `umbra-app --info --codecs` prints, per adapter, every
+  codec, profile, bit depth, chroma format and maximum size for decode and encode, the zero-copy
+  path that works, and the session limit (JSON with `--json`).
+
+### 9.5 Memory efficiency rules (normative)
+
+Umbra must stay usable on an 8 GB laptop with an integrated GPU and scale to 8K on a workstation.
+
+| Id | Rule | Verified by |
 |---|---|---|
-| VRAM for render graph | 60 % of adapter memory | tiles when exceeded (6.5) |
-| Decoded frame cache | 25 % of system RAM | YUV planes, compressed size |
-| Audio ahead-of-playhead | 2 s per track at 48 kHz f32 | ring buffers |
-| Undo history | 500 entries or 256 MiB | oldest dropped first |
+| ME-1 | Render graph textures are transient and aliased: a physical texture is reused by every virtual image whose lifetime does not overlap (interval colouring), and textures are pooled by `(w, h, format)` across frames. Peak memory equals the largest live set, not the sum of the nodes. | test: 20 serial nodes at 4K use at most 3 frame-sized textures (`budget.rs` report) |
+| ME-2 | `Rgba32Float` is the processing format only (HR-05). Anything kept beyond one frame (clip cache, node cache, viewer cache, thumbnails, proxies) is stored as `Rgba16Float` on the GPU or compressed YUV / EXR half in RAM and on disk. | code review + cache unit tests |
+| ME-3 | Decoded frames stay in YUV (decoder surfaces or planes) until the graph consumes them; RGBA expansion happens once, inside the graph, at the processing resolution. | metric `bytes_per_decoded_frame` |
+| ME-4 | Tiling: when a graph would exceed its budget, or a frame exceeds `max_texture_dimension_2d` (up to 32K timelines), the graph runs in tiles with an overlap equal to the largest filter radius; output is identical to the untiled render (golden test with forced tiling). | VG-MEM-002 |
+| ME-5 | Resolution-aware playback: the viewer renders at the viewer's pixel size when Playback > Timeline Proxy Resolution is Half or Quarter (as in Resolve); spatial parameters (blur radius, grain size, tracking) are scaled so the look matches full resolution. Deliver always renders full resolution. | parity test full vs half within the documented tolerance |
+| ME-6 | Eviction under pressure: caches are LRU with a byte budget, shrink first when the OS budget drops, and the renderer never allocates past the budget (it tiles or lowers the playback resolution and shows a notice). Out-of-memory is never a crash (HR-08). | VG-MEM-003 (budget halved at runtime during playback) |
+| ME-7 | Streaming I/O: media files are never loaded whole; demuxers read with bounded buffers; audio waveforms use pre-computed peak files; still images above 64 MP are decoded in tiles. | code review |
+| ME-8 | No per-frame heap allocation on the playback hot path (T1, T3 audio callback): frame-scoped arenas and pre-allocated parameter buffers; GPU uniform data uses a ring buffer. | `assert_no_alloc` tests (HR-02) and allocation counter test on 300 played frames |
+| ME-9 | Neural Engine models run on tiles with overlap and feathered blending, load weights lazily, and unload after the job; at most one model is resident unless the budget allows more. | VG-STU-003 |
+| ME-10 | Accounting: every GPU allocation goes through the pool with a label; `umbra-app --mem-report` and the Help > Memory panel show per-pool usage, peak, and budget. | VG-MEM-001 |
+| ME-11 | Project data is compact: clips reference media by id, keyframes store only changed parameters, undo stores command diffs, analysis results (tracking, transcripts, depth) live in the project's cache folder, not in the project file. | project file of a 1 000 clip timeline <= 5 MB |
 
-### 9.3 Phase 2 hardware interop (post-M7, requires an ADR)
+Memory targets (validated in M3 and M8 on the vendor matrix):
 
-True zero-copy from a hardware decoder surface into wgpu requires backend-specific interop
-(`wgpu-hal` `texture_from_raw` with a D3D12 shared handle on Windows, `VkImage` import on Linux,
-`IOSurface` on macOS). It is out of scope for v1 and MUST be introduced behind a feature flag with a
-parity test against the phase 1 path.
-
-### 9.4 Read-back for delivery
-
-Deliver renders into `Rgba32Float`, applies the output transform and the encoder's pixel format
-conversion on the GPU (`rgb_to_yuv.wgsl`, 8/10/12-bit, 4:2:0/4:2:2/4:4:4), and reads back the packed
-planes with `MAP_READ` buffers (one copy). EXR output reads back `Rgba32Float` (or `Rgba16Float` when
-the user selects half).
+| Scenario | Target |
+|---|---|
+| Idle app, empty project | <= 350 MB RAM, <= 300 MB VRAM |
+| 4K UHD timeline, one H.265 10-bit track, 6 serial nodes, playing | <= 1.6 GB VRAM, <= 2.0 GB RAM |
+| Same on an integrated GPU with 8 GB system RAM | plays at Half proxy resolution without swapping |
+| 8K timeline, 3 nodes, Deliver | completes within the budget through tiling (ME-4) |
 
 ---
 
@@ -582,13 +663,31 @@ NVMe SSD. All figures are targets to be validated in the milestone that introduc
 
 | Platform | GPU backend | Hardware decode | Status |
 |---|---|---|---|
-| Windows 11 x64 | DX12 (default), Vulkan | D3D11VA/D3D12VA, NVDEC (CUDA), AMF, QSV | primary, CI |
+| Windows 10 22H2 / 11 x64 | DX12 (default), Vulkan | D3D12VA, D3D11VA (all vendors); NVDEC (NVIDIA), QSV (Intel) | primary, CI |
 | Linux x64 (Ubuntu 24.04+) | Vulkan | VAAPI, NVDEC | secondary (builds in M2) |
 | macOS 14+ arm64 | Metal | VideoToolbox | tertiary (builds in M4) |
 
+### 15.1 GPU vendor matrix (Windows)
+
+| Vendor | Minimum class (targets) | Decode path (in order) | Hardware encode (FFmpeg encoder) | Test machine |
+|---|---|---|---|---|
+| NVIDIA | GeForce GTX 10 series (Pascal) and newer, including laptop GPUs | D3D12VA, D3D11VA, NVDEC | NVENC: `h264_nvenc`, `hevc_nvenc`, `av1_nvenc` (AV1 on RTX 40 and newer) | developer laptop: GeForce RTX 5060 Laptop GPU (Blackwell) |
+| AMD | Radeon RX 5000 (RDNA 1) and newer; Radeon 680M/780M integrated | D3D12VA, D3D11VA | AMF: `h264_amf`, `hevc_amf`, `av1_amf` (AV1 on RX 7000 and newer) | **no local machine yet**: an RDNA 2 or newer GPU is required before a milestone with GPU work can be closed |
+| Intel | Iris Xe (Gen12) integrated, Arc discrete, Core Ultra integrated | D3D12VA, D3D11VA, QSV | QSV (oneVPL): `h264_qsv`, `hevc_qsv`, `av1_qsv` (AV1 on Arc and Core Ultra) | developer laptop: Intel integrated GPU (select with `--gpu-adapter intel`) |
+| Microsoft WARP | software DX12 rasteriser | software decode | software encoders only | GitHub Actions runners (no GPU) |
+
+Any vendor: Media Foundation encoders (`h264_mf`, `hevc_mf`) use whichever hardware encoder the
+driver exposes; software fallbacks are OpenH264 and SVT-AV1 (ADR-0005). Encoder and decoder
+availability is **probed at runtime** (open a 64x64 test session per codec at startup on T6, cache the
+result per adapter and driver version); generation lists above are guidance only and never hard-coded.
+ProRes (`prores_ks`) and DNxHR (`dnxhd`) are CPU encoders and identical on every vendor.
+
+Performance targets for integrated GPUs (Intel Iris Xe / Core Ultra, AMD 680M/780M): UI <= 16.6 ms,
+1080p 24p playback of one H.264/HEVC track with 3 serial nodes in real time, all five scopes <= 4 ms.
+
 ---
 
-## 16. Hard rules HR-01 to HR-12
+## 16. Hard rules HR-01 to HR-15
 
 | Id | Rule | Enforced by |
 |---|---|---|
@@ -604,3 +703,6 @@ NVMe SSD. All figures are targets to be validated in the milestone that introduc
 | HR-10 | Dependencies only from `docs/dependencies_allowlist.toml`; no GPL code or crates | `cargo deny`, ADR-0005 |
 | HR-11 | No emoji or pictographs anywhere in the repository | `check_gates.py` |
 | HR-12 | Every milestone ends with its verification gate green, recorded in `docs/phases/` | `tools/ci.ps1`, AGENTS.md |
+| HR-13 | Hardware decode and encode are the default wherever the adapter supports the stream (EMAD 7.6); every hardware path has a software twin with a parity test, and a fallback is visible to the user | VG-HW-001 to VG-HW-005 |
+| HR-14 | Memory budgets of section 9.3 are enforced by the pools; nothing allocates GPU memory outside a pool; rules ME-1 to ME-11 hold | VG-MEM-001 to VG-MEM-003 |
+| HR-15 | GPU vendor neutrality rules GV-1 to GV-10 | vendor matrix runs (15.1) |

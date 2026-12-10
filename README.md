@@ -61,6 +61,17 @@ two ideas:
 Everything is rendered on the GPU in scene-linear `Rgba32Float` from decode to encode; display
 transforms happen only at the viewer and at Deliver.
 
+* **Every DaVinci Resolve Studio feature is in scope** (UMBRA-SPEC-STUDIO): HDR, Super Scale, Magic
+  Mask, Depth Map, noise reduction, the Studio-only Resolve FX, transcription and text-based editing,
+  immersive audio, IMF and DCP, stereoscopic 3D, remote monitoring. Proprietary pieces (Dolby Vision,
+  Dolby Atmos renderer, encrypted DCP) are licence-gated and listed in STATUS.
+* **NVIDIA, AMD and Intel GPUs**, discrete and integrated, on DX12 and Vulkan (ADR-0006).
+* **Hardware decode and encode first**: H.264, HEVC and AV1 on NVDEC/NVENC, AMD VCN/AMF and Intel
+  Quick Sync, including 10-bit and 4:2:2 where the GPU supports it, zero-copy into the render graph;
+  ProRes and DNxHR GPU-accelerated (ADR-0007).
+* **Memory-efficient by design**: aliased transient textures, `Rgba16Float` or compressed caches,
+  tiling up to 32K, budgets from the OS with graceful degradation (ARCHITECTURE 9.3 to 9.5).
+
 ## The six pages
 
 A page switcher sits at the bottom of the window, as in Resolve. Every panel on every page can be
@@ -137,22 +148,24 @@ flowchart LR
 ```
 
 Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (threads, render graph, colour placement,
-zero-copy paths, error model, performance targets, hard rules HR-01 to HR-12).
+zero-copy paths, error model, performance targets, hard rules HR-01 to HR-15).
 
 ## Project status
 
-Milestones M1 to M7 are defined in [`TASKS.md`](TASKS.md), each with a Verification Gate. Current
+Milestones M1 to M9 are defined in [`TASKS.md`](TASKS.md), each with a Verification Gate. Current
 state and every stubbed entry point: [`docs/STATUS.md`](docs/STATUS.md).
 
 | Milestone | Scope | State |
 |---|---|---|
 | M1 | Workspace, native build, core model, shaders, CPU reference, GUI shell | In progress (M1-01 to M1-06 done) |
-| M2 | Media I/O (FFmpeg decode, hardware decode, encode, EXR/PNG) | Planned |
+| M2 | Media I/O: hardware-first decode and encode, zero-copy interop, GPU ProRes/DNxHR, memory budgets, EXR/PNG | Planned |
 | M3 | Media and Edit pages, playback, A/V sync | Planned |
 | M4 | Color page: colour management, node graph, primaries, LUTs, scopes | Planned |
 | M5 | Color page: secondaries, tracking, gallery, grade management | Planned |
 | M6 | Stage page: multiplane, shadow optics, atmosphere, keying | Planned |
 | M7 | Rigging, flattened 3D, Audio page, Deliver, hot reload, scripting | Planned |
+| M8 | Studio parity: classical Resolve Studio features (HDR, NR, Resolve FX, DCTL, immersive audio, IMF/DCP) | Planned |
+| M9 | Studio parity: Neural Engine features (Magic Mask, Depth Map, Super Scale, transcription, Voice Isolation) | Planned |
 
 ## Getting started
 
@@ -212,12 +225,14 @@ docs/            architecture, page specs, ADRs, status, references, UI tokens, 
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System architecture, threads, GPU, colour placement, verification, hard rules |
 | [`docs/SPEC_COLOR_PAGE.md`](docs/SPEC_COLOR_PAGE.md) | Color page: colour science, node graph, palettes, LUTs, scopes, shortcuts |
 | [`docs/SPEC_STAGE_PAGE.md`](docs/SPEC_STAGE_PAGE.md) | Stage page: optics, camera, atmosphere, keying, flattened 3D, rigging |
-| [`docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`](docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md) | Media, Edit, Audio, Deliver pages, media I/O, customisation |
+| [`docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`](docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md) | Media, Edit, Audio, Deliver pages, media I/O, hardware codec matrix, customisation |
+| [`docs/SPEC_STUDIO_FEATURES.md`](docs/SPEC_STUDIO_FEATURES.md) | Every DaVinci Resolve Studio feature, page-cited, mapped to tasks; Neural Engine |
+| [`docs/AGENT_BRIEF_ANTIGRAVITY.md`](docs/AGENT_BRIEF_ANTIGRAVITY.md) | Brief for the implementation agent: order of work, sources to fetch, environment, done criteria |
 | [`docs/UI_TOKENS.md`](docs/UI_TOKENS.md) | Colour, metric and typography tokens |
 | [`docs/REFERENCES.md`](docs/REFERENCES.md) | Manuals, standards, prior-art repositories, reuse policy |
 | [`docs/STATUS.md`](docs/STATUS.md) | Milestone progress and open stubs |
-| [`docs/adr/`](docs/adr) | Architecture decision records 0001 to 0005 |
-| [`TASKS.md`](TASKS.md) | Milestones M1 to M7 with verification gates |
+| [`docs/adr/`](docs/adr) | Architecture decision records 0001 to 0008 |
+| [`TASKS.md`](TASKS.md) | Milestones M1 to M9 with verification gates |
 | [`AGENTS.md`](AGENTS.md) | Notice to AI systems and rules for the implementation agent |
 
 ## Contributing
@@ -230,7 +245,7 @@ from a typical GitHub repository:
 2. **Wait for written approval.** Unapproved pull requests may be closed without review.
 3. Once approved, you may modify a private working copy only to prepare that contribution, and
    submit it to this repository. You may not publish the modified copy anywhere else.
-4. Follow [`AGENTS.md`](AGENTS.md) rules R-01 to R-14 and run `tools\ci.ps1`.
+4. Follow [`AGENTS.md`](AGENTS.md) rules R-01 to R-18 and run `tools\ci.ps1`.
 
 By submitting a contribution you agree to the contribution terms in [`LICENSE`](LICENSE) §5.
 

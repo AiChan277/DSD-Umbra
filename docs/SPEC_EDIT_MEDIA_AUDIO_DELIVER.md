@@ -416,7 +416,7 @@ All encoders are LGPL-compatible FFmpeg encoders, hardware encoders, or permissi
 | Container | Video codecs | Audio codecs |
 |---|---|---|
 | MP4 | H.264 (NVENC `h264_nvenc`, AMF `h264_amf`, QSV `h264_qsv`, Media Foundation `h264_mf`; software fallback OpenH264, BSD-2-Clause), HEVC 8/10-bit (NVENC, AMF, QSV, MF; no software fallback in v1), AV1 (NVENC on Ada+, AMF, QSV; software SVT-AV1, BSD-3-Clause-Clear) | AAC-LC (FFmpeg native `aac`), PCM not allowed in MP4 |
-| MOV | ProRes 422 Proxy / LT / 422 / HQ / 4444 / 4444 XQ (FFmpeg `prores_ks`, FourCC apco / apcs / apcn / apch / ap4h / ap4x), DNxHR LB / SQ / HQ / HQX / 444 (FFmpeg `dnxhd`), H.264/HEVC (hardware) | PCM 16/24-bit, AAC |
+| MOV | ProRes 422 Proxy / LT / 422 / HQ / 4444 / 4444 XQ (GPU-accelerated, 7.6; software twin FFmpeg `prores_ks`, FourCC apco / apcs / apcn / apch / ap4h / ap4x), DNxHR LB / SQ / HQ / HQX / 444 (FFmpeg `dnxhd`), H.264/HEVC (hardware) | PCM 16/24-bit, AAC |
 | MKV | H.264/HEVC/AV1 (as MP4), FFV1 (lossless archival) | PCM, FLAC, Opus, AAC |
 | MXF OP1a | DNxHR | PCM 24-bit (M2-07 optional) |
 | Image sequence | PNG 8/16-bit RGB(A) (`png` crate), OpenEXR half/float RGBA with PIZ, ZIP or DWAA compression (`exr` crate or OpenEXR through C++) | sidecar WAV/BWF |
@@ -466,11 +466,14 @@ channels and rate, colour primaries/transfer/matrix tags, start timecode). Built
 * Test: for each test file, decoding frame N directly after a seek equals frame N obtained by
   sequential decode (bit-exact planes) for N in a random set of 200 frames.
 
-### 7.2 Hardware decode (M2-03)
+### 7.2 Hardware decode (M2-03, M2-12)
 
-Order of preference per platform: Windows D3D12VA, D3D11VA, NVDEC (CUDA), QSV; Linux VAAPI, NVDEC;
-macOS VideoToolbox. Fallback to software on any hardware error (`hw_decoders` from `backend_info`).
-Hardware frames are transferred to system memory planes in phase 1 (ARCHITECTURE 9.1).
+Hardware decode is the default (HR-13). Order of preference per platform: Windows D3D12VA (DX12
+backend) or Vulkan Video (Vulkan backend), then D3D11VA, then the vendor decoders NVDEC (NVIDIA) and
+QSV (Intel); Linux Vulkan Video, VAAPI, NVDEC; macOS VideoToolbox. The decoder is created on the
+renderer's device and its surfaces are read by the GPU without a CPU copy (Path A, ARCHITECTURE 9.1).
+Fallback to software (Path B) on any hardware error or unsupported profile, with a notice; the clip's
+attributes show "Decode: hardware (D3D12VA, zero-copy)" or "Decode: software (reason)".
 
 ### 7.3 Upload and colour (M2-04)
 
@@ -486,10 +489,55 @@ on T4, cache 2 s ahead per track.
 
 ### 7.5 Encode and mux (M2-07)
 
-Encoders per 6.3; frames arrive from T1 as GPU-converted planes (ARCHITECTURE 9.4); audio from the Main
+Encoders per 6.3; frames arrive from T1 as GPU-converted planes (ARCHITECTURE 9.2); audio from the Main
 bus render. Muxing with FFmpeg (libavformat). The encoder probes hardware availability at queue time
 and reports a clear error ("HEVC requires a hardware encoder; none available") instead of falling back
 silently to a different codec.
+
+Hardware encode settings exposed on the Deliver page (mapped to each encoder's options, unsupported
+combinations greyed out from the probe): rate control (constant quality, VBR, CBR), quality or
+bitrate, preset (speed vs quality, 7 steps mapped per vendor), B-frames, look-ahead, GOP length,
+bit depth (8/10), chroma (4:2:0/4:2:2/4:4:4), profile and level, HDR10 SEI (mastering display, light
+level), and "split encode" (parallel sessions on one adapter, NVIDIA and Intel, when the probe
+reports more than one engine). When a render is split across encoders, segments are joined at IDR
+frames and the result is verified by a decode pass.
+
+### 7.6 Hardware codec matrix (M2-10 to M2-13, ADR-0007)
+
+"Fixed" means the adapter's fixed-function video engine (NVDEC/NVENC, AMD VCN through D3D12VA and
+AMF, Intel Quick Sync through D3D12VA and QSV). "GPU compute" means WGSL compute shaders on any
+vendor (ARCHITECTURE 9.1). "Probe" means support depends on the GPU generation and driver and is
+detected at runtime (`umbra-app --info --codecs`); the generations listed are the documented
+starting points to verify against the vendor matrices at task time (NVIDIA Video Encode and Decode
+GPU Support Matrix, AMD AMF/VCN documentation, Intel media capability tables).
+
+| Codec / profile | Decode | Encode | Software fallback |
+|---|---|---|---|
+| H.264 High 8-bit 4:2:0 | Fixed, all three vendors | Fixed, all three vendors (NVENC, AMF, QSV, MF) | decode FFmpeg; encode OpenH264 |
+| H.264 High 10 / High 4:2:2 10-bit | Probe (NVIDIA Blackwell, RTX 50 series) | Probe (NVIDIA Blackwell) | decode FFmpeg; encode none (codec greyed out) |
+| HEVC Main / Main 10 4:2:0 | Fixed, all three vendors | Fixed, all three vendors | decode FFmpeg; encode none |
+| HEVC 4:2:2 10-bit | Probe (Intel Gen12 and newer, NVIDIA Blackwell) | Probe (Intel Arc and newer, NVIDIA Blackwell) | decode FFmpeg |
+| HEVC 4:4:4 8/10-bit | Probe (NVIDIA Turing and newer, Intel Gen11 and newer) | Probe (same) | decode FFmpeg |
+| MV-HEVC (stereo, spatial) | Probe | Probe (NVENC, SPEC_STUDIO 1.1) | decode FFmpeg (base view) |
+| AV1 Main 8/10-bit | Probe (NVIDIA RTX 30+, AMD RX 6000+, Intel Gen12+) | Probe (NVIDIA RTX 40+, AMD RX 7000+, Intel Arc / Core Ultra) | decode dav1d through FFmpeg; encode SVT-AV1 |
+| VP9 Profile 0/2 | Probe (all three vendors, recent generations) | Probe (Intel only) | decode FFmpeg |
+| MPEG-2, VC-1 | Probe (D3D12VA/D3D11VA where exposed) | not offered | decode FFmpeg |
+| ProRes 422 Proxy to 4444 XQ | GPU compute (IDCT on GPU, entropy on T4); FFmpeg Vulkan compute decoder on the Vulkan backend when probed | GPU compute (DCT and quantisation on GPU, entropy on T4) | FFmpeg `prores`, `prores_ks` |
+| DNxHR LB to 444, DNxHD | GPU compute (same split) | GPU compute (same split) | FFmpeg `dnxhd` |
+| JPEG 2000 (DCP/IMF, M8-21) | CPU (OpenJPEG) with GPU colour conversion | CPU (OpenJPEG) with GPU DWT as an optimisation task | same |
+| PNG, EXR, DPX, TIFF | CPU decode/encode, GPU colour | same | same |
+| AAC, PCM, FLAC, Opus | CPU (no GPU benefit for audio) | CPU | same |
+
+Gates:
+
+| Gate | Check | Task |
+|---|---|---|
+| VG-HW-001 | `--info --codecs` on every machine of the vendor matrix lists the probed codecs; the JSON is recorded in the milestone report | M2-10 |
+| VG-HW-002 | for every probed hardware decoder: hardware planes equal software planes within 1 code value; Path A `Rgba32Float` equals Path B within 1e-6 | M2-03, M2-12 |
+| VG-HW-003 | zero-copy: `frames_copied_cpu` is 0 over 300 frames of H.264, HEVC and AV1 playback on Path A, on each vendor | M2-12 |
+| VG-HW-004 | hardware encode: 1080p `testsrc2` at the High preset has PSNR >= 45 dB against the source, decodes without errors in the software decoder, and runs >= 4x real time on discrete GPUs, >= 2x on integrated GPUs | M2-07, M2-11 |
+| VG-HW-005 | forced failure of every hardware session falls back to the software twin with a visible notice; no crash, no silent codec change | M2-03, M2-12 |
+| VG-HW-006 | GPU compute ProRes and DNxHR: decode equals FFmpeg software decode within 1 code value; encode output decodes in FFmpeg and has PSNR within 0.2 dB of `prores_ks` at the same profile | M2-13 |
 
 ---
 
@@ -650,6 +698,10 @@ base theme named by `extends`).
 | VG-MED-001 | probe of the test media set (generated with FFmpeg's `testsrc2` and `sine` sources at build time, no binary media committed) matches expected `MediaInfo` | M2-01 |
 | VG-MED-002 | frame-accurate seek (7.1) | M2-02 |
 | VG-MED-003 | decode-to-RGBA golden frames for 8-bit 4:2:0, 10-bit 4:2:2, 4:4:4 BT.709 and BT.2020 | M2-04 |
+| VG-HW-001..006 | hardware codec matrix (7.6) | M2-10 to M2-13 |
+| VG-MEM-001 | `--mem-report` per-pool accounting equals the sum of live allocations; idle and 4K playback targets of ARCHITECTURE 9.5 met on each vendor | M2-14 |
+| VG-MEM-002 | forced tiling render equals the untiled render bit-exactly (golden scenes) | M2-14 |
+| VG-MEM-003 | budget halved at runtime during 4K playback: caches shrink, playback continues (lower proxy resolution allowed), no out-of-memory error | M2-14 |
 | VG-EDT-001 | property test: random sequences of edit/trim commands keep I-TL-1 and undo restores the exact prior timeline | M3-04..M3-06 |
 | VG-EDT-002 | composite modes CPU vs GPU, 29 modes x 1 000 random pixel pairs | M3-09 |
 | VG-EDT-003 | A/V sync (10) | M3-10 |
