@@ -677,15 +677,24 @@ base theme named by `extends`).
 
 ### 12.4 Command registry and keymaps
 
-* Every action is a command id in `umbra-ui::commands::COMMANDS` with a title; menus, buttons,
-  shortcuts, the command palette (Ctrl+Shift+P, Umbra extension) and scripts dispatch ids.
-* Keymap presets: `davinci` (default), `premiere`, `blender` in `assets/keymaps/`. A user overlay
-  (`<data>/keymap.toml`) adds or removes bindings. The keyboard customisation dialog shows a
-  visual keyboard (as Resolve) with conflicts highlighted.
+* Every action is a command id in `umbra-ui::commands::COMMANDS` with a corresponding `CommandSpec`
+  (`umbra-ui::commands::COMMAND_SPECS`) holding its title, category, scope (`CommandContext`), and
+  availability (`Active` or `DisabledUntil { task, reason }`). Menus, toolbar buttons, page switcher
+  buttons, keyboard shortcuts, the command palette (`Ctrl+Shift+P`, Umbra extension) and scripts all
+  dispatch command ids through `UiShellState::dispatch_command`. Commands marked `DisabledUntil` are
+  shown greyed in menus with a tooltip naming their owning task and badged `[M#-#]` in the Command
+  Palette and Keyboard Customisation dialog.
+* Keymap presets: `davinci` (default), `premiere`, `blender` in `assets/keymaps/`, switchable at
+  runtime (Workspace > Keymap Preset, Preferences, or Keyboard Customisation) or via CLI
+  `--keymap <davinci|premiere|blender>`. A user overlay (`<data>/keymap.toml`, or `--keymap-overlay`)
+  adds (`[add]`), removes (`[remove]`), or replaces (`[bindings]`) bindings. The keyboard
+  customisation dialog shows a visual ANSI keyboard (`EMAD 12.4`) with selected keys and conflicts
+  highlighted using `Theme` semantic tokens (`accent`, `error`, `warning`).
 * Context: bindings are resolved for the active page first, then globally. The same chord MAY be bound
   to commands of different pages (for example Alt+Y: Color page Add Splitter/Combiner, Edit page Select
   Clips Forward); the preset loader rejects conflicts **within** one context (test
-  `presets_load_without_conflicts`).
+  `presets_load_without_conflicts`). `--gui-smoke` verifies live shortcut routing by pressing `Shift+6`
+  from a non-Color page and asserting `active_page == Page::Color`.
 
 ### 12.5 Scripting and macros (M7-17)
 

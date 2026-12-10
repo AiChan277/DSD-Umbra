@@ -2,6 +2,11 @@
 //! support, top menu/toolbar, and bottom page switcher (`docs/ARCHITECTURE.md` §10,
 //! `docs/UI_TOKENS.md` §8).
 
+use crate::commands::{
+    COMMAND_SPECS, CommandAvailability, CommandContext, ConflictKind, Keymap, KeymapError,
+    KeymapOverlay, KeymapPresetId, capture_pressed_chord, command_spec, fuzzy_match_score,
+    normalize_chord, page_command_id, poll_triggered_command,
+};
 use crate::i18n::LocaleStrings;
 use crate::icons;
 use crate::pages::{Page, Panel};
@@ -13,11 +18,11 @@ use crate::theme::{Theme, ThemeError};
 use crate::workspace::{DockNode, Split, WorkspacePreset};
 use dear_imgui_rs::{
     Condition, Context, ContextError, DockLayout, DockLayoutApply, DockNodeFlags, DockSplit,
-    FontConfig, FontError, FontId, FontSource, Id, StyleColor, StyleVar, Ui, WindowClass,
-    WindowClassViewportFlags, WindowFlags, WindowKey,
+    FontConfig, FontError, FontId, FontSource, Id, InputTextFlags, ItemHoveredFlags, Key, KeyMods,
+    StyleColor, StyleVar, Ui, WindowClass, WindowClassViewportFlags, WindowFlags, WindowKey,
 };
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -28,6 +33,16 @@ pub enum ShellError {
     Theme(#[from] ThemeError),
     #[error("font error: {0}")]
     Font(#[from] FontError),
+    #[error("keymap error: {0}")]
+    Keymap(#[from] KeymapError),
+}
+
+/// Outcome returned by [`UiShellState::dispatch_command`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandOutcome {
+    Executed(&'static str),
+    DisabledUntil { id: &'static str, task: &'static str, reason: &'static str },
+    Unknown(String),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -49,6 +64,28 @@ pub struct UiShellState {
     show_page_nav: bool,
     show_page_labels: bool,
     about_open: bool,
+    preferences_open: bool,
+    command_palette_open: bool,
+    command_palette_focus_input: bool,
+    command_palette_query: String,
+    command_palette_selection: usize,
+    keyboard_dialog_open: bool,
+    keyboard_filter: String,
+    keyboard_selected_cmd: Option<String>,
+    keyboard_capturing: bool,
+    keyboard_pending_chord: String,
+    keyboard_status_msg: Option<(String, bool)>,
+    keyboard_scope_filter: Option<CommandContext>,
+    keyboard_mod_ctrl: bool,
+    keyboard_mod_alt: bool,
+    keyboard_mod_shift: bool,
+    keymap_preset: KeymapPresetId,
+    keymap_presets: BTreeMap<KeymapPresetId, Keymap>,
+    keymap_overlay: KeymapOverlay,
+    keymap_overlay_path: Option<PathBuf>,
+    keymap: Keymap,
+    last_dispatched_command: Option<String>,
+    last_command_status: Option<(String, bool)>,
     project_title: String,
     timeline_title: String,
     window_keys: HashMap<(Page, Panel), WindowKey>,
@@ -104,6 +141,18 @@ impl UiShellState {
 
         let dock_layouts = Self::build_dock_layouts(&preset, &window_keys)?;
 
+        let mut keymap_presets = BTreeMap::new();
+        for id in KeymapPresetId::ALL {
+            keymap_presets.insert(id, Keymap::builtin(id)?);
+        }
+        let keymap_preset =
+            KeymapPresetId::from_name(&preset.keymap).unwrap_or(KeymapPresetId::Davinci);
+        let keymap_overlay = KeymapOverlay::default();
+        let keymap = keymap_presets
+            .get(&keymap_preset)
+            .ok_or_else(|| KeymapError::UnknownPreset(preset.keymap.clone()))?
+            .with_overlay(&keymap_overlay)?;
+
         Ok(Self {
             active_page: Page::Edit,
             preset,
@@ -114,6 +163,28 @@ impl UiShellState {
             show_page_nav: true,
             show_page_labels: true,
             about_open: false,
+            preferences_open: false,
+            command_palette_open: false,
+            command_palette_focus_input: false,
+            command_palette_query: String::new(),
+            command_palette_selection: 0,
+            keyboard_dialog_open: false,
+            keyboard_filter: String::new(),
+            keyboard_selected_cmd: Some("page.color".to_owned()),
+            keyboard_capturing: false,
+            keyboard_pending_chord: String::new(),
+            keyboard_status_msg: None,
+            keyboard_scope_filter: None,
+            keyboard_mod_ctrl: false,
+            keyboard_mod_alt: false,
+            keyboard_mod_shift: false,
+            keymap_preset,
+            keymap_presets,
+            keymap_overlay,
+            keymap_overlay_path: None,
+            keymap,
+            last_dispatched_command: None,
+            last_command_status: None,
             project_title: "Untitled Project".to_owned(),
             timeline_title: "Timeline 1".to_owned(),
             window_keys,
@@ -290,6 +361,159 @@ impl UiShellState {
         self.quit_requested
     }
 
+    /// Configure disk-backed keymap presets, initial preset override, and optional user overlay
+    /// file (`<data>/keymap.toml`, `EMAD 12.4`).
+    pub fn configure_keymaps(
+        &mut self,
+        keymaps_dir: Option<&Path>,
+        preset_override: Option<KeymapPresetId>,
+        overlay_path: Option<PathBuf>,
+    ) -> Result<(), ShellError> {
+        let mut presets = BTreeMap::new();
+        for id in KeymapPresetId::ALL {
+            presets.insert(id, Keymap::load_preset(keymaps_dir, id)?);
+        }
+        self.keymap_presets = presets;
+
+        if let Some(ref path) = overlay_path {
+            self.keymap_overlay = KeymapOverlay::load_optional(path)?;
+        } else {
+            self.keymap_overlay = KeymapOverlay::default();
+        }
+        self.keymap_overlay_path = overlay_path;
+
+        let chosen = if let Some(explicit) = preset_override {
+            explicit
+        } else if let Some(ref overlay_name) = self.keymap_overlay.preset {
+            KeymapPresetId::from_name(overlay_name).unwrap_or(self.keymap_preset)
+        } else {
+            KeymapPresetId::from_name(&self.preset.keymap).unwrap_or(self.keymap_preset)
+        };
+        self.keymap_preset = chosen;
+        self.rebuild_active_keymap()?;
+        Ok(())
+    }
+
+    fn rebuild_active_keymap(&mut self) -> Result<(), KeymapError> {
+        let base = self
+            .keymap_presets
+            .get(&self.keymap_preset)
+            .ok_or_else(|| KeymapError::UnknownPreset(self.keymap_preset.stem().to_owned()))?;
+        self.keymap = base.with_overlay(&self.keymap_overlay)?;
+        Ok(())
+    }
+
+    #[must_use]
+    pub const fn keymap_preset(&self) -> KeymapPresetId {
+        self.keymap_preset
+    }
+
+    /// Switch the active keymap preset at runtime (`EMAD 12.4`).
+    pub fn set_keymap_preset(&mut self, id: KeymapPresetId) {
+        self.keymap_preset = id;
+        self.keymap_overlay.preset = Some(id.stem().to_owned());
+        if let Err(err) = self.rebuild_active_keymap() {
+            self.keyboard_status_msg = Some((format!("Keymap switch error: {err}"), true));
+        } else {
+            self.keyboard_status_msg = Some((format!("Keymap: {}", id.display_name()), false));
+        }
+    }
+
+    #[must_use]
+    pub const fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    #[must_use]
+    pub fn last_dispatched_command(&self) -> Option<&str> {
+        self.last_dispatched_command.as_deref()
+    }
+
+    #[must_use]
+    pub const fn is_command_palette_open(&self) -> bool {
+        self.command_palette_open
+    }
+
+    pub fn open_command_palette(&mut self) {
+        self.command_palette_open = true;
+        self.command_palette_focus_input = true;
+        self.command_palette_query.clear();
+        self.command_palette_selection = 0;
+    }
+
+    #[must_use]
+    pub const fn is_keyboard_customization_open(&self) -> bool {
+        self.keyboard_dialog_open
+    }
+
+    pub fn open_keyboard_customization(&mut self) {
+        self.keyboard_dialog_open = true;
+        self.keyboard_capturing = false;
+    }
+
+    #[must_use]
+    pub fn keymap_overlay(&self) -> &KeymapOverlay {
+        &self.keymap_overlay
+    }
+
+    pub fn add_user_binding(&mut self, cmd_id: &str, chord: &str) -> Result<(), KeymapError> {
+        self.keymap_overlay.add_binding(cmd_id, chord)?;
+        self.rebuild_active_keymap()
+    }
+
+    pub fn remove_user_binding(&mut self, cmd_id: &str, chord: &str) -> Result<(), KeymapError> {
+        self.keymap_overlay.remove_binding(cmd_id, chord)?;
+        self.rebuild_active_keymap()
+    }
+
+    /// Unified command dispatcher called by menus, toolbar buttons, page switcher,
+    /// shortcuts, and the Command Palette (`EMAD 12.4`).
+    pub fn dispatch_command(&mut self, cmd_id: &str) -> CommandOutcome {
+        let Some(spec) = command_spec(cmd_id) else {
+            self.last_command_status = Some((format!("Unknown command: {cmd_id}"), true));
+            return CommandOutcome::Unknown(cmd_id.to_owned());
+        };
+        self.last_dispatched_command = Some(spec.id.to_owned());
+        if let CommandAvailability::DisabledUntil { task, reason } = spec.availability {
+            self.last_command_status =
+                Some((format!("Disabled until {task}: {} ({reason})", spec.title), true));
+            return CommandOutcome::DisabledUntil { id: spec.id, task, reason };
+        }
+
+        match spec.id {
+            "page.media" => self.set_page(Page::Media),
+            "page.edit" => self.set_page(Page::Edit),
+            "page.stage" => self.set_page(Page::Stage),
+            "page.color" => self.set_page(Page::Color),
+            "page.audio" => self.set_page(Page::Audio),
+            "page.deliver" => self.set_page(Page::Deliver),
+            "app.preferences" => self.preferences_open = true,
+            "app.command_palette" => self.open_command_palette(),
+            "app.keyboard_customization" => self.open_keyboard_customization(),
+            "app.quit" => self.quit_requested = true,
+            "window.tear_off_panel" => {
+                let target = self
+                    .focused_panel
+                    .or_else(|| self.preset.visible_panels(self.active_page).first().copied());
+                if let Some(panel) = target {
+                    self.pending_actions
+                        .push((self.active_page, PanelChromeAction::TearOff(panel)));
+                }
+            }
+            "window.reset_workspace" => self.reset_page_layout(self.active_page),
+            "window.keymap_default" => self.set_keymap_preset(KeymapPresetId::Davinci),
+            "window.keymap_premiere" => self.set_keymap_preset(KeymapPresetId::Premiere),
+            "window.keymap_blender" => self.set_keymap_preset(KeymapPresetId::Blender),
+            "view.show_page_navigation" => self.show_page_nav = !self.show_page_nav,
+            "view.show_page_icons_and_labels" => self.show_page_labels = true,
+            "view.show_page_icons_only" => self.show_page_labels = false,
+            _ => {}
+        }
+
+        self.last_command_status = Some((spec.title.to_owned(), false));
+        CommandOutcome::Executed(spec.id)
+    }
+
     #[must_use]
     pub fn frame_counter(&self) -> u64 {
         self.frame_counter
@@ -386,69 +610,237 @@ impl UiShellState {
         let dock_h = (vp_size[1] - top_chrome_h - page_bar_h).max(64.0);
         self.draw_active_page_dockspace(ui, [vp_pos[0], dock_y], [vp_size[0], dock_h]);
 
+        // Dispatch global & page-context keyboard shortcuts when not capturing text or rebinding.
+        self.process_shortcuts(ui);
+
         // 5. Submit all visible docked, torn-off, and floating panels.
         self.draw_panels(ui, &metrics);
 
-        // 6. Optional About modal (`UI-M5`).
+        // 6. Command Palette, Keyboard Customization, Preferences, and About dialogs.
+        if self.command_palette_open {
+            self.draw_command_palette(ui, &metrics);
+        }
+        if self.keyboard_dialog_open {
+            self.draw_keyboard_customization_dialog(ui, &metrics);
+        }
+        if self.preferences_open {
+            self.draw_preferences_dialog(ui, &metrics);
+        }
         if self.about_open {
             self.draw_about_dialog(ui, &metrics);
         }
     }
 
-    fn draw_main_menus(&mut self, ui: &Ui) {
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("file", "File")) {
-            let _ = ui.menu_item("New Project");
-            let _ = ui.menu_item("Save Project");
-            ui.separator();
-            if ui.menu_item("Exit") {
-                self.quit_requested = true;
+    fn process_shortcuts(&mut self, ui: &Ui) {
+        if self.keyboard_capturing {
+            if ui.is_key_pressed_with_repeat(Key::Escape, false) {
+                self.keyboard_capturing = false;
+                self.keyboard_status_msg = Some(("Shortcut capture cancelled".to_owned(), false));
+            } else if let Some(chord) = capture_pressed_chord(ui) {
+                self.keyboard_pending_chord = chord;
+                self.keyboard_capturing = false;
             }
+            return;
+        }
+        if self.command_palette_open {
+            if ui.is_key_pressed_with_repeat(Key::Escape, false) {
+                self.command_palette_open = false;
+            }
+            return;
+        }
+        if ui.io().want_text_input() {
+            return;
+        }
+        if let Some(cmd_id) = poll_triggered_command(ui, &self.keymap, self.active_page) {
+            let cmd = cmd_id.to_owned();
+            let _ = self.dispatch_command(&cmd);
+        } else {
+            // Command Palette shortcut remains available even if a preset omits it.
+            let mods = crate::commands::pressed_mods(ui);
+            if mods == (KeyMods::CTRL | KeyMods::SHIFT)
+                && ui.is_key_pressed_with_repeat(Key::P, false)
+            {
+                let _ = self.dispatch_command("app.command_palette");
+            }
+        }
+    }
+
+    fn menu_command(&self, ui: &Ui, cmd_id: &str, selected: bool, pending: &mut Option<String>) {
+        let Some(spec) = command_spec(cmd_id) else {
+            return;
+        };
+        let enabled = spec.availability.is_active();
+        let shortcut = self.keymap.primary_shortcut(cmd_id);
+        if ui.menu_item_enabled_selected(spec.title, shortcut, selected, enabled) {
+            *pending = Some(spec.id.to_owned());
+        }
+        if !enabled
+            && ui.is_item_hovered_with_flags(ItemHoveredFlags::ALLOW_WHEN_DISABLED)
+            && let CommandAvailability::DisabledUntil { task, reason } = spec.availability
+        {
+            ui.tooltip_text(format!("Disabled until {task}: {reason}"));
+        }
+    }
+
+    fn draw_main_menus(&mut self, ui: &Ui) {
+        let mut clicked: Option<String> = None;
+
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("file", "File")) {
+            self.menu_command(ui, "app.new_project", false, &mut clicked);
+            self.menu_command(ui, "app.save", false, &mut clicked);
+            self.menu_command(ui, "app.import_media", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "app.preferences", false, &mut clicked);
+            self.menu_command(ui, "app.keyboard_customization", false, &mut clicked);
+            self.menu_command(ui, "app.command_palette", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "app.quit", false, &mut clicked);
         }
         if let Some(_m) = ui.begin_menu(self.strings.menu_title("edit", "Edit")) {
-            let _ = ui.menu_item("Undo");
-            let _ = ui.menu_item("Redo");
+            self.menu_command(ui, "app.undo", false, &mut clicked);
+            self.menu_command(ui, "app.redo", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "edit.delete", false, &mut clicked);
+            self.menu_command(ui, "edit.ripple_delete", false, &mut clicked);
         }
-        for (id, fallback) in
-            [("trim", "Trim"), ("timeline", "Timeline"), ("clip", "Clip"), ("mark", "Mark")]
-        {
-            if let Some(_m) = ui.begin_menu(self.strings.menu_title(id, fallback)) {
-                let _ = ui.menu_item(format!("{fallback} Actions..."));
-            }
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("trim", "Trim")) {
+            self.menu_command(ui, "edit.select_mode", false, &mut clicked);
+            self.menu_command(ui, "edit.trim_mode", false, &mut clicked);
+            self.menu_command(ui, "edit.blade_mode", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "edit.slip", false, &mut clicked);
+            self.menu_command(ui, "edit.slide", false, &mut clicked);
+            self.menu_command(ui, "edit.roll", false, &mut clicked);
+            self.menu_command(ui, "edit.ripple_trim_start", false, &mut clicked);
+            self.menu_command(ui, "edit.ripple_trim_end", false, &mut clicked);
+        }
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("timeline", "Timeline")) {
+            self.menu_command(ui, "edit.insert", false, &mut clicked);
+            self.menu_command(ui, "edit.overwrite", false, &mut clicked);
+            self.menu_command(ui, "edit.replace", false, &mut clicked);
+            self.menu_command(ui, "edit.place_on_top", false, &mut clicked);
+            self.menu_command(ui, "edit.append", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "edit.blade", false, &mut clicked);
+            self.menu_command(ui, "edit.select_clips_forward", false, &mut clicked);
+            self.menu_command(ui, "edit.add_transition", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "edit.link_toggle", false, &mut clicked);
+            self.menu_command(ui, "edit.snapping_toggle", false, &mut clicked);
+        }
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("clip", "Clip")) {
+            self.menu_command(ui, "edit.compound_clip", false, &mut clicked);
+            self.menu_command(ui, "edit.retime_controls", false, &mut clicked);
+        }
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("mark", "Mark")) {
+            self.menu_command(ui, "mark.in", false, &mut clicked);
+            self.menu_command(ui, "mark.out", false, &mut clicked);
+            self.menu_command(ui, "mark.clear_in_out", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "mark.add_marker", false, &mut clicked);
         }
         if let Some(_m) = ui.begin_menu(self.strings.menu_title("view", "View")) {
-            let label = &self.strings.panel_chrome.show_page_navigation;
-            if ui.menu_item_enabled_selected(label, None::<&str>, self.show_page_nav, true) {
-                self.show_page_nav = !self.show_page_nav;
-            }
+            self.menu_command(ui, "view.show_page_navigation", self.show_page_nav, &mut clicked);
+            self.menu_command(
+                ui,
+                "view.show_page_icons_and_labels",
+                self.show_page_labels,
+                &mut clicked,
+            );
+            self.menu_command(
+                ui,
+                "view.show_page_icons_only",
+                !self.show_page_labels,
+                &mut clicked,
+            );
         }
-        for (id, fallback) in
-            [("playback", "Playback"), ("stage", "Stage"), ("color", "Color"), ("audio", "Audio")]
-        {
-            if let Some(_m) = ui.begin_menu(self.strings.menu_title(id, fallback)) {
-                let _ = ui.menu_item(format!("{fallback} Settings..."));
-            }
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("playback", "Playback")) {
+            self.menu_command(ui, "transport.play_forward", false, &mut clicked);
+            self.menu_command(ui, "transport.play_reverse", false, &mut clicked);
+            self.menu_command(ui, "transport.stop", false, &mut clicked);
+            self.menu_command(ui, "transport.toggle_play", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "transport.prev_frame", false, &mut clicked);
+            self.menu_command(ui, "transport.next_frame", false, &mut clicked);
+            self.menu_command(ui, "transport.prev_edit", false, &mut clicked);
+            self.menu_command(ui, "transport.next_edit", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "deliver.add_to_queue", false, &mut clicked);
+            self.menu_command(ui, "deliver.render_all", false, &mut clicked);
+        }
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("stage", "Stage")) {
+            self.menu_command(ui, "stage.toggle_quad_view", false, &mut clicked);
+            self.menu_command(ui, "stage.add_keyframe", false, &mut clicked);
+            self.menu_command(ui, "stage.graph_editor", false, &mut clicked);
+        }
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("color", "Color")) {
+            self.menu_command(ui, "color.add_serial", false, &mut clicked);
+            self.menu_command(ui, "color.add_serial_before", false, &mut clicked);
+            self.menu_command(ui, "color.add_parallel", false, &mut clicked);
+            self.menu_command(ui, "color.add_layer", false, &mut clicked);
+            self.menu_command(ui, "color.add_outside", false, &mut clicked);
+            self.menu_command(ui, "color.add_splitter_combiner", false, &mut clicked);
+            self.menu_command(ui, "color.append_node", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "color.add_serial_cpw", false, &mut clicked);
+            self.menu_command(ui, "color.add_serial_lpw", false, &mut clicked);
+            self.menu_command(ui, "color.add_serial_ppw", false, &mut clicked);
+            self.menu_command(ui, "color.add_serial_pcw", false, &mut clicked);
+            ui.separator();
+            self.menu_command(ui, "color.toggle_node", false, &mut clicked);
+            self.menu_command(ui, "color.toggle_all_nodes", false, &mut clicked);
+            self.menu_command(ui, "color.bypass_all", false, &mut clicked);
+            self.menu_command(ui, "color.highlight", false, &mut clicked);
+            self.menu_command(ui, "color.highlight_bw", false, &mut clicked);
+            self.menu_command(ui, "color.grab_still", false, &mut clicked);
+            self.menu_command(ui, "color.split_wipe", false, &mut clicked);
+            self.menu_command(ui, "color.reset_node", false, &mut clicked);
+            self.menu_command(ui, "color.prev_node", false, &mut clicked);
+            self.menu_command(ui, "color.next_node", false, &mut clicked);
+        }
+        if let Some(_m) = ui.begin_menu(self.strings.menu_title("audio", "Audio")) {
+            let _ = ui.menu_item_enabled_selected(
+                "EQ, Dynamics & Bus Mix (M7-11)",
+                None::<&str>,
+                false,
+                false,
+            );
         }
         if let Some(_m) = ui.begin_menu(self.strings.menu_title("workspace", "Workspace")) {
             for page in Page::ALL {
-                if ui.menu_item_enabled_selected(
-                    self.strings.page_title(page),
-                    None::<&str>,
+                self.menu_command(
+                    ui,
+                    page_command_id(page),
                     self.active_page == page,
-                    true,
-                ) {
-                    self.active_page = page;
+                    &mut clicked,
+                );
+            }
+            ui.separator();
+            if let Some(_km) = ui.begin_menu("Keymap Preset") {
+                for preset_id in KeymapPresetId::ALL {
+                    self.menu_command(
+                        ui,
+                        preset_id.command_id(),
+                        self.keymap_preset == preset_id,
+                        &mut clicked,
+                    );
                 }
             }
             ui.separator();
-            if ui.menu_item("Reset UI Layout") {
-                self.reset_page_layout(self.active_page);
-            }
+            self.menu_command(ui, "window.tear_off_panel", false, &mut clicked);
+            self.menu_command(ui, "window.save_workspace", false, &mut clicked);
+            self.menu_command(ui, "window.reset_workspace", false, &mut clicked);
+            self.menu_command(ui, "script.console", false, &mut clicked);
         }
         if let Some(_m) = ui.begin_menu(self.strings.menu_title("help", "Help")) {
             let about_label = format!("About {}", self.strings.app.name);
             if ui.menu_item(about_label) {
                 self.about_open = true;
             }
+        }
+
+        if let Some(cmd_id) = clicked {
+            let _ = self.dispatch_command(&cmd_id);
         }
     }
 
@@ -463,6 +855,8 @@ impl UiShellState {
         let _pad = ui.push_style_var(StyleVar::WindowPadding([metrics.padding_px, 0.0]));
         let _border = ui.push_style_var(StyleVar::WindowBorderSize(0.0));
         let _round = ui.push_style_var(StyleVar::WindowRounding(0.0));
+        let mut clicked: Option<String> = None;
+
         ui.window("##umbra_top_toolbar")
             .position(pos, Condition::Always)
             .size(size, Condition::Always)
@@ -501,13 +895,11 @@ impl UiShellState {
                     self.theme.colors.accent,
                 );
 
-                // Wordmark beside lamp icon.
                 let text_x = win_pos[0] + pad * 2.0 + icon_sz;
                 let text_y = win_pos[1] + (win_size[1] - metrics.font_title_px) * 0.5;
                 let font = self.handles.font_semibold.or(self.handles.font_regular);
                 let app_name = self.strings.app.name.clone();
                 let proj = format!("  {} / {}", self.project_title, self.timeline_title);
-                let preset_label = format!("Workspace: {}", self.preset.name);
                 ui.with_window_draw_list(|dl| {
                     if let Some(f) = font {
                         dl.add_text_with_font(
@@ -526,15 +918,64 @@ impl UiShellState {
                             &app_name,
                         );
                     }
-                    let center_x = win_pos[0] + win_size[0] * 0.42;
+                    let center_x = win_pos[0] + 185.0 * metrics.dpi_scale;
                     let mid_y = win_pos[1] + (win_size[1] - metrics.font_body_px) * 0.5;
                     dl.add_text([center_x, mid_y], hex_color(self.theme.colors.text_mid), &proj);
-                    let right_x = (win_pos[0] + win_size[0] - 210.0 * metrics.dpi_scale)
-                        .max(win_pos[0] + pad);
-                    dl.add_text([right_x, mid_y], hex_color(self.theme.colors.text), &preset_label);
                 });
-                ui.dummy([size[0] - pad * 2.0, (size[1] - 4.0).max(1.0)]);
+
+                // Interactive toolbar action buttons dispatched through the unified command dispatcher.
+                let btn_h = (win_size[1] - 8.0 * metrics.dpi_scale).max(20.0);
+                let btn_y = (win_size[1] - btn_h) * 0.5;
+                let key_label = format!("Keys: {}", self.keymap_preset.display_name());
+                let buttons: [(&str, &str, f32); 5] = [
+                    ("Undo", "app.undo", 52.0 * metrics.dpi_scale),
+                    ("Redo", "app.redo", 52.0 * metrics.dpi_scale),
+                    ("Palette", "app.command_palette", 64.0 * metrics.dpi_scale),
+                    (&key_label, "app.keyboard_customization", 160.0 * metrics.dpi_scale),
+                    ("Reset Layout", "window.reset_workspace", 96.0 * metrics.dpi_scale),
+                ];
+                let total_btn_w: f32 = buttons.iter().map(|(_, _, w)| *w).sum::<f32>() + pad * 5.0;
+                let preset_label = format!("Workspace: {}", self.preset.name);
+                let preset_w = 185.0 * metrics.dpi_scale;
+                let mut cur_x =
+                    (win_size[0] - total_btn_w - preset_w - pad).max(400.0 * metrics.dpi_scale);
+
+                for (label, cmd_id, bw) in buttons {
+                    ui.set_cursor_pos([cur_x, btn_y]);
+                    let spec = command_spec(cmd_id);
+                    let enabled = spec.is_some_and(|s| s.availability.is_active());
+                    let _disabled = ui.begin_disabled_with_cond(!enabled);
+                    if ui.button_with_size(label, [bw, btn_h]) {
+                        clicked = Some(cmd_id.to_owned());
+                    }
+                    drop(_disabled);
+                    if ui.is_item_hovered_with_flags(ItemHoveredFlags::ALLOW_WHEN_DISABLED)
+                        && let Some(s) = spec
+                    {
+                        match s.availability {
+                            CommandAvailability::Active => {
+                                if let Some(sc) = self.keymap.primary_shortcut(cmd_id) {
+                                    ui.tooltip_text(format!("{} ({sc})", s.title));
+                                } else {
+                                    ui.tooltip_text(s.title);
+                                }
+                            }
+                            CommandAvailability::DisabledUntil { task, reason } => {
+                                ui.tooltip_text(format!("Disabled until {task}: {reason}"));
+                            }
+                        }
+                    }
+                    cur_x += bw + pad * 0.6;
+                }
+
+                let label_y = (win_size[1] - metrics.font_body_px) * 0.5;
+                ui.set_cursor_pos([(win_size[0] - preset_w).max(cur_x), label_y]);
+                ui.text_colored(self.theme.colors.text.to_rgba_f32(), &preset_label);
             });
+
+        if let Some(cmd_id) = clicked {
+            let _ = self.dispatch_command(&cmd_id);
+        }
     }
 
     fn draw_page_switcher(
@@ -585,6 +1026,7 @@ impl UiShellState {
                 let total_w = btn_w * (Page::ALL.len() as f32);
                 let start_x = ((win_size[0] - total_w) * 0.5).max(metrics.padding_px);
 
+                let mut page_cmd: Option<&'static str> = None;
                 for (idx, page) in Page::ALL.into_iter().enumerate() {
                     let active = self.active_page == page;
                     let bx = start_x + idx as f32 * btn_w;
@@ -592,7 +1034,7 @@ impl UiShellState {
                     ui.set_cursor_pos([bx, by]);
                     let btn_id = format!("##page_btn_{}", page.stable_id());
                     if ui.invisible_button(&btn_id, [btn_w, btn_h]) {
-                        self.active_page = page;
+                        page_cmd = Some(page_command_id(page));
                     }
                     let hovered = ui.is_item_hovered();
                     let min_p = [win_pos[0] + bx, win_pos[1] + by];
@@ -688,20 +1130,23 @@ impl UiShellState {
                     let lbl_both = &self.strings.panel_chrome.show_icons_and_labels;
                     if ui.menu_item_enabled_selected(
                         lbl_both,
-                        None::<&str>,
+                        self.keymap.primary_shortcut("view.show_page_icons_and_labels"),
                         self.show_page_labels,
                         true,
                     ) {
-                        self.show_page_labels = true;
+                        page_cmd = Some("view.show_page_icons_and_labels");
                     }
                     if ui.menu_item_enabled_selected(
                         lbl_only,
-                        None::<&str>,
+                        self.keymap.primary_shortcut("view.show_page_icons_only"),
                         !self.show_page_labels,
                         true,
                     ) {
-                        self.show_page_labels = false;
+                        page_cmd = Some("view.show_page_icons_only");
                     }
+                }
+                if let Some(cmd) = page_cmd {
+                    let _ = self.dispatch_command(cmd);
                 }
             });
     }
@@ -892,6 +1337,684 @@ impl UiShellState {
             });
         self.about_open = opened;
     }
+
+    fn draw_command_palette(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let mut opened = self.command_palette_open;
+        let vp = ui.main_viewport();
+        let vp_pos = vp.pos();
+        let vp_size = vp.size();
+        let pal_w = (540.0 * metrics.dpi_scale).min(vp_size[0] - 32.0).max(320.0);
+        let pal_h = (380.0 * metrics.dpi_scale).min(vp_size[1] - 64.0).max(240.0);
+        let pal_pos =
+            [vp_pos[0] + (vp_size[0] - pal_w) * 0.5, vp_pos[1] + 92.0 * metrics.dpi_scale];
+
+        let mut matches: Vec<(i32, &'static crate::commands::CommandSpec)> = COMMAND_SPECS
+            .iter()
+            .filter_map(|spec| {
+                let sc = self.keymap.primary_shortcut(spec.id).unwrap_or("");
+                let hay = format!(
+                    "{} {} {} {} {}",
+                    spec.title,
+                    spec.id,
+                    spec.category,
+                    spec.context.label(),
+                    sc
+                );
+                fuzzy_match_score(&self.command_palette_query, &hay).map(|s| {
+                    let active_bonus = if spec.availability.is_active() { 100 } else { 0 };
+                    (s + active_bonus, spec)
+                })
+            })
+            .collect();
+        matches.sort_by(|(sa, a), (sb, b)| sb.cmp(sa).then_with(|| a.title.cmp(b.title)));
+        if matches.is_empty() {
+            self.command_palette_selection = 0;
+        } else if self.command_palette_selection >= matches.len() {
+            self.command_palette_selection = matches.len() - 1;
+        }
+
+        let mut execute_cmd: Option<&'static str> = None;
+        ui.window("Command Palette###command_palette")
+            .position(pal_pos, Condition::Appearing)
+            .size([pal_w, pal_h], Condition::Appearing)
+            .opened(&mut opened)
+            .flags(WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
+            .build(|| {
+                if self.command_palette_focus_input {
+                    ui.set_keyboard_focus_here();
+                    self.command_palette_focus_input = false;
+                }
+                let enter_pressed = ui
+                    .input_text("##palette_search", &mut self.command_palette_query)
+                    .hint("Filter commands, scopes, or shortcuts...")
+                    .flags(InputTextFlags::AUTO_SELECT_ALL | InputTextFlags::ENTER_RETURNS_TRUE)
+                    .build();
+
+                if !matches.is_empty() {
+                    if ui.is_key_pressed_with_repeat(Key::DownArrow, true) {
+                        self.command_palette_selection =
+                            (self.command_palette_selection + 1) % matches.len();
+                    } else if ui.is_key_pressed_with_repeat(Key::UpArrow, true) {
+                        self.command_palette_selection = self
+                            .command_palette_selection
+                            .checked_sub(1)
+                            .unwrap_or(matches.len() - 1);
+                    }
+                    if enter_pressed {
+                        execute_cmd = Some(matches[self.command_palette_selection].1.id);
+                    }
+                }
+
+                ui.separator();
+                let list_h = (pal_h - 88.0 * metrics.dpi_scale).max(120.0);
+                ui.child_window("##palette_results").size([0.0, list_h]).border(true).build(|| {
+                    for (idx, (_, spec)) in matches.iter().enumerate() {
+                        let is_sel = idx == self.command_palette_selection;
+                        let enabled = spec.availability.is_active();
+                        let sc = self.keymap.primary_shortcut(spec.id).unwrap_or("");
+                        let tag = match spec.availability {
+                            CommandAvailability::Active => sc.to_owned(),
+                            CommandAvailability::DisabledUntil { task, .. } => {
+                                if sc.is_empty() {
+                                    format!("[{task}]")
+                                } else {
+                                    format!("{sc} [{task}]")
+                                }
+                            }
+                        };
+                        let label = format!(
+                            "[{}] {}  ({})  {}###pal_{}",
+                            spec.context.label(),
+                            spec.title,
+                            spec.id,
+                            tag,
+                            spec.id
+                        );
+                        if !enabled {
+                            let _col = ui.push_style_color(
+                                StyleColor::Text,
+                                self.theme.colors.text_dim.to_rgba_f32(),
+                            );
+                            if ui.selectable_config(&label).selected(is_sel).build() {
+                                self.command_palette_selection = idx;
+                                execute_cmd = Some(spec.id);
+                            }
+                        } else if ui.selectable_config(&label).selected(is_sel).build() {
+                            self.command_palette_selection = idx;
+                            execute_cmd = Some(spec.id);
+                        }
+                    }
+                });
+
+                if let Some((ref status, is_disabled)) = self.last_command_status {
+                    let col = if is_disabled {
+                        self.theme.colors.warning.to_rgba_f32()
+                    } else {
+                        self.theme.colors.accent.to_rgba_f32()
+                    };
+                    ui.text_colored(col, status);
+                }
+            });
+
+        self.command_palette_open = opened;
+        if let Some(cmd_id) = execute_cmd {
+            let outcome = self.dispatch_command(cmd_id);
+            if matches!(outcome, CommandOutcome::Executed(_)) {
+                self.command_palette_open = false;
+            }
+        }
+    }
+
+    fn draw_keyboard_customization_dialog(
+        &mut self,
+        ui: &Ui,
+        metrics: &crate::theme::ScaledMetrics,
+    ) {
+        let mut opened = self.keyboard_dialog_open;
+        let vp = ui.main_viewport();
+        let vp_pos = vp.pos();
+        let vp_size = vp.size();
+        let dlg_w = (940.0 * metrics.dpi_scale).min(vp_size[0] - 32.0).max(580.0);
+        let dlg_h = (640.0 * metrics.dpi_scale).min(vp_size[1] - 48.0).max(400.0);
+        let dlg_pos =
+            [vp_pos[0] + (vp_size[0] - dlg_w) * 0.5, vp_pos[1] + (vp_size[1] - dlg_h) * 0.5];
+
+        let mut switch_preset: Option<KeymapPresetId> = None;
+        let mut save_overlay_clicked = false;
+        let mut clear_overlay_clicked = false;
+        let mut add_chord_req: Option<(String, String)> = None;
+        let mut remove_chord_req: Option<(String, String)> = None;
+
+        ui.window("Keyboard Customization###keyboard_customization")
+            .position(dlg_pos, Condition::Appearing)
+            .size([dlg_w, dlg_h], Condition::Appearing)
+            .opened(&mut opened)
+            .flags(WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
+            .build(|| {
+                // Header: runtime preset switching + user overlay actions + conflict count.
+                ui.text("Preset:");
+                for id in KeymapPresetId::ALL {
+                    ui.same_line();
+                    let active = self.keymap_preset == id;
+                    let col = if active {
+                        self.theme.colors.accent.to_rgba_f32()
+                    } else {
+                        self.theme.colors.tile.to_rgba_f32()
+                    };
+                    let _btn = ui.push_style_color(StyleColor::Button, col);
+                    if ui.button(id.display_name()) {
+                        switch_preset = Some(id);
+                    }
+                }
+                ui.same_line();
+                if ui.button("Save Overlay") {
+                    save_overlay_clicked = true;
+                }
+                ui.same_line();
+                if ui.button("Reset Overlay") {
+                    clear_overlay_clicked = true;
+                }
+
+                let same_conflicts = self
+                    .keymap
+                    .conflicts
+                    .iter()
+                    .filter(|c| c.kind == ConflictKind::SameContext)
+                    .count();
+                let shadow_conflicts = self.keymap.conflicts.len().saturating_sub(same_conflicts);
+                ui.same_line();
+                if same_conflicts > 0 {
+                    ui.text_colored(
+                        self.theme.colors.error.to_rgba_f32(),
+                        format!("Conflicts: {same_conflicts} ({shadow_conflicts} shadows)"),
+                    );
+                } else if shadow_conflicts > 0 {
+                    ui.text_colored(
+                        self.theme.colors.warning.to_rgba_f32(),
+                        format!("0 conflicts ({shadow_conflicts} global shadows)"),
+                    );
+                } else {
+                    ui.text_colored(self.theme.colors.text_mid.to_rgba_f32(), "0 conflicts");
+                }
+
+                ui.checkbox("Ctrl", &mut self.keyboard_mod_ctrl);
+                ui.same_line();
+                ui.checkbox("Alt", &mut self.keyboard_mod_alt);
+                ui.same_line();
+                ui.checkbox("Shift", &mut self.keyboard_mod_shift);
+                ui.same_line();
+                let path_text = self.keymap_overlay_path.as_ref().map_or_else(
+                    || "Overlay: in-memory (<data>/keymap.toml on save)".to_owned(),
+                    |p| format!("Overlay: {}", p.display()),
+                );
+                ui.text_colored(self.theme.colors.text_dim.to_rgba_f32(), path_text);
+
+                // Visual Keyboard (`EMAD 12.4`).
+                let mod_str = {
+                    let mut m = String::new();
+                    if self.keyboard_mod_ctrl {
+                        m.push_str("Ctrl+");
+                    }
+                    if self.keyboard_mod_alt {
+                        m.push_str("Alt+");
+                    }
+                    if self.keyboard_mod_shift {
+                        m.push_str("Shift+");
+                    }
+                    m.trim_end_matches('+').to_owned()
+                };
+                self.draw_visual_keyboard(ui, metrics, &mod_str);
+
+                ui.separator();
+
+                // Command List & Inspector.
+                let body_h = (dlg_h - 330.0 * metrics.dpi_scale).max(160.0);
+                let left_w = (dlg_w * 0.56).max(320.0);
+                ui.child_window("##kbd_commands").size([left_w, body_h]).border(true).build(|| {
+                    ui.input_text("##kbd_filter", &mut self.keyboard_filter)
+                        .hint("Filter command, scope, or shortcut...")
+                        .build();
+
+                    let scopes: [Option<CommandContext>; 8] = [
+                        None,
+                        Some(CommandContext::Global),
+                        Some(CommandContext::Page(Page::Media)),
+                        Some(CommandContext::Page(Page::Edit)),
+                        Some(CommandContext::Page(Page::Stage)),
+                        Some(CommandContext::Page(Page::Color)),
+                        Some(CommandContext::Page(Page::Audio)),
+                        Some(CommandContext::Page(Page::Deliver)),
+                    ];
+                    for (i, scope) in scopes.into_iter().enumerate() {
+                        if i > 0 {
+                            ui.same_line();
+                        }
+                        let lbl = scope.map_or("All", CommandContext::label);
+                        let active = self.keyboard_scope_filter == scope;
+                        let col = if active {
+                            self.theme.colors.accent.to_rgba_f32()
+                        } else {
+                            self.theme.colors.tile.to_rgba_f32()
+                        };
+                        let _b = ui.push_style_color(StyleColor::Button, col);
+                        if ui.small_button(lbl) {
+                            self.keyboard_scope_filter = scope;
+                        }
+                    }
+
+                    ui.separator();
+                    for spec in COMMAND_SPECS {
+                        if let Some(scope) = self.keyboard_scope_filter
+                            && spec.context != scope
+                        {
+                            continue;
+                        }
+                        let chords = self.keymap.chords_for(spec.id);
+                        let chord_summary = if chords.is_empty() {
+                            "[Unbound]".to_owned()
+                        } else {
+                            chords.join(", ")
+                        };
+                        if !self.keyboard_filter.is_empty() {
+                            let hay = format!(
+                                "{} {} {} {}",
+                                spec.title,
+                                spec.id,
+                                spec.context.label(),
+                                chord_summary
+                            );
+                            if fuzzy_match_score(&self.keyboard_filter, &hay).is_none() {
+                                continue;
+                            }
+                        }
+                        let is_sel = self.keyboard_selected_cmd.as_deref() == Some(spec.id);
+                        let has_conflict = self.keymap.conflicts.iter().any(|c| {
+                            c.kind == ConflictKind::SameContext
+                                && (c.existing_command == spec.id
+                                    || c.conflicting_command == spec.id)
+                        });
+                        let status_tag = if has_conflict {
+                            " [CONFLICT]".to_owned()
+                        } else if let CommandAvailability::DisabledUntil { task, .. } =
+                            spec.availability
+                        {
+                            format!(" [{task}]")
+                        } else {
+                            String::new()
+                        };
+                        let row = format!(
+                            "[{}] {}  --  {}{status_tag}###kbd_{}",
+                            spec.context.label(),
+                            spec.title,
+                            chord_summary,
+                            spec.id
+                        );
+                        if ui.selectable_config(&row).selected(is_sel).build() {
+                            self.keyboard_selected_cmd = Some(spec.id.to_owned());
+                        }
+                    }
+                });
+
+                ui.same_line();
+                ui.child_window("##kbd_inspector").size([0.0, body_h]).border(true).build(|| {
+                    if let Some(cmd_id) = self.keyboard_selected_cmd.clone()
+                        && let Some(spec) = command_spec(&cmd_id)
+                    {
+                        ui.text_colored(self.theme.colors.text_hi.to_rgba_f32(), spec.title);
+                        ui.text_colored(
+                            self.theme.colors.text_dim.to_rgba_f32(),
+                            format!("{} | Scope: {}", spec.id, spec.context.label()),
+                        );
+                        match spec.availability {
+                            CommandAvailability::Active => {
+                                ui.text_colored(
+                                    self.theme.colors.accent.to_rgba_f32(),
+                                    "Status: Active handler",
+                                );
+                            }
+                            CommandAvailability::DisabledUntil { task, reason } => {
+                                ui.text_colored(
+                                    self.theme.colors.warning.to_rgba_f32(),
+                                    format!("Disabled until {task}: {reason}"),
+                                );
+                            }
+                        }
+
+                        ui.separator();
+                        ui.text("Assigned shortcuts:");
+                        let existing: Vec<String> = self.keymap.chords_for(&cmd_id).to_vec();
+                        if existing.is_empty() {
+                            ui.text_colored(self.theme.colors.text_dim.to_rgba_f32(), "(None)");
+                        } else {
+                            for chord in existing {
+                                ui.text(&chord);
+                                ui.same_line();
+                                if ui.small_button(format!("Remove##rm_{chord}")) {
+                                    remove_chord_req = Some((cmd_id.clone(), chord));
+                                }
+                            }
+                        }
+
+                        ui.separator();
+                        let cap_lbl = if self.keyboard_capturing {
+                            "Press shortcut now (Esc cancels)..."
+                        } else {
+                            "Capture Key"
+                        };
+                        if ui.button(cap_lbl) {
+                            self.keyboard_capturing = !self.keyboard_capturing;
+                        }
+                        ui.same_line();
+                        ui.input_text("##pending_chord", &mut self.keyboard_pending_chord)
+                            .hint("e.g. Ctrl+Shift+K")
+                            .build();
+
+                        if !self.keyboard_pending_chord.trim().is_empty() {
+                            match normalize_chord(&self.keyboard_pending_chord) {
+                                Ok(norm) => {
+                                    let preview = self.keymap.preview_conflicts(&cmd_id, &norm);
+                                    for c in &preview {
+                                        let col = match c.kind {
+                                            ConflictKind::SameContext => self.theme.colors.error,
+                                            ConflictKind::ShadowsGlobal => {
+                                                self.theme.colors.warning
+                                            }
+                                        };
+                                        ui.text_colored(
+                                            col.to_rgba_f32(),
+                                            format!(
+                                                "Conflict ({}): {} already bound to {}",
+                                                c.context.label(),
+                                                c.chord,
+                                                c.existing_command
+                                            ),
+                                        );
+                                    }
+                                    if ui.button("Assign Shortcut") {
+                                        add_chord_req = Some((cmd_id.clone(), norm));
+                                    }
+                                }
+                                Err(err) => {
+                                    ui.text_colored(
+                                        self.theme.colors.error.to_rgba_f32(),
+                                        format!("Invalid chord: {err}"),
+                                    );
+                                }
+                            }
+                        }
+
+                        if !self.keymap.conflicts.is_empty() {
+                            ui.separator();
+                            ui.text("Active Conflicts & Shadows:");
+                            for c in &self.keymap.conflicts {
+                                let col = match c.kind {
+                                    ConflictKind::SameContext => self.theme.colors.error,
+                                    ConflictKind::ShadowsGlobal => self.theme.colors.warning,
+                                };
+                                ui.text_colored(
+                                    col.to_rgba_f32(),
+                                    format!(
+                                        "[{}] {}: {} vs {}",
+                                        c.context.label(),
+                                        c.chord,
+                                        c.existing_command,
+                                        c.conflicting_command
+                                    ),
+                                );
+                            }
+                        }
+                    }
+
+                    if let Some((ref msg, is_err)) = self.keyboard_status_msg {
+                        let col = if is_err {
+                            self.theme.colors.error.to_rgba_f32()
+                        } else {
+                            self.theme.colors.accent.to_rgba_f32()
+                        };
+                        ui.text_colored(col, msg);
+                    }
+                });
+            });
+
+        self.keyboard_dialog_open = opened;
+        if let Some(id) = switch_preset {
+            self.set_keymap_preset(id);
+        }
+        if let Some((cmd, chord)) = remove_chord_req {
+            match self.remove_user_binding(&cmd, &chord) {
+                Ok(()) => self.keyboard_status_msg = Some((format!("Removed {chord}"), false)),
+                Err(e) => self.keyboard_status_msg = Some((format!("{e}"), true)),
+            }
+        }
+        if let Some((cmd, chord)) = add_chord_req {
+            match self.add_user_binding(&cmd, &chord) {
+                Ok(()) => {
+                    self.keyboard_status_msg = Some((format!("Assigned {chord} -> {cmd}"), false));
+                    self.keyboard_pending_chord.clear();
+                }
+                Err(e) => self.keyboard_status_msg = Some((format!("{e}"), true)),
+            }
+        }
+        if clear_overlay_clicked {
+            self.keymap_overlay = KeymapOverlay::default();
+            if let Err(e) = self.rebuild_active_keymap() {
+                self.keyboard_status_msg = Some((format!("{e}"), true));
+            } else {
+                self.keyboard_status_msg = Some(("Reset user overlay".to_owned(), false));
+            }
+        }
+        if save_overlay_clicked {
+            let target = self
+                .keymap_overlay_path
+                .clone()
+                .unwrap_or_else(crate::commands::default_user_overlay_path);
+            match self.keymap_overlay.save(&target) {
+                Ok(()) => {
+                    self.keymap_overlay_path = Some(target.clone());
+                    self.keyboard_status_msg =
+                        Some((format!("Saved overlay to {}", target.display()), false));
+                }
+                Err(e) => self.keyboard_status_msg = Some((format!("Save failed: {e}"), true)),
+            }
+        }
+    }
+
+    fn draw_visual_keyboard(
+        &mut self,
+        ui: &Ui,
+        metrics: &crate::theme::ScaledMetrics,
+        mod_prefix: &str,
+    ) {
+        const ROWS: &[&[(&str, &str, f32)]] = &[
+            &[
+                ("Esc", "Escape", 1.2),
+                ("F1", "F1", 1.0),
+                ("F2", "F2", 1.0),
+                ("F3", "F3", 1.0),
+                ("F4", "F4", 1.0),
+                ("F5", "F5", 1.0),
+                ("F6", "F6", 1.0),
+                ("F7", "F7", 1.0),
+                ("F8", "F8", 1.0),
+                ("F9", "F9", 1.0),
+                ("F10", "F10", 1.0),
+                ("F11", "F11", 1.0),
+                ("F12", "F12", 1.0),
+                ("Del", "Delete", 1.3),
+            ],
+            &[
+                ("`", "`", 1.0),
+                ("1", "1", 1.0),
+                ("2", "2", 1.0),
+                ("3", "3", 1.0),
+                ("4", "4", 1.0),
+                ("5", "5", 1.0),
+                ("6", "6", 1.0),
+                ("7", "7", 1.0),
+                ("8", "8", 1.0),
+                ("9", "9", 1.0),
+                ("0", "0", 1.0),
+                ("-", "-", 1.0),
+                ("=", "=", 1.0),
+                ("Bksp", "Backspace", 1.8),
+            ],
+            &[
+                ("Tab", "Tab", 1.4),
+                ("Q", "Q", 1.0),
+                ("W", "W", 1.0),
+                ("E", "E", 1.0),
+                ("R", "R", 1.0),
+                ("T", "T", 1.0),
+                ("Y", "Y", 1.0),
+                ("U", "U", 1.0),
+                ("I", "I", 1.0),
+                ("O", "O", 1.0),
+                ("P", "P", 1.0),
+                ("[", "[", 1.0),
+                ("]", "]", 1.0),
+                ("\\", "\\", 1.4),
+            ],
+            &[
+                ("Home", "Home", 1.6),
+                ("A", "A", 1.0),
+                ("S", "S", 1.0),
+                ("D", "D", 1.0),
+                ("F", "F", 1.0),
+                ("G", "G", 1.0),
+                ("H", "H", 1.0),
+                ("J", "J", 1.0),
+                ("K", "K", 1.0),
+                ("L", "L", 1.0),
+                (";", ";", 1.0),
+                ("'", "'", 1.0),
+                ("Enter", "Enter", 2.2),
+            ],
+            &[
+                ("End", "End", 1.8),
+                ("Z", "Z", 1.0),
+                ("X", "X", 1.0),
+                ("C", "C", 1.0),
+                ("V", "V", 1.0),
+                ("B", "B", 1.0),
+                ("N", "N", 1.0),
+                ("M", "M", 1.0),
+                (",", ",", 1.0),
+                (".", ".", 1.0),
+                ("/", "/", 1.0),
+                ("Up", "Up", 1.1),
+                ("Space", "Space", 2.4),
+            ],
+        ];
+
+        let unit = (44.0 * metrics.dpi_scale).max(30.0);
+        let key_h = (28.0 * metrics.dpi_scale).max(22.0);
+        let _well = ui.push_style_color(StyleColor::ChildBg, self.theme.colors.well.to_rgba_f32());
+        let selected_chords: Vec<String> = self
+            .keyboard_selected_cmd
+            .as_deref()
+            .map(|c| self.keymap.chords_for(c).to_vec())
+            .unwrap_or_default();
+
+        ui.child_window("##visual_kbd")
+            .size([0.0, (ROWS.len() as f32) * (key_h + 6.0) + 16.0])
+            .border(true)
+            .build(|| {
+                for row in ROWS {
+                    for (col_idx, (cap, token, span)) in row.iter().enumerate() {
+                        if col_idx > 0 {
+                            ui.same_line();
+                        }
+                        let bindings = self.keymap.bindings_for_key_token(token, mod_prefix);
+                        let has_same_conflict = self.keymap.conflicts.iter().any(|c| {
+                            c.kind == ConflictKind::SameContext
+                                && bindings.iter().any(|(ch, _, _)| *ch == c.chord)
+                        });
+                        let is_selected_key = bindings
+                            .iter()
+                            .any(|(ch, _, _)| selected_chords.iter().any(|s| s == ch));
+
+                        let bg = if has_same_conflict {
+                            self.theme.colors.error
+                        } else if is_selected_key {
+                            self.theme.colors.accent
+                        } else if !bindings.is_empty() {
+                            self.theme.colors.selected
+                        } else {
+                            self.theme.colors.tile
+                        };
+                        let _col = ui.push_style_color(StyleColor::Button, bg.to_rgba_f32());
+                        if ui.button_with_size(format!("{cap}##vk_{token}"), [unit * *span, key_h])
+                        {
+                            self.keyboard_pending_chord = if mod_prefix.is_empty() {
+                                (*token).to_owned()
+                            } else {
+                                format!("{mod_prefix}+{token}")
+                            };
+                        }
+                        if ui.is_item_hovered() {
+                            if bindings.is_empty() {
+                                ui.tooltip_text(format!("{token}: unbound"));
+                            } else {
+                                let lines: Vec<String> = bindings
+                                    .iter()
+                                    .map(|(ch, ctx, cmd)| {
+                                        let title = command_spec(cmd).map_or(*cmd, |s| s.title);
+                                        format!("[{}] {ch} -> {title}", ctx.label())
+                                    })
+                                    .collect();
+                                ui.tooltip_text(lines.join("\n"));
+                            }
+                        }
+                    }
+                }
+            });
+    }
+
+    fn draw_preferences_dialog(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let mut opened = self.preferences_open;
+        let mut switch_preset: Option<KeymapPresetId> = None;
+        let mut open_kbd = false;
+
+        ui.window("Preferences###umbra_preferences")
+            .size([480.0 * metrics.dpi_scale, 300.0 * metrics.dpi_scale], Condition::Appearing)
+            .opened(&mut opened)
+            .flags(WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
+            .build(|| {
+                ui.text(format!(
+                    "Theme: {} (density {:.2})",
+                    self.theme.name, self.theme.metrics.density
+                ));
+                ui.text(format!("Workspace: {}", self.preset.name));
+                ui.separator();
+                ui.text("Keymap Preset:");
+                for id in KeymapPresetId::ALL {
+                    ui.same_line();
+                    let active = self.keymap_preset == id;
+                    let col = if active {
+                        self.theme.colors.accent.to_rgba_f32()
+                    } else {
+                        self.theme.colors.tile.to_rgba_f32()
+                    };
+                    let _c = ui.push_style_color(StyleColor::Button, col);
+                    if ui.button(id.display_name()) {
+                        switch_preset = Some(id);
+                    }
+                }
+                ui.spacing();
+                if ui.button("Open Keyboard Customization...") {
+                    open_kbd = true;
+                }
+            });
+
+        self.preferences_open = opened;
+        if let Some(id) = switch_preset {
+            self.set_keymap_preset(id);
+        }
+        if open_kbd {
+            self.preferences_open = false;
+            self.open_keyboard_customization();
+        }
+    }
 }
 
 const fn page_index(page: Page) -> usize {
@@ -952,6 +2075,29 @@ mod tests {
                 layout.validate()?;
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn dispatcher_handles_pages_keymap_switching_and_disabled_states()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let theme = Theme::builtin("umbra-dark")?;
+        let strings = LocaleStrings::builtin_en()?;
+        let preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell = UiShellState::new(preset, theme, strings)?;
+
+        assert_eq!(shell.dispatch_command("page.color"), CommandOutcome::Executed("page.color"));
+        assert_eq!(shell.active_page(), Page::Color);
+
+        assert_eq!(
+            shell.dispatch_command("window.keymap_premiere"),
+            CommandOutcome::Executed("window.keymap_premiere")
+        );
+        assert_eq!(shell.keymap_preset(), KeymapPresetId::Premiere);
+        assert_eq!(shell.keymap().resolve(Page::Media, "Alt+Shift+4"), Some("page.color"));
+
+        let undo = shell.dispatch_command("app.undo");
+        assert!(matches!(undo, CommandOutcome::DisabledUntil { task: "M3-11", .. }));
         Ok(())
     }
 }

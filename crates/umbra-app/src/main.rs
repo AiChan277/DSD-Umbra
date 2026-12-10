@@ -81,6 +81,12 @@ struct Cli {
     /// Theme id (e.g. umbra-dark, umbra-dark-compact).
     #[arg(long, default_value = "umbra-dark")]
     theme: String,
+    /// Keymap preset id (davinci, premiere, blender). Overrides workspace preset keymap.
+    #[arg(long)]
+    keymap: Option<String>,
+    /// Optional user keymap overlay TOML path (defaults to `<data>/keymap.toml` in GUI mode).
+    #[arg(long, value_name = "PATH")]
+    keymap_overlay: Option<PathBuf>,
     /// Optional window dimensions `WIDTHxHEIGHT` (physical pixels when `--offscreen` or given explicitly).
     #[arg(long, value_name = "WxH")]
     window_size: Option<String>,
@@ -206,6 +212,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         gpu_config: gpu_cfg,
         theme_id: cli.theme,
         workspace_id: cli.workspace,
+        keymap_id: cli.keymap,
+        keymap_overlay: cli.keymap_overlay,
         smoke: cli.gui_smoke,
         offscreen: cli.offscreen,
         screenshot_dir: cli.screenshot_dir,
@@ -215,14 +223,16 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     };
     if let Some(report) = gui::run_gui(options)? {
         let pages: Vec<&str> = report.pages_visited.iter().map(|p| p.title()).collect();
+        let shift6 = report.shortcut_shift_6_page.map_or("none", |p| p.title());
         println!(
-            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) tear_off_os_windows={} redocked_os_windows={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
             report.adapter_name,
             report.backend,
             report.pages_visited.len(),
             pages.join(", "),
             report.tear_off_os_windows,
             report.redocked_os_windows,
+            shift6,
             report.idle_frames,
             report.idle_p50_ms,
             report.idle_p95_ms,

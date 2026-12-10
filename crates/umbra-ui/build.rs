@@ -61,4 +61,27 @@ fn main() {
         eprintln!("failed to write icon_atlas.rs: {e}");
         std::process::exit(1);
     }
+
+    let keymaps_dir = manifest_dir.join("../../assets/keymaps");
+    let mut km_rs = String::new();
+    for (const_name, stem) in [
+        ("BUILTIN_KEYMAP_DEFAULT", "davinci"),
+        ("BUILTIN_KEYMAP_PREMIERE", "premiere"),
+        ("BUILTIN_KEYMAP_BLENDER", "blender"),
+    ] {
+        let p = keymaps_dir.join(format!("{stem}.toml"));
+        println!("cargo:rerun-if-changed={}", p.display());
+        let text = match std::fs::read_to_string(&p) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("failed to read {}: {e}", p.display());
+                std::process::exit(1);
+            }
+        };
+        let _ = writeln!(km_rs, "const {const_name}: &str = {text:?};");
+    }
+    if let Err(e) = std::fs::write(out_dir.join("builtin_keymaps.rs"), km_rs) {
+        eprintln!("failed to write builtin_keymaps.rs: {e}");
+        std::process::exit(1);
+    }
 }

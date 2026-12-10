@@ -3,7 +3,7 @@
 //! panel tear-off (`docs/ARCHITECTURE.md` §10, ADR-0002).
 
 use anyhow::Context as _;
-use dear_imgui_rs::{ConfigFlags, Context, TextureId};
+use dear_imgui_rs::{ConfigFlags, Context, Key, TextureId};
 use dear_imgui_wgpu::multi_viewport::WinitViewportRoute;
 use dear_imgui_wgpu::{
     FramebufferExtent, GammaMode, WgpuInitInfo, WgpuRenderer, WgpuViewportSurfaceConfig,
@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use umbra_gpu::device::{GpuConfig, GpuDevice};
 use umbra_gpu::wgpu;
+use umbra_ui::commands::{KeymapPresetId, default_user_overlay_path};
 use umbra_ui::i18n::LocaleStrings;
 use umbra_ui::icons;
 use umbra_ui::pages::{Page, Panel};
@@ -33,6 +34,8 @@ pub struct GuiOptions {
     pub gpu_config: GpuConfig,
     pub theme_id: String,
     pub workspace_id: String,
+    pub keymap_id: Option<String>,
+    pub keymap_overlay: Option<PathBuf>,
     pub initial_page: Page,
     pub smoke: bool,
     pub offscreen: bool,
@@ -47,6 +50,8 @@ impl Default for GuiOptions {
             gpu_config: GpuConfig::default(),
             theme_id: "umbra-dark".to_owned(),
             workspace_id: "umbra-default".to_owned(),
+            keymap_id: None,
+            keymap_overlay: None,
             initial_page: Page::Edit,
             smoke: false,
             offscreen: false,
@@ -65,6 +70,7 @@ pub struct GuiSmokeReport {
     pub pages_visited: Vec<Page>,
     pub tear_off_os_windows: usize,
     pub redocked_os_windows: usize,
+    pub shortcut_shift_6_page: Option<Page>,
     pub idle_frames: usize,
     pub idle_p50_ms: f64,
     pub idle_p95_ms: f64,
@@ -78,6 +84,7 @@ enum SmokePhase {
     IdleMeasure(Vec<f64>),
     WaitTearOff(u32),
     WaitRedock(u32),
+    WaitShortcutShift6(u32),
     Finished,
 }
 
@@ -87,6 +94,7 @@ struct SmokeDriver {
     pages_visited: Vec<Page>,
     tear_off_os_windows: usize,
     redocked_os_windows: usize,
+    shortcut_shift_6_page: Option<Page>,
     pending_screenshot_page: Option<Page>,
     screenshot_dir: Option<PathBuf>,
     report: Option<GuiSmokeReport>,
@@ -100,6 +108,7 @@ impl SmokeDriver {
             pages_visited: Vec::new(),
             tear_off_os_windows: 0,
             redocked_os_windows: 0,
+            shortcut_shift_6_page: None,
             pending_screenshot_page: None,
             screenshot_dir,
             report: None,
@@ -107,7 +116,7 @@ impl SmokeDriver {
         }
     }
 
-    fn pre_frame(&mut self, shell: &mut UiShellState) {
+    fn pre_frame(&mut self, shell: &mut UiShellState, imgui: &mut Context) {
         self.pending_screenshot_page = None;
         match &mut self.phase {
             SmokePhase::Warmup(f) => {
@@ -143,6 +152,22 @@ impl SmokeDriver {
                 shell.set_page(Page::Color);
                 if *f == 0 {
                     shell.redock_panel(Page::Color, Panel::Scopes);
+                }
+            }
+            SmokePhase::WaitShortcutShift6(f) => {
+                if *f == 0 {
+                    // Leave Color first, then verify Shift+6 returns active_page to Color (M1-10).
+                    shell.set_page(Page::Media);
+                } else if *f == 1 {
+                    let io = imgui.io_mut();
+                    io.add_key_event(Key::ModShift, true);
+                    io.add_key_event(Key::LeftShift, true);
+                    io.add_key_event(Key::Key6, true);
+                } else if *f == 2 {
+                    let io = imgui.io_mut();
+                    io.add_key_event(Key::Key6, false);
+                    io.add_key_event(Key::LeftShift, false);
+                    io.add_key_event(Key::ModShift, false);
                 }
             }
             SmokePhase::Finished => {}
@@ -199,10 +224,23 @@ impl SmokeDriver {
                 let redocked = obs.is_some_and(|o| o.is_docked && !o.in_separate_os_window);
                 if redocked && os_windows == 1 {
                     self.redocked_os_windows = os_windows;
-                    self.phase = SmokePhase::Finished;
+                    self.phase = SmokePhase::WaitShortcutShift6(0);
                 } else if *f >= 30 {
                     self.failure = Some(format!(
                         "Scopes panel did not re-dock within 30 frames (obs={obs:?}, os_windows={os_windows})"
+                    ));
+                    self.phase = SmokePhase::Finished;
+                }
+            }
+            SmokePhase::WaitShortcutShift6(f) => {
+                *f += 1;
+                if *f >= 2 && shell.active_page() == Page::Color {
+                    self.shortcut_shift_6_page = Some(shell.active_page());
+                    self.phase = SmokePhase::Finished;
+                } else if *f >= 15 {
+                    self.failure = Some(format!(
+                        "Shift+6 shortcut did not switch to Color page (active_page={:?})",
+                        shell.active_page()
                     ));
                     self.phase = SmokePhase::Finished;
                 }
@@ -249,6 +287,16 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
     let gpu = GpuDevice::new(&options.gpu_config)?;
 
     let mut shell = UiShellState::new(preset, theme.clone(), strings)?;
+    let preset_override =
+        options.keymap_id.as_deref().map(KeymapPresetId::from_name).transpose()?;
+    let overlay_path = if options.keymap_overlay.is_some() {
+        options.keymap_overlay.clone()
+    } else if options.smoke {
+        None
+    } else {
+        Some(default_user_overlay_path())
+    };
+    shell.configure_keymaps(Some(&assets_dir.join("keymaps")), preset_override, overlay_path)?;
     shell.set_page(options.initial_page);
 
     let event_loop = EventLoop::new().context("failed to create winit event loop")?;
@@ -516,14 +564,14 @@ impl GuiRunner {
             font_semibold: Some(rt.font_semibold),
         });
 
-        if let Some(driver) = self.smoke_driver.as_mut() {
-            driver.pre_frame(&mut self.shell);
-        }
-
         if let Err(e) = rt.platform.prepare_frame(&mut rt.imgui, &rt.window) {
             self.exit_error = Some(format!("platform prepare_frame failed: {e}"));
             event_loop.exit();
             return;
+        }
+
+        if let Some(driver) = self.smoke_driver.as_mut() {
+            driver.pre_frame(&mut self.shell, &mut rt.imgui);
         }
 
         let frame = rt.imgui.begin_frame();
@@ -738,6 +786,7 @@ impl GuiRunner {
                         pages_visited: driver.pages_visited.clone(),
                         tear_off_os_windows: driver.tear_off_os_windows,
                         redocked_os_windows: driver.redocked_os_windows,
+                        shortcut_shift_6_page: driver.shortcut_shift_6_page,
                         idle_frames: sorted.len(),
                         idle_p50_ms: p50,
                         idle_p95_ms: p95,

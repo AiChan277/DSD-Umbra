@@ -9,14 +9,16 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
 ## Milestone Progress
 
 - **M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)**: In progress.
-  - Done (M1-01 to M1-09): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
+  - Done (M1-01 to M1-10): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
     and tetrahedral evaluator; `umbra-core` data model, time and timecode, Bezier keyframes, undo
     stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 28 WGSL shaders validated
     by naga 30; CPU and wgpu RGBA32F renderers (`umbra-app --render-test`); Open Sans + Noto Sans JP
     fonts, build-time SDF icon atlas, themes; Dear ImGui docking + multi-viewport GUI shell with six
-    pages, custom panel chrome tear-off and bottom page switcher; command registry, keymap presets
-    and workspace presets.
-  - Open: M1-10 (command dispatch, keymaps, palette) to M1-13 (vendor matrix support).
+    pages, custom panel chrome tear-off and bottom page switcher; unified command dispatcher with
+    page context (`EMAD 12.4`), runtime keymap preset switching, `<data>/keymap.toml` overlay,
+    fuzzy Command Palette (`Ctrl+Shift+P`), Keyboard Customisation dialog with visual keyboard and
+    conflict highlighting, and workspace presets data model.
+  - Open: M1-11 (GUI workspace presets round-trip) to M1-13 (vendor matrix support).
 - **M2 — Media I/O**: Not started.
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
