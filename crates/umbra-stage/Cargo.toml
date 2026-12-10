@@ -1,0 +1,15 @@
+[package]
+name = "umbra-stage"
+description = "DSD Umbra Stage page: 2.5D multiplane compositor, optical shadow-puppet model, lens/DoF, atmosphere, keying, 2D rigging, Flattened 3D"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

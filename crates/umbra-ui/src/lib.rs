@@ -1,0 +1,15 @@
+//! # umbra-ui
+//!
+//! UI-side contracts (`docs/ARCHITECTURE.md` §10). M1 renders them with
+//! Dear ImGui (docking + multi-viewport) through `dear-imgui-rs` on the engine's
+//! `wgpu` device (ADR-0002). Everything here is renderer-agnostic and testable headless:
+//!
+//! * [`pages`] — the six bottom-switcher pages and their panels.
+//! * [`theme`] — theme & density engine (TOML), tokens mirrored in `docs/UI_TOKENS.md`.
+//! * [`commands`] — command registry + keymap presets (DaVinci / Premiere / Blender).
+//! * [`workspace`] — multi-window workspace presets (tear-off layout persistence).
+
+pub mod commands;
+pub mod pages;
+pub mod theme;
+pub mod workspace;

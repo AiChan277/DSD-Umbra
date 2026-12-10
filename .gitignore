@@ -1,0 +1,90 @@
+# ---------------------------------------------------------------------------
+# Build outputs and caches
+# ---------------------------------------------------------------------------
+/build/
+/target/
+/out/
+/dist/
+/.cache/
+/.vs/
+/vcpkg_installed/
+CMakeUserPresets.json
+compile_commands.json
+*.obj
+*.o
+*.a
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.so
+*.dylib
+
+# ---------------------------------------------------------------------------
+# Rendered / temporary media (never commit renders, proxies, or caches)
+# ---------------------------------------------------------------------------
+/renders/
+/proxies/
+/cache/
+*.umbra-autosave
+*.umbra.lock
+*.waveform
+*.peak
+*.proxy.*
+/tests/out/
+/tests/golden/_actual/
+/tests/golden/_diff/
+# Large media that may be dropped in for manual testing
+/tests/media/local/
+*.mov
+*.mp4
+*.mkv
+*.mxf
+*.avi
+*.r3d
+*.braw
+*.ari
+*.wav.tmp
+# Small generated golden fixtures ARE tracked (see tests/golden/README.md)
+!/tests/golden/expected/**/*.png
+!/tests/golden/expected/**/*.exr
+
+# ---------------------------------------------------------------------------
+# External reference documents (downloaded by tools/fetch_references.ps1).
+# Third-party PDFs/manuals are copyrighted: keep them local, track only the
+# manifest with URLs + SHA-256.
+# ---------------------------------------------------------------------------
+/docs/reference/_external/
+
+# ---------------------------------------------------------------------------
+# Logs, crash dumps, local state
+# ---------------------------------------------------------------------------
+/logs/
+/crashes/
+*.log
+*.dmp
+/user_data/
+/workspace_presets.local/
+
+# ---------------------------------------------------------------------------
+# Tooling / IDE / OS junk
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+/.vscode/
+/.idea/
+/.claude/
+.DS_Store
+Thumbs.db
+*.user
+*.suo
+*.sln
+*.vcxproj*
+*.swp
+
+# Packaged release artifacts (attached to GitHub releases, not committed)
+*.zip
+*.msi
+*.wixpdb

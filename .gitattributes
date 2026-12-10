@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.exr binary
+*.cube text eol=lf
+*.svg text eol=lf
+*.wgsl text eol=lf linguist-language=WGSL

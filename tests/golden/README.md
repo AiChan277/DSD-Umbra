@@ -1,0 +1,25 @@
+# Golden images
+
+Golden images are the pixel-exact expected output of the headless renderer for
+the deterministic scenes in `tests/scenes/`. They are the acceptance oracle of
+gate **VG-CLI-001** (`crates/umbra-app/tests/render_test.rs`) and of every
+later milestone gate that adds a scene.
+
+| File | Scene | Frame | Renderer | Pass criterion |
+|---|---|---|---|---|
+| `expected/solid_grey_f0.png` | `tests/scenes/solid_grey.umbra` | 0 | cpu-reference | every pixel `(125,125,125,255)`, max abs diff 0 |
+| `expected/gradient_over_solid_f0.png` | `tests/scenes/gradient_over_solid.umbra` | 0 | cpu-reference | middle row monotonic, max abs diff 0 |
+
+## Rules
+
+1. The CPU reference renderer (`crates/umbra-app/src/render_ref.rs`) is the
+   oracle. The GPU renderer (M1-07) must match it within the tolerance stated
+   in `docs/ARCHITECTURE.md` section 9 (8-bit output: max abs diff 1, mean abs
+   diff below 0.05; EXR output: relative error below 1e-4).
+2. Golden files change only in a commit whose message starts with
+   `golden:` and explains *why* the expected image changed. Regenerate with
+   `powershell -File tools/ci.ps1 -UpdateGolden` and review the diff image.
+3. Never regenerate a golden image to make a failing test pass without finding
+   the root cause first (AGENTS.md, rule R-07).
+4. Scenes are produced by `umbra-app --make-test-scene NAME --out FILE` so they
+   always match the current `.umbra` format version.

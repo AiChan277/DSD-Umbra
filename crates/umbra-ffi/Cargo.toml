@@ -1,0 +1,29 @@
+[package]
+name = "umbra-ffi"
+description = "DSD Umbra Rust <-> C++20 bridge (cxx): FFmpeg media I/O, OpenColorIO + .cube LUTs, Assimp/ozz 3D assets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+links = "umbra_native"
+
+[features]
+# Each feature flips the matching CMake option (and requires its vcpkg port).
+ffmpeg = []
+ocio = []
+assimp = []
+ozz = []
+
+[dependencies]
+cxx.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true
+cmake.workspace = true
+
+[lints]
+workspace = true

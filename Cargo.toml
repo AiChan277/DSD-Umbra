@@ -1,0 +1,132 @@
+[workspace]
+members = [
+    "crates/umbra-core",
+    "crates/umbra-gpu",
+    "crates/umbra-stage",
+    "crates/umbra-color",
+    "crates/umbra-audio",
+    "crates/umbra-ffi",
+    "crates/umbra-ui",
+    "crates/umbra-app",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Rachel (AiChan277)"]
+license-file = "LICENSE"
+repository = "https://github.com/AiChan277/DSD-Umbra"
+# Internal workspace crates are proprietary and unpublished (LICENSE §3).
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+rust_2024_compatibility = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+undocumented_unsafe_blocks = "deny"
+float_cmp = "warn"
+
+# -----------------------------------------------------------------------------
+# Pinned third-party versions (UMBRA HR-10: every new dependency needs an entry
+# in docs/dependencies_allowlist.toml + an ADR when it is non-trivial).
+# wgpu/naga are pinned to the 30.x line because dear-imgui-wgpu 0.23 renders
+# through wgpu 30 and the UI must share the engine's wgpu::Device (ADR-0002).
+# -----------------------------------------------------------------------------
+[workspace.dependencies]
+# Internal
+umbra-core = { path = "crates/umbra-core" }
+umbra-gpu = { path = "crates/umbra-gpu" }
+# umbra-stage = { path = "crates/umbra-stage" }   # reserved: first used by umbra-app in M6
+umbra-color = { path = "crates/umbra-color" }
+# umbra-audio = { path = "crates/umbra-audio" }   # reserved: first used by umbra-app in M3
+umbra-ffi = { path = "crates/umbra-ffi" }
+umbra-ui = { path = "crates/umbra-ui" }
+
+# Pinned versions. Lines starting with "# " are RESERVED pins for later
+# milestones (see docs/dependencies_allowlist.toml): uncomment the line in the
+# same commit that first uses the dependency, never bump the version silently.
+
+# Foundation
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+serde = { version = "1.0.230", features = ["derive"] }
+# serde_json = "1.0"
+ron = "0.12.3"
+toml = "1.2.3"
+glam = { version = "0.34.3", features = ["serde", "bytemuck"] }
+# bytemuck = { version = "1.25.2", features = ["derive"] }
+# half = { version = "2.7.1", features = ["bytemuck", "serde"] }
+# slotmap = { version = "1.1.1", features = ["serde"] }
+ulid = { version = "3.0.0", features = ["serde"] }
+# indexmap = { version = "2.14.2", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive"] }
+anyhow = "1.0.105"
+# pollster = "1.0.3"
+# sha2 = "0.10"
+
+# GPU (M1)
+# wgpu = "30"
+naga = { version = "30", features = ["wgsl-in", "spv-out"] }
+
+# UI (M1) — Dear ImGui docking + multi-viewport tear-off (ADR-0002)
+# dear-imgui-rs = "0.24.0"
+# dear-imgui-wgpu = { version = "0.23.0", features = ["multi-viewport-winit"] }
+# dear-imgui-winit = { version = "0.23.0", features = ["multi-viewport"] }
+# winit = "0.30"
+
+# FFI (M1)
+cxx = "1.0.206"
+cxx-build = "1.0.206"
+cmake = "0.1.58"
+
+# Media / images (M2+)
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+# exr = "1.74.3"
+
+# Stage (M6/M7)
+# spade = "2.15.1"
+# lyon = "1.0.19"
+# kurbo = "0.13.1"
+
+# Audio (M3/M7)
+# cpal = "0.18.2"
+# ebur128 = "0.1.11"
+# biquad = "0.6.0"
+# rubato = "5.1.0"
+
+# Scripting / hot reload (M7)
+# mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
+# rhai = "1.27.0"
+# notify = "9.0.0"
+
+# Test tooling
+# insta = "1.49.0"
+proptest = "1.12.0"
+# criterion = "0.8.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind" # REQUIRED: cxx converts Rust panics at the bridge into aborts otherwise (HR-04)
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2 # decoders, naga and DSP stay fast in debug builds
+
+[profile.golden]
+# Deterministic profile for golden-image gates (UMBRA-VG-*).
+inherits = "release"
+lto = false
+codegen-units = 16

@@ -1,0 +1,126 @@
+# DSD Umbra — external reference material (DaVinci Resolve parity sources).
+#
+# These documents are copyrighted by their publishers. They are NOT committed:
+# `tools/fetch_references.ps1` downloads them into docs/reference/_external/
+# (gitignored) and verifies the SHA-256 below, so every agent works from
+# byte-identical sources. Cite them by `id` and page number in specs and tasks,
+# e.g. "[RM20 p.3120]". Never paste more than a short quotation into the repo.
+#
+# sha256 = "" means "not pinned yet": the script prints the digest; pin it in the
+# same commit that first cites the document.
+
+[[doc]]
+id = "DWG-DI"
+title = "DaVinci Resolve 17 Wide Gamut Intermediate (information note)"
+publisher = "Blackmagic Design"
+url = "https://documents.blackmagicdesign.com/InformationNotes/DaVinci_Resolve_17_Wide_Gamut_Intermediate.pdf"
+file = "DaVinci_Resolve_17_Wide_Gamut_Intermediate.pdf"
+sha256 = "2c2634a0a46055b871f6b9e24cc9814a2d351830b43bf9a505c7dbfc1cd233ce"
+used_by = ["ADR-0004", "SPEC_COLOR_PAGE §3"]
+
+[[doc]]
+id = "NF20"
+title = "DaVinci Resolve 20 New Features Guide"
+publisher = "Blackmagic Design"
+url = "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_New_Features_Guide.pdf"
+file = "DaVinci_Resolve_20_New_Features_Guide.pdf"
+sha256 = "8b36695e3463ae93d17ac11d073e5f1880cedba66b231ad26be99a6f27f79948"
+used_by = ["SPEC_COLOR_PAGE", "SPEC_EDIT_MEDIA_AUDIO_DELIVER"]
+
+[[doc]]
+id = "BG20"
+title = "The Beginner's Guide to DaVinci Resolve 20"
+publisher = "Blackmagic Design"
+url = "https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Beginners-Guide.pdf"
+file = "DaVinci-Resolve-20-Beginners-Guide.pdf"
+sha256 = "6d0431447846c58b608c1e8e39190668e56ea1e5e40019c268b4566ceb1be208"
+used_by = ["UI layout reference for all six pages", "docs/design/ui-mockup-resolve-style.html"]
+
+[[doc]]
+id = "EG20"
+title = "The Editor's Guide to DaVinci Resolve 20"
+publisher = "Blackmagic Design"
+url = "https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Editors-Guide.pdf"
+file = "DaVinci-Resolve-20-Editors-Guide.pdf"
+sha256 = "c5b79e4e6f530ef947b1c5240b4c3f88d9dada4108b2212381a634e610f72a42"
+used_by = ["SPEC_EDIT_MEDIA_AUDIO_DELIVER §3-§5 (trim modes, keyboard)"]
+
+[[doc]]
+id = "RM18"
+title = "DaVinci Resolve 18 Reference Manual (last full manual with a stable public URL)"
+publisher = "Blackmagic Design"
+url = "https://documents.blackmagicdesign.com/UserManuals/DaVinci_Resolve_18_Reference_Manual.pdf"
+file = "DaVinci_Resolve_18_Reference_Manual.pdf"
+sha256 = "a7119d95503ac11227c3416b8649079cc43b0ddaaabd80a823536d5372db1f18"
+used_by = ["SPEC_COLOR_PAGE §5-§11 (node graph, palettes, scopes)", "keymap davinci.toml"]
+
+# Open standards (free to read; links only, nothing to download automatically).
+[[standard]]
+id = "BT709"
+title = "ITU-R BT.709-6 Parameter values for HDTV"
+url = "https://www.itu.int/rec/R-REC-BT.709"
+
+[[standard]]
+id = "BT1886"
+title = "ITU-R BT.1886 Reference EOTF for flat panel displays"
+url = "https://www.itu.int/rec/R-REC-BT.1886"
+
+[[standard]]
+id = "BT2020"
+title = "ITU-R BT.2020-2 UHDTV parameter values"
+url = "https://www.itu.int/rec/R-REC-BT.2020"
+
+[[standard]]
+id = "BT2100"
+title = "ITU-R BT.2100-2 HDR (PQ and HLG)"
+url = "https://www.itu.int/rec/R-REC-BT.2100"
+
+[[standard]]
+id = "BS1770"
+title = "ITU-R BS.1770-5 Loudness and true-peak measurement"
+url = "https://www.itu.int/rec/R-REC-BS.1770"
+
+[[standard]]
+id = "R128"
+title = "EBU R 128 Loudness normalisation (and Tech 3341 / 3342 meters)"
+url = "https://tech.ebu.ch/publications/r128"
+
+[[standard]]
+id = "ST2084"
+title = "SMPTE ST 2084:2014 PQ EOTF"
+url = "https://doi.org/10.5594/SMPTE.ST2084.2014"
+
+[[standard]]
+id = "ST12-1"
+title = "SMPTE ST 12-1 Time and control code (drop-frame timecode)"
+url = "https://doi.org/10.5594/SMPTE.ST12-1.2014"
+
+[[standard]]
+id = "ACES"
+title = "ACES documentation (ACEScct S-2016-001, AP0/AP1)"
+url = "https://docs.acescentral.com/"
+
+[[standard]]
+id = "OCIO"
+title = "OpenColorIO v2 documentation and built-in studio config"
+url = "https://opencolorio.readthedocs.io/"
+
+[[standard]]
+id = "CUBE"
+title = "Adobe Cube LUT Specification 1.0"
+url = "https://web.archive.org/web/2023/https://wwwimages2.adobe.com/content/dam/acom/en/products/speedgrade/cc/pdfs/cube-lut-specification-1.0.pdf"
+
+[[standard]]
+id = "GLTF"
+title = "glTF 2.0 specification (+ VRM 1.0 extensions VRMC_vrm)"
+url = "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html"
+
+[[standard]]
+id = "WGSL"
+title = "WebGPU Shading Language (W3C)"
+url = "https://www.w3.org/TR/WGSL/"
+
+[[standard]]
+id = "OTIO"
+title = "OpenTimelineIO file format (timeline interchange)"
+url = "https://opentimelineio.readthedocs.io/"

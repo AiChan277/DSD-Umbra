@@ -1,0 +1,48 @@
+# Compact density for 1080p laptop screens: same palette, 0.85 density, tighter rows.
+name = "Umbra Dark Compact"
+
+[colors]
+line = "#18181B"
+bar = "#1F1F23"
+panel = "#28282E"
+panel_lo = "#232328"
+selected = "#1C1C20"
+hover = "#2F2F35"
+well = "#1A1A1E"
+well_edge = "#121215"
+tile = "#36363C"
+text = "#C9C9CD"
+text_hi = "#F1F1F3"
+text_mid = "#9A9AA1"
+text_dim = "#6A6A72"
+accent = "#E39A3B"
+scope = "#B99A4A"
+playhead = "#E2563F"
+track_video = "#3B5B8C"
+track_audio = "#3D6B4F"
+track_stage = "#6B4F8C"
+node_corrector = "#3A3A42"
+node_mixer = "#4A4030"
+key_port = "#7FA7D9"
+rgb_port = "#8FD1A0"
+warning = "#E3B23B"
+error = "#E2563F"
+
+[metrics]
+density = 0.85
+font_body_px = 13.0
+font_title_px = 14.0
+menu_bar_h_px = 32.0
+toolbar_h_px = 42.0
+page_bar_h_px = 44.0
+panel_header_h_px = 30.0
+row_h_px = 28.0
+padding_px = 6.0
+rounding_px = 2.0
+splitter_px = 1.0
+
+[fonts]
+ui = "OpenSans-Regular-tnum.ttf"
+ui_semibold = "OpenSans-SemiBold-tnum.ttf"
+cjk_fallback = "NotoSansJP-Subset.ttf"
+icons = "UmbraIcons-Regular.ttf"

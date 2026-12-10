@@ -1,0 +1,27 @@
+// Backend availability must be reported honestly: when a backend is compiled
+// out, every entry point returns Status::Unsupported (HR-09, docs/STATUS.md).
+#include "umbra/media_io.hpp"
+#include "umbra/model_3d.hpp"
+#include "umbra_test.hpp"
+
+UMBRA_TEST(media_backend_reports_state) {
+    const auto info = umbra::media::backend_info();
+    const auto r = umbra::media::probe("this-file-does-not-exist.mov");
+    CHECK(!r.is_ok());
+    if (!info.ffmpeg_enabled) {
+        CHECK(r.status == umbra::Status::Unsupported);
+        CHECK(info.hw_decoders.empty());
+    } else {
+        CHECK(r.status == umbra::Status::IoError);
+        CHECK(!info.ffmpeg_version.empty());
+    }
+}
+
+UMBRA_TEST(model_backend_reports_state) {
+    const auto info = umbra::model3d::backend_info();
+    const auto r = umbra::model3d::import_model("this-file-does-not-exist.glb");
+    CHECK(!r.is_ok());
+    if (!info.assimp_enabled) {
+        CHECK(r.status == umbra::Status::Unsupported);
+    }
+}

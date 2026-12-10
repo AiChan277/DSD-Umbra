@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "dsd-umbra-native",
+  "version": "0.0.1",
+  "description": "Native backends for DSD Umbra (only needed for the windows-full preset and the ffmpeg/ocio/assimp/ozz cargo features).",
+  "dependencies": [
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": ["avcodec", "avformat", "avdevice", "swresample", "swscale", "avfilter", "nvcodec", "amf", "qsv", "dav1d", "opus", "vpx", "zlib"]
+    },
+    "opencolorio",
+    "assimp",
+    "ozz-animation",
+    "openexr"
+  ]
+}

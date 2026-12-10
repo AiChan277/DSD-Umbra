@@ -1,0 +1,15 @@
+[package]
+name = "umbra-audio"
+description = "DSD Umbra Audio page: mixer graph, parametric EQ, dynamics, buses, automation, EBU R128 / BS.1770 loudness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

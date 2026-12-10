@@ -1,0 +1,30 @@
+# cargo-deny policy (docs/adr/0005-third-party-licensing.md).
+# GPL/AGPL crates are forbidden: they would force the whole product under GPL.
+# LGPL native libraries (FFmpeg built without --enable-gpl) are linked dynamically
+# and are outside cargo's view; see docs/REFERENCES.md §3.
+
+[graph]
+all-features = false
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+  "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+  "ISC", "Zlib", "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "BSL-1.0", "MPL-2.0", "0BSD",
+  "WTFPL",
+]
+exceptions = []
+
+# Workspace crates are `publish = false` and carry the DSD Umbra licence (LICENSE).
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

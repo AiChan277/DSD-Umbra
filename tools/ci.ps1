@@ -1,0 +1,91 @@
+<#
+.SYNOPSIS
+  DSD Umbra local CI. Runs every verification gate in the order AGENTS.md requires.
+  Exit code 0 only when all gates pass. Used by agents at the end of every subtask.
+
+.PARAMETER Quick
+  Skip the native CMake/CTest build (Rust + shaders + golden only).
+.PARAMETER UpdateGolden
+  Re-render golden images into tests/golden/expected (requires a human-reviewed commit).
+.PARAMETER Full
+  Configure the windows-full preset (FFmpeg/OCIO/Assimp/ozz via vcpkg) and test the
+  cargo features of umbra-ffi. Requires VCPKG_ROOT.
+#>
+param(
+    [switch]$Quick,
+    [switch]$UpdateGolden,
+    [switch]$Full
+)
+
+$ErrorActionPreference = 'Stop'
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Push-Location $RepoRoot
+
+function Invoke-Step {
+    param([string]$Title, [scriptblock]$Action)
+    Write-Host "`n=== $Title ===" -ForegroundColor Cyan
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    & $Action
+    if ($LASTEXITCODE -ne 0) { throw "Gate failed ($LASTEXITCODE): $Title" }
+    Write-Host ("--- ok ({0:n1}s)" -f $sw.Elapsed.TotalSeconds) -ForegroundColor DarkGray
+}
+
+function Import-MsvcEnv {
+    if (Get-Command cl.exe -ErrorAction SilentlyContinue) { return }
+    $candidates = @(
+        'D:\VS2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat',
+        "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
+        "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+    )
+    $vcvars = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $vcvars) { throw 'vcvars64.bat not found; install VS 2022 Build Tools (Desktop C++)' }
+    $lines = cmd /c "`"$vcvars`" >nul && set"
+    foreach ($line in $lines) {
+        if ($line -match '^([^=]+)=(.*)$') { [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2]) }
+    }
+}
+
+try {
+    Import-MsvcEnv
+    $app = Join-Path $RepoRoot 'target\debug\umbra-app.exe'
+
+    Invoke-Step 'G0 static gates (no emoji, task-tagged TODOs, STATUS.md)' {
+        python "$RepoRoot\tools\check_gates.py"
+    }
+    Invoke-Step 'G1 cargo fmt --check' { cargo fmt --all -- --check }
+    Invoke-Step 'G2 cargo clippy -D warnings' { cargo clippy --workspace --all-targets -- -D warnings }
+    Invoke-Step 'G3 cargo test --workspace' { cargo test --workspace }
+    Invoke-Step 'G4 WGSL validation (naga)' { & $app --validate-shaders --shaders "$RepoRoot\shaders" }
+
+    if ($UpdateGolden) {
+        Invoke-Step 'Update golden images' {
+            foreach ($s in 'solid_grey', 'gradient_over_solid') {
+                & $app --make-test-scene $s --out "$RepoRoot\tests\scenes\$s.umbra"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                & $app --render-test "$RepoRoot\tests\scenes\$s.umbra" --frame 0 --out "$RepoRoot\tests\golden\expected\${s}_f0.png"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+        }
+    }
+    Invoke-Step 'G5 headless render-test (CLI)' {
+        $tmp = Join-Path $env:TEMP "umbra-ci-$PID.png"
+        & $app --render-test "$RepoRoot\tests\scenes\solid_grey.umbra" --frame 0 --out $tmp
+    }
+
+    if (-not $Quick) {
+        Invoke-Step 'G6 native CMake configure (windows-debug)' { cmake --preset windows-debug }
+        Invoke-Step 'G7 native build' { cmake --build --preset windows-debug }
+        Invoke-Step 'G8 native CTest' { ctest --preset windows-debug }
+    }
+    if ($Full) {
+        if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT is required for -Full' }
+        Invoke-Step 'G9 native full configure' { cmake --preset windows-full }
+        Invoke-Step 'G10 native full build' { cmake --build --preset windows-full }
+        Invoke-Step 'G11 native full CTest' { ctest --preset windows-full }
+        Invoke-Step 'G12 cargo test with native backends' { cargo test -p umbra-ffi --features 'ffmpeg ocio assimp ozz' }
+    }
+    Write-Host "`nALL GATES PASSED" -ForegroundColor Green
+}
+finally {
+    Pop-Location
+}

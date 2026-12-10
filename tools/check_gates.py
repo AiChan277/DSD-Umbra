@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""DSD Umbra static gates (G0). Pure standard library; exit 1 on any violation.
+
+HR-11  No emoji or pictographs in any tracked text file (docs, code, configs).
+HR-09  Every TODO/FIXME must carry a task id, e.g. `TODO(M4-07): ...`.
+HR-09  `docs/STATUS.md` must exist and list every `Status::Unsupported` source file.
+HR-03  No `todo!()`, `unimplemented!()` or `dbg!()` in Rust sources (also enforced by clippy).
+"""
+from __future__ import annotations
+
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TEXT_EXT = {".rs", ".toml", ".md", ".wgsl", ".hpp", ".cpp", ".cc", ".h", ".txt", ".json",
+            ".yml", ".yaml", ".ps1", ".py", ".cmake", ".html", ".svg", ".css"}
+SKIP_DIRS = {"target", "build", ".git", "_external", "node_modules", "__pycache__"}
+
+# Emoji / pictograph ranges (Unicode 15): symbols & pictographs, transport, supplemental,
+# dingbats, misc symbols, regional indicators, variation selector 16, ZWJ sequences.
+EMOJI = re.compile(
+    "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF\U00002B00-\U00002BFF\uFE0F\u200D]"
+)
+TODO = re.compile(r"\b(TODO|FIXME|XXX)\b(?!\([A-Z0-9]+-[A-Z0-9-]+\))")
+RUST_BANNED = re.compile(r"\b(todo|unimplemented|dbg)!\s*\(")
+
+
+def files():
+    for p in ROOT.rglob("*"):
+        if p.is_file() and p.suffix.lower() in TEXT_EXT and not (set(p.relative_to(ROOT).parts) & SKIP_DIRS):
+            yield p
+
+
+def main() -> int:
+    errors: list[str] = []
+    for p in files():
+        rel = p.relative_to(ROOT).as_posix()
+        try:
+            text = p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            errors.append(f"{rel}: not valid UTF-8")
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            if EMOJI.search(line):
+                errors.append(f"{rel}:{n}: emoji/pictograph is forbidden (HR-11)")
+            if rel != "tools/check_gates.py" and TODO.search(line):
+                errors.append(f"{rel}:{n}: TODO/FIXME without task id, use TODO(M4-07) (HR-09)")
+            if p.suffix == ".rs" and RUST_BANNED.search(line):
+                errors.append(f"{rel}:{n}: todo!/unimplemented!/dbg! is forbidden (HR-03)")
+    status = ROOT / "docs" / "STATUS.md"
+    if not status.exists():
+        errors.append("docs/STATUS.md missing (HR-09)")
+    else:
+        listed = status.read_text(encoding="utf-8")
+        for p in list((ROOT / "cpp").rglob("*.cpp")) + list((ROOT / "crates").rglob("*.rs")):
+            rel = p.relative_to(ROOT).as_posix()
+            src = p.read_text(encoding="utf-8")
+            if ("Status::Unsupported" in src or "EXIT_UNSUPPORTED" in src) and rel not in listed:
+                errors.append(f"{rel}: returns Unsupported but is not listed in docs/STATUS.md (HR-09)")
+    for e in errors:
+        print(e)
+    print(f"check_gates: {len(errors)} violation(s)")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

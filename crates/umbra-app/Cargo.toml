@@ -1,0 +1,29 @@
+[package]
+name = "umbra-app"
+description = "DSD Umbra application entry point: GUI shell + headless CLI renderer (verification gate)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "umbra-app"
+path = "src/main.rs"
+
+[dependencies]
+umbra-core.workspace = true
+umbra-color.workspace = true
+umbra-gpu.workspace = true
+umbra-ffi.workspace = true
+umbra-ui.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+image.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

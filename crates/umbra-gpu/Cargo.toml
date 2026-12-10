@@ -1,0 +1,17 @@
+[package]
+name = "umbra-gpu"
+description = "DSD Umbra GPU engine: wgpu device, RGBA32F texture pool, render graph, WGSL shader library + naga validation, user FX hot-reload contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+naga.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

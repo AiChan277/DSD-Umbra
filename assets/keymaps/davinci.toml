@@ -1,0 +1,85 @@
+# DSD Umbra keymap preset: DaVinci Resolve defaults (Windows modifiers).
+# Bindings marked "PAR" are verified against the Resolve Keyboard Customization
+# dialog during the parity tasks (TASKS.md M3-PAR / M4-PAR) and corrected here.
+name = "davinci"
+
+[bindings]
+"page.media" = ["Shift+2"]
+"page.edit" = ["Shift+4"]
+"page.stage" = ["Shift+5"]
+"page.color" = ["Shift+6"]
+"page.audio" = ["Shift+7"]
+"page.deliver" = ["Shift+8"]
+
+"app.undo" = ["Ctrl+Z"]
+"app.redo" = ["Ctrl+Shift+Z"]
+"app.save" = ["Ctrl+S"]
+"app.import_media" = ["Ctrl+I"]
+"app.preferences" = ["Ctrl+,"]
+"app.command_palette" = ["Ctrl+Shift+P"]
+"window.tear_off_panel" = ["Ctrl+Alt+T"]
+"window.save_workspace" = ["Ctrl+Alt+S"]
+"window.reset_workspace" = ["Ctrl+Alt+R"]
+
+"transport.play_forward" = ["L"]
+"transport.play_reverse" = ["J"]
+"transport.stop" = ["K"]
+"transport.toggle_play" = ["Space"]
+"transport.prev_frame" = ["Left"]
+"transport.next_frame" = ["Right"]
+"transport.prev_edit" = ["Up"]
+"transport.next_edit" = ["Down"]
+
+"mark.in" = ["I"]
+"mark.out" = ["O"]
+"mark.clear_in_out" = ["Alt+X"]
+"mark.add_marker" = ["M"]
+
+"edit.insert" = ["F9"]
+"edit.overwrite" = ["F10"]
+"edit.replace" = ["F11"]
+"edit.place_on_top" = ["F12"]
+"edit.append" = ["Shift+F12"]
+"edit.blade" = ["Ctrl+\\"]
+"edit.ripple_delete" = ["Shift+Backspace", "Shift+Delete"]
+"edit.delete" = ["Backspace", "Delete"]
+"edit.select_mode" = ["A"]
+"edit.trim_mode" = ["T"]
+"edit.blade_mode" = ["B"]
+"edit.roll" = ["U"]                      # PAR: Resolve toggles trim side with U
+"edit.ripple_trim_start" = ["Shift+["]   # PAR
+"edit.ripple_trim_end" = ["Shift+]"]     # PAR
+"edit.link_toggle" = ["Ctrl+Shift+L"]
+"edit.snapping_toggle" = ["N"]
+"edit.add_transition" = ["Ctrl+T"]
+"edit.retime_controls" = ["Ctrl+R"]
+
+"color.add_serial" = ["Alt+S"]
+"color.add_serial_before" = ["Shift+S"]
+"color.add_parallel" = ["Alt+P"]
+"color.add_layer" = ["Alt+L"]
+"color.add_outside" = ["Alt+O"]
+"color.add_splitter_combiner" = ["Alt+Y"]
+"color.append_node" = ["Alt+K"]          # RM18 p.3158
+"color.add_serial_cpw" = ["Alt+C"]       # RM18 p.3038 Add Serial Node + CPW
+"color.add_serial_lpw" = ["Alt+Q"]
+"color.add_serial_ppw" = ["Alt+G"]
+"color.add_serial_pcw" = ["Alt+B"]
+"color.toggle_node" = ["Ctrl+D"]
+"color.toggle_all_nodes" = ["Alt+D"]     # RM18 p.3155
+"color.bypass_all" = ["Shift+D"]
+"color.highlight" = ["Shift+H"]
+"color.highlight_bw" = ["Alt+Shift+H"]   # RM18 p.3020
+"color.grab_still" = ["Ctrl+Alt+G"]
+"color.split_wipe" = ["Ctrl+W"]
+"color.reset_node" = ["Shift+Home"]      # PAR
+"color.prev_node" = ["Alt+;"]
+"color.next_node" = ["Alt+'"]
+
+"stage.toggle_quad_view" = ["Ctrl+Alt+Q"]
+"stage.add_keyframe" = ["Ctrl+Alt+K"]     # Alt+K is Append Node on the Color page
+"stage.graph_editor" = ["Ctrl+G"]
+
+"deliver.add_to_queue" = ["Ctrl+Alt+A"]
+"deliver.render_all" = ["Ctrl+Alt+Enter"]
+"script.console" = ["Ctrl+Shift+C"]

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <title>Bone</title>
+  <circle cx="5.5" cy="18.5" r="2"/>
+  <path d="M7 17l9.5-9.5"/>
+  <path d="M16.5 7.5L15 5.5l3-2 2.5 2.5-2 3z"/>
+</svg>

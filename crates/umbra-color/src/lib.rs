@@ -1,0 +1,19 @@
+//! # umbra-color
+//!
+//! The **CPU reference implementation** of every Color page operation. GPU
+//! kernels in `shaders/color/*.wgsl` must match this crate within the
+//! tolerances of `SPEC_COLOR_PAGE.md` §14 (golden gate VG-CLR-*). When the GPU
+//! and CPU disagree, the CPU reference is the oracle and the spec decides who is wrong.
+//!
+//! * [`transfer`] — OETFs/EOTFs: Umbra/DaVinci Intermediate, ACEScct, sRGB, BT.1886, PQ, HLG.
+//! * [`gamut`] — primaries, RGB<->XYZ matrices derived from chromaticities, Bradford CAT.
+//! * [`primaries`] — Lift/Gamma/Gain/Offset, Contrast/Pivot, Saturation, Hue, Temp/Tint.
+//! * [`luma`] — luma coefficients and YCbCr conversions used by qualifiers and scopes.
+
+pub mod gamut;
+pub mod luma;
+pub mod primaries;
+pub mod transfer;
+
+/// Linear-light value of 18% grey — the pivot of every stop-based control.
+pub const MID_GREY: f32 = 0.18;

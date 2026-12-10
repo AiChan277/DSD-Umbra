@@ -1,0 +1,53 @@
+# DSD Umbra keymap preset: Blender style (Windows).
+name = "blender"
+
+[bindings]
+"page.media" = ["Ctrl+F1"]
+"page.edit" = ["Ctrl+F2"]
+"page.stage" = ["Ctrl+F3"]
+"page.color" = ["Ctrl+F4"]
+"page.audio" = ["Ctrl+F5"]
+"page.deliver" = ["Ctrl+F6"]
+
+"app.undo" = ["Ctrl+Z"]
+"app.redo" = ["Ctrl+Shift+Z"]
+"app.save" = ["Ctrl+S"]
+"app.import_media" = ["Shift+A"]
+"app.preferences" = ["Ctrl+Alt+U"]
+"app.command_palette" = ["Ctrl+Shift+P"]
+"window.tear_off_panel" = ["Ctrl+Alt+T"]
+
+"transport.toggle_play" = ["Space"]
+"transport.play_reverse" = ["Ctrl+Shift+Space"]
+"transport.stop" = ["Escape"]
+"transport.prev_frame" = ["Left"]
+"transport.next_frame" = ["Right"]
+"transport.prev_edit" = ["Down"]
+"transport.next_edit" = ["Up"]
+
+"mark.in" = ["Ctrl+Home"]
+"mark.out" = ["Ctrl+End"]
+"mark.add_marker" = ["M"]
+
+"edit.blade" = ["K"]
+"edit.delete" = ["X", "Delete"]
+"edit.ripple_delete" = ["Ctrl+X"]
+"edit.select_mode" = ["W"]
+"edit.slip" = ["S"]
+"edit.slide" = ["G"]
+"edit.roll" = ["E"]
+"edit.snapping_toggle" = ["Shift+Tab"]
+"edit.compound_clip" = ["Ctrl+G"]
+"edit.add_transition" = ["Ctrl+Alt+D"]
+
+"color.add_serial" = ["Alt+S"]
+"color.add_parallel" = ["Alt+P"]
+"color.add_layer" = ["Alt+L"]
+"color.toggle_node" = ["Ctrl+H"]
+"color.highlight" = ["Shift+H"]
+
+"stage.add_keyframe" = ["I"]
+"stage.graph_editor" = ["Ctrl+Tab"]
+"stage.toggle_quad_view" = ["Ctrl+Alt+Q"]
+"deliver.render_all" = ["Ctrl+F12"]
+"script.console" = ["Shift+F4"]

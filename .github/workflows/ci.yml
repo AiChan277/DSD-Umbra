@@ -1,0 +1,42 @@
+# DSD Umbra CI. Mirrors tools/ci.ps1 gates G0-G8 (no native backends on hosted runners).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: G0 static gates
+        run: python tools/check_gates.py
+      - name: G1 fmt
+        run: cargo fmt --all -- --check
+      - name: G2 clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: G3 test
+        run: cargo test --workspace
+      - name: G4 WGSL validation
+        run: target/debug/umbra-app.exe --validate-shaders --shaders shaders
+      - name: G5 headless render-test
+        run: target/debug/umbra-app.exe --render-test tests/scenes/solid_grey.umbra --frame 0 --out "$env:RUNNER_TEMP/solid_grey.png"
+      - name: G6-G8 native CMake + CTest
+        run: |
+          cmake --preset ci
+          cmake --build --preset ci
+          ctest --preset ci

@@ -1,0 +1,660 @@
+# UMBRA-SPEC-EMAD — Media, Edit, Audio and Deliver Pages, Shared UI and Customisation
+
+| Field | Value |
+|---|---|
+| Document ID | UMBRA-SPEC-EMAD |
+| Version | 1.0 |
+| Date | 2026-12-10 |
+| Owner / Licensor | Rachel (AiChan277) |
+| Status | Normative. Data model, time, keyframes, undo, `.umbra` I/O, command registry, keymaps, themes, workspace presets, user FX annotation parser and audio DSP math implemented (M1); pages M1-09 to M3, M7 |
+| Extends | UMBRA-ARCH-001 (`docs/ARCHITECTURE.md`) |
+| Parity target | DaVinci Resolve Media, Edit, Fairlight (as Audio) and Deliver pages ([RM18], [EG20], [BG20]) |
+| Licence | DSD Umbra Source-Available, No-Derivatives, No-AI License v1.0 |
+
+Citations [RM18 p.N] point to `docs/reference/MANIFEST.toml`. **PAR** marks values verified later by
+the parity task named in `TASKS.md` (M3-PAR for Edit and keyboard).
+
+---
+
+## Table of contents
+
+1. [Application shell and pages](#1-application-shell-and-pages)
+2. [Project, time and media model](#2-project-time-and-media-model)
+3. [Media page](#3-media-page)
+4. [Edit page](#4-edit-page)
+5. [Audio page](#5-audio-page)
+6. [Deliver page](#6-deliver-page)
+7. [Media I/O backend](#7-media-io-backend)
+8. [Proxies and caches](#8-proxies-and-caches)
+9. [Interchange](#9-interchange)
+10. [Playback and A/V sync](#10-playback-and-av-sync)
+11. [Text and generators](#11-text-and-generators)
+12. [Customisation](#12-customisation)
+13. [Verification](#13-verification)
+
+---
+
+## 1. Application shell and pages
+
+### 1.1 Main window
+
+```text
++--------------------------------------------------------------------------------------+
+| Menu: File Edit Trim Timeline Clip Mark View Playback Stage Color Audio Workspace Help |
++--------------------------------------------------------------------------------------+
+| Page content: dock tree of panels for the current page (section 12.1)                 |
+|                                                                                      |
++--------------------------------------------------------------------------------------+
+| Project name     |   Media   Edit   Stage   Color   Audio   Deliver   | Home  Settings |
++--------------------------------------------------------------------------------------+
+```
+
+### 1.2 Page switcher
+
+A bar fixed at the bottom of the main window, like Resolve's page navigation. Each page button has an
+icon (`docs/design/icons/pages/page-*.svg`) and a label, the current page is highlighted with the
+accent colour (`accent` token, `docs/UI_TOKENS.md`). Pages and default shortcuts (`umbra-ui::pages`):
+
+| Page | Command | DaVinci preset | Resolve equivalent |
+|---|---|---|---|
+| Media | `page.media` | Shift+2 | Media (Shift+2) |
+| Edit | `page.edit` | Shift+4 | Edit (Shift+4) |
+| Stage | `page.stage` | Shift+5 | Fusion position (Shift+5) |
+| Color | `page.color` | Shift+6 | Color (Shift+6) |
+| Audio | `page.audio` | Shift+7 | Fairlight (Shift+7) |
+| Deliver | `page.deliver` | Shift+8 | Deliver (Shift+8) |
+
+Resolve's Cut page (Shift+3) is intentionally not reproduced. The page shortcuts are PAR (M3-PAR).
+Umbra extension: the switcher can be hidden (`View > Show Page Navigation`), and pages can be
+reordered or hidden per workspace preset; shortcuts follow the command, not the position.
+
+Switching pages keeps the playhead, the current timeline and the selection; each page restores its
+own dock layout from the active workspace preset. Torn-off windows that belong to a page are hidden
+while another page is active, floating windows that belong to no page stay visible (section 12.1).
+
+### 1.3 Shared panels
+
+Every page uses the same viewer widget (transport, timecode field, zoom, safe areas overlay, colour
+picker readout in scene-linear and display values), the same timeline widget (configurations differ
+per page) and the same Inspector. Panels are identified by `umbra-ui::pages::Panel`.
+
+---
+
+## 2. Project, time and media model
+
+### 2.1 Time
+
+`umbra-core::time` (implemented, M1-04): `Rational` frame rates (23.976 = 24000/1001, 29.97 =
+30000/1001, 59.94 = 60000/1001, plus 24, 25, 30, 48, 50, 60, 120), `FrameRange`, SMPTE ST 12-1
+timecode including drop-frame for 29.97 and 59.94, `rescale` between rates with exact 128-bit
+arithmetic and round-half-to-even. A timeline's rate is fixed once a clip has been edited into it
+(Resolve behaviour); mixed-rate media is conformed by `rescale` (nearest frame) or retimed (4.4).
+
+### 2.2 Project settings
+
+`umbra-core::project::ProjectSettings`: timeline resolution (default 1920x1080), pixel aspect, frame
+rate (default 24), audio sample rate (48 000 Hz), colour science (SPEC_COLOR_PAGE 4.1), output space,
+OCIO config (`builtin://umbra-studio-v1`), proxy preset, cache location, autosave interval (2 min) and
+count (10). Settings that change pixels (resolution, colour science) invalidate the render caches.
+
+### 2.3 Media items
+
+`MediaItem`: id, absolute path and project-relative path, fingerprint (size, mtime, SHA-256 of the
+first and last MiB), probed `MediaInfo` (7.1), clip colour, user metadata (name, scene, shot, take,
+camera, comments, keywords, flags, rating 0..5), proxy path, input colour space override, and audio
+channel mapping. Image sequences are one media item (`name_####.ext` pattern, gaps reported).
+
+### 2.4 Project file
+
+`.umbra` (RON, magic `"UMBRA"`, `format_version`), atomic save and migrations per ARCHITECTURE 5.3,
+implemented in `umbra-core::io` (M1-03). The Media pool, bins, timelines, Stage scenes, grades,
+gallery references and workspace selection are all inside the file; caches, proxies and stills are
+outside it (paths are relative to the project folder when possible).
+
+---
+
+## 3. Media page
+
+Panels: Media Storage (file browser), Media Pool (bins), Source Viewer, Metadata, Audio waveform
+(for the selected clip), Clone tool (post-v1).
+
+### 3.1 Media Storage
+
+Tree of volumes and favourite folders; thumbnail and list views; hover scrub (moving the mouse over a
+thumbnail scrubs through the clip, Resolve parity); import by drag to the pool or `app.import_media`
+(Ctrl+I). Image sequences are detected and shown as one clip. Probing runs on T6 (I/O thread) with a
+per-file timeout of 10 s; unreadable files are listed with the FFmpeg error.
+
+### 3.2 Media Pool
+
+Bins (nested), Smart Bins (rules over metadata: field, operator, value; all/any), Power Bins (shared
+across projects, stored in `<data>/powerbins.ron`). Views: thumbnails, list with sortable metadata
+columns, filmstrip. Clip colour labels (the eight Resolve colours plus Umbra amber). Relink: select
+offline clips, choose a folder, match by file name then fingerprint. Media management: copy, move or
+transcode used media with handles (M3-01, post-M3 for transcode).
+
+### 3.3 Metadata
+
+Metadata panel shows container and stream metadata (read-only) and editable user fields. Keywords
+autocomplete. Metadata presets are TOML. Changes are commands (undoable).
+
+### 3.4 Source viewer
+
+JKL shuttle (J reverse, K stop, L forward; repeated presses double the speed up to 32x; K+J / K+L
+step one frame; K held + L slow forward at 1/4 speed), I/O marks, markers (M), audio waveform overlay
+for audio-only clips, source timecode display. Dual viewer mode on the Edit page (source + timeline).
+
+---
+
+## 4. Edit page
+
+### 4.1 Timeline model
+
+`umbra-core::timeline`: a timeline has video tracks (V1 bottom) and audio tracks (A1 top), each with
+enable, lock, mute/solo (audio), auto-select, and output bus (audio). Clips on a track MUST NOT
+overlap (invariant I-TL-1, enforced by every edit command and by a property test). Clip fields:
+source (media, compound, Stage scene, generator, adjustment, transition), timeline range, source in,
+speed, retime interpolation, enabled, opacity, composite mode, transform, gain (audio), link group,
+grade flag, effects.
+
+### 4.2 Editing functions
+
+The four-letter edit set and its keys are Resolve's: Insert F9, Overwrite F10, Replace F11, Place on
+Top F12 [RM18 p.704], Append to End Shift+F12. Semantics (source In/Out and timeline In/Out with
+three-point rules: any three points define the edit; if all four are set the source Out is ignored
+except for Fit to Fill):
+
+| Edit | Timeline effect |
+|---|---|
+| Insert | splits clips at the timeline In on all auto-selected tracks and moves everything after it right by the source duration |
+| Overwrite | replaces whatever is in the range on the destination tracks; nothing moves |
+| Replace | replaces the clip under the playhead, aligning the source frame at the source playhead with the timeline playhead, keeping the target clip's duration |
+| Place on Top | puts the clip on the first track above the destination with free space for the range (creates a track if needed) |
+| Append to End | inserts after the last clip of the timeline |
+| Fit to Fill | Shift+F11 PAR: retimes the source range to fill the timeline range |
+| Ripple Overwrite | Shift+F10 [RM18 p.704]: overwrite, then ripple the difference in duration |
+
+Destination (source track patching) controls choose which source channels go to which timeline
+tracks. Every edit is one undo step (`UndoStack` grouping).
+
+### 4.3 Trimming
+
+Tools: Selection (A), Trim (T), Blade (B) [RM18 p.633], Dynamic trim (W toggles, PAR), Slip/Slide in
+Trim mode depending on where the clip is grabbed.
+
+| Operation | Pointer | Effect |
+|---|---|---|
+| Ripple trim | Trim tool on an edit side | changes one clip's duration and moves everything after it on the auto-selected tracks |
+| Roll | Trim tool on the edit point centre (or `edit.roll`, U toggles the side PAR) | moves the edit point; total duration unchanged |
+| Slip | Trim tool in the clip's lower half | changes source in/out, timeline position unchanged |
+| Slide | Trim tool on the clip's name bar | moves the clip, adjusting neighbours' durations |
+| Dynamic trim | JKL while an edit is selected in dynamic mode | trims by playback |
+| Ripple trim start/end to playhead | Shift+[ / Shift+] PAR | |
+
+Trims are limited by media handles (a trim never extends a clip beyond its source media unless the
+source is a generator or still image) and by locked tracks. The trim viewer shows the two frames of
+the edit side by side while trimming (Resolve trim display).
+
+### 4.4 Other editing
+
+* Blade at playhead (`edit.blade`, Ctrl+\\, matches Resolve Split Clip "Command-Backslash"
+  [RM18 p.558]); Blade tool (B) cuts at the click.
+* Delete (lift, leaves a gap) and Ripple Delete (Shift+Backspace / Shift+Delete).
+* Lift / Extract of a marked range (; and ' PAR).
+* Selection: click, Shift-range, Ctrl-toggle, Select Clips Forward on all tracks (Alt+Y, described as
+  "Option-Y (Timeline > Select Clips Forward > On All Tracks)" in [RM18 p.706]; the shortcut table on
+  [RM18 p.694] lists Option-Y as "Select clips backward", so M3-PAR settles the direction against
+  Resolve 20) and on the current track (Ctrl+Alt+Y). The Color page also binds Alt+Y (Add
+  Splitter/Combiner); bindings resolve by page context, section 12.4.
+* Linked selection (`edit.link_toggle`, Ctrl+Shift+L), snapping (`edit.snapping_toggle`, N).
+* Compound clips (nested timelines), adjustment clips (grades and effects apply to all tracks below).
+* Markers: timeline and clip markers with colour, name, note, duration; marker index panel.
+* Retime: constant speed (rational, reverse allowed), retime controls (Ctrl+R) with speed points and
+  ramp curves (`Speed::Remap` is a time-remap curve output frame to source frame), interpolation
+  Nearest, Frame Blend (M3-15), Optical Flow (M5-04, shares the tracker's image pyramid).
+* Transitions (M3-08): Cross Dissolve (default, Ctrl+T adds the standard transition [RM18 p.582]),
+  Dip to Colour, Wipe (angle, softness), Push, Slide, Iris, Smooth Cut (post-v1). Default duration 1 s,
+  centred on the cut, requiring handles (if handles are missing the user is asked to shorten or use
+  the available frames). Transitions are curves of progress with ease presets.
+
+### 4.5 Clip transform, crop and sizing
+
+Inspector Transform (Resolve parity): Zoom X/Y (linked), Position X/Y (pixels at timeline
+resolution), Rotation (degrees), Anchor Point X/Y, Pitch and Yaw (post-v1), Flip H/V; Cropping
+Left/Right/Top/Bottom (pixels) with Softness; Dynamic Zoom (post-v1); Composite mode and Opacity; Lens
+correction (post-v1). Every numeric field is keyframeable.
+
+Resampling: `shaders/compositing/layer_transform.wgsl` with an inverse-mapped affine (or homography
+for Stage layers), bicubic Catmull-Rom by default, bilinear for preview at high zoom-out, sharper
+(Lanczos-2, post-v1). Image scaling input settings (Project: "Mismatched resolution files": Scale
+full frame with crop, Scale entire image to fit (default), Stretch, Center crop with no resizing) are
+Resolve's options.
+
+Edit sizing then Input sizing then effects is the order of ARCHITECTURE section 2.
+
+### 4.6 Composite modes
+
+29 modes in the order of `umbra_core::timeline::CompositeMode`, which is also the integer id used by
+`shaders/compositing/blend_modes.wgsl`:
+
+| Id | Mode | Id | Mode | Id | Mode |
+|---|---|---|---|---|---|
+| 0 | Normal | 10 | Linear Light | 20 | Linear Burn |
+| 1 | Add | 11 | Pin Light | 21 | Exclusion |
+| 2 | Subtract | 12 | Hard Mix | 22 | Divide |
+| 3 | Difference | 13 | Darken | 23 | Hue |
+| 4 | Multiply | 14 | Lighten | 24 | Saturation |
+| 5 | Screen | 15 | Darker Color | 25 | Color |
+| 6 | Overlay | 16 | Lighter Color | 26 | Luminosity |
+| 7 | Soft Light | 17 | Color Dodge | 27 | Luma Matte (Umbra extension) |
+| 8 | Hard Light | 18 | Color Burn | 28 | Alpha Matte (Umbra extension) |
+| 9 | Vivid Light | 19 | Linear Dodge | | |
+
+Rules:
+
+* Inputs are premultiplied, scene-linear `Rgba32Float`. Separable modes are evaluated on
+  un-premultiplied colour (`c / a`, `a > 0`), the result is re-premultiplied and combined with
+  Porter-Duff "over" using `opacity * alpha`.
+* Formulas follow the W3C Compositing and Blending Level 1 definitions (Soft Light uses the W3C
+  `D(x)` form; Hue/Saturation/Color/Luminosity use `SetLum`, `SetSat`, `ClipColor` with the timeline's
+  luma weights) for modes defined there; Vivid Light, Linear Light, Pin Light, Hard Mix, Linear Dodge,
+  Linear Burn, Divide, Darker/Lighter Color use the standard Photoshop definitions.
+* Scene-linear values above 1 are legal. Modes whose definitions assume 0..1 (Screen, Overlay, Soft
+  Light, Dodge/Burn, Vivid, Pin, Hard Mix, Exclusion) evaluate on values clamped to 0..1 **only inside
+  the blend function** for the clamped channels and pass the excess through additively (`out = blend(min(b,1),
+  min(s,1)) + max(b - 1, 0)` for the base), so highlights are not destroyed. This is a documented
+  Umbra choice (PAR: M3-09 compares against Resolve on 0..1 inputs, where results MUST match within
+  the 8-bit tolerance).
+* Luma Matte: the layer's luminance becomes the alpha of the result of the layers below
+  (track matte); Alpha Matte: the layer's alpha is used.
+* The CPU twin in `crates/umbra-app/src/render_ref.rs` implements the same formulas (M3-09; until then
+  it returns `Unsupported` for any mode other than Normal, listed in `docs/STATUS.md`).
+
+### 4.7 Effects
+
+Edit page effects are Umbra user FX (12.2) and built-ins written with the same contract: Gaussian
+Blur, Glow, Sharpen, Film Grain, Vignette, Lens Blur, Transform, Crop, Letterbox, Text (11). Effects
+appear in the Effects Library panel (search, favourites) and are dragged onto clips or added via the
+Inspector. Each effect instance stores its parameter values or curves.
+
+### 4.8 Timeline view
+
+Track headers (name, lock, enable, auto-select, mute/solo, height), timecode ruler with zoom (Ctrl+=
+/ Ctrl+- PAR; Shift+Z fit PAR), clip appearance (thumbnails: none, filmstrip, head and tail; audio
+waveforms), playhead in the `playhead` colour token, In/Out range overlay, snapping indicators,
+linked clip indicators, retime and composite badges.
+
+---
+
+## 5. Audio page
+
+Resolve's Fairlight page is the reference for terminology. v1 scope: mixing, EQ, dynamics, buses,
+automation, metering, loudness. Out of scope v1: ADR, Foley sampler, 3D/immersive panning, VST/AU
+hosting (post-v1 ADR; hosting VST3 requires a licence review).
+
+### 5.1 Signal flow
+
+```text
+clip (decoded, resampled to the project rate, clip gain, clip fades)
+  -> track: input trim -> EQ (6 bands) -> dynamics (gate/expander, compressor, limiter)
+     -> pan -> fader -> mute/solo -> sends (pre/post fader) -> output bus assignment
+  -> buses: Main 1 (default stereo), additional Mains, Submixes, Aux
+  -> Main -> loudness metering, monitor output (device), Deliver
+```
+
+All processing is 32-bit float at the project sample rate (48 kHz default; 44.1, 96 kHz allowed),
+block size = device buffer (default 480 samples, 10 ms). Track processing order and plugin slots are
+fixed in v1.
+
+### 5.2 Mixer
+
+Channel strip per track and bus: input format (mono, stereo, 5.1 layouts per ITU-R BS.775), EQ
+thumbnail, dynamics thumbnail, pan control, fader (-inf to +10 dB, 0 dB unity, scale per Resolve:
+markings at +10, +5, 0, -5, -10, -15, -20, -30, -40, -50, -inf), mute, solo, record arm (post-v1), bus
+assignment, peak meters with hold (2 s) and clip indicators. Gain conversions use
+`umbra-audio::units::db_to_gain` (`10^(dB/20)`).
+
+Pan law (`units::PanLaw`): constant power -3 dB (default, `L = cos((p+1) pi/4)`, `R = sin((p+1) pi/4)`),
+linear -6 dB, 0 dB (balance). Selectable per project.
+
+### 5.3 Equaliser
+
+Six bands per strip (Fairlight layout): Band 1 high-pass or low shelf, Bands 2 to 5 bell (peaking),
+Band 6 low-pass or high shelf; Bands 1 and 6 can be switched to shelf. Ranges: frequency 20 Hz..20 kHz,
+gain -20..+20 dB, Q 0.3..10 (default 0.7 for bells, 0.707 for filters). Coefficients from the RBJ
+Audio EQ Cookbook (`umbra-audio::biquad::design`, implemented), processed in transposed direct form II
+in f64 (`Tdf2`) for numerical robustness at low frequencies. Coefficient changes are interpolated
+over one block (per-sample linear interpolation of the coefficients is not stable in general, so
+Umbra crossfades the outputs of the old and new filter over the block instead).
+
+### 5.4 Dynamics
+
+Static curves and ballistics from Giannoulis, Massberg and Reiss (JAES 2012) (`umbra-audio::dynamics`,
+implemented):
+
+```text
+compressor gain computer (log domain, threshold T, ratio R, knee W):
+  y = x                                    if 2 (x - T) < -W
+  y = x + (1/R - 1) (x - T + W/2)^2 / (2W)  if |2 (x - T)| <= W
+  y = T + (x - T) / R                      if 2 (x - T) > W
+gate / expander below threshold: y = T + (x - T) * R, floored at x - range
+ballistics: smooth decoupled peak detector on gain reduction, coefficients exp(-1 / (t_ms * fs / 1000))
+```
+
+| Processor | Controls | Defaults |
+|---|---|---|
+| Expander / Gate | threshold, range, ratio, attack, hold, release, hysteresis | -50 dB, 60 dB, 1:2 (expander) |
+| Compressor | threshold, ratio, knee, attack, release, make-up gain, sidechain (key) input | -20 dB, 2:1, 6 dB, 10 ms, 100 ms, 0 dB |
+| Limiter | threshold (ceiling), release, true-peak mode | -1 dBTP, 50 ms, on |
+
+Sidechain keys come from another track or bus. Look-ahead (limiter) is 1.5 ms with matching latency
+compensation across all tracks.
+
+### 5.5 Buses, sends and routing
+
+Main buses (mono, stereo, 5.1, 7.1), Submix buses, Aux buses fed by sends. Sends: level, pan, pre or
+post fader, on/off. Patch matrix (Fairlight Patch Input/Output) maps device inputs and bus outputs to
+device channels. Delay compensation: every path is aligned to the longest latency (limiter
+look-ahead, resampler delay) automatically.
+
+### 5.6 Automation
+
+Modes per track: Off, Read, Touch (writes while a control is touched, returns to the previous curve on
+release with a 250 ms glide), Latch (keeps the last value until stop), Write (writes continuously).
+Automatable: fader, pan, mute, send levels, EQ and dynamics parameters. Automation is stored as
+`Curve`s in timeline time; the audio thread receives pre-sampled per-block values (no curve evaluation
+in the callback, HR-02).
+
+### 5.7 Metering and loudness
+
+* Peak meters: sample peak, hold 2 s, decay 20 dB/s (PAR M7-13 against Fairlight ballistics).
+* Loudness (`umbra-audio::loudness`, ITU-R BS.1770-5 / EBU R128): K-weighting (stage 1 high shelf,
+  stage 2 RLB high-pass; derived per sample rate as in libebur128 and checked against the Annex 1
+  coefficients at 48 kHz), channel weights (L, R, C = 1.0; Ls, Rs = 1.41; LFE excluded), momentary
+  (400 ms window), short-term (3 s), integrated with absolute gate -70 LUFS and relative gate -10 LU,
+  loudness range (LRA, EBU Tech 3342: 10th to 95th percentile of short-term values gated at -20 LU),
+  true peak with 4x oversampling (BS.1770 Annex 2 polyphase filter).
+* Targets: EBU R128 -23 LUFS (+/-0.5), ATSC A/85 -24 LKFS, streaming -14 LUFS (user-defined allowed);
+  max true peak -1 dBTP default.
+* The Loudness panel shows integrated, short-term, momentary, LRA, true peak, a loudness history graph
+  and "Normalize to target" for a clip, selection or the whole timeline (computes gain offline on T6).
+* Cross-check (M7-13): integrated loudness of the EBU Tech 3341 test signals within +/-0.1 LU and of
+  the same files analysed with libebur128 (MIT, test-only dependency `ebur128` crate) within 0.05 LU.
+
+### 5.8 Clip-level audio
+
+Clip gain (dB), fade in/out handles with curve shapes (linear, equal power, S-curve), crossfades on
+audio transitions (equal power by default, -3 dB at the midpoint), normalise clip (peak or loudness),
+channel mapping per clip (which source channels feed which track channels), audio sync by timecode or
+waveform (cross-correlation of envelopes, M3 optional).
+
+---
+
+## 6. Deliver page
+
+### 6.1 Layout
+
+Render Settings (left, presets on top), Viewer (centre), Render Queue (right), Timeline (bottom)
+with In/Out range, as in Resolve.
+
+### 6.2 Render settings
+
+| Group | Settings |
+|---|---|
+| Location | file name (with tokens `%{Timeline}`, `%{Date}`, `%{Version}`, `%{Clip}`), folder |
+| Mode | Single clip (whole timeline or In/Out) or Individual clips (one file per clip with handles) |
+| Video | format, codec, codec profile, resolution, frame rate (timeline rate only in v1), quality (constant quality value or bitrate), key frame interval, pixel format/bit depth, data levels (auto, video, full), colour space tag (from output space), field order (progressive only v1) |
+| Audio | codec, sample rate, bit depth, channels and mapping from the Main bus |
+| File | use proxies (off), cache (use render cache), embed timecode, metadata |
+| Subtitles | burn-in or sidecar SRT (post-v1 burn-in) |
+
+### 6.3 Formats and codecs
+
+All encoders are LGPL-compatible FFmpeg encoders, hardware encoders, or permissively licensed libraries
+(ADR-0005). **libx264 and libx265 are excluded** (GPL).
+
+| Container | Video codecs | Audio codecs |
+|---|---|---|
+| MP4 | H.264 (NVENC `h264_nvenc`, AMF `h264_amf`, QSV `h264_qsv`, Media Foundation `h264_mf`; software fallback OpenH264, BSD-2-Clause), HEVC 8/10-bit (NVENC, AMF, QSV, MF; no software fallback in v1), AV1 (NVENC on Ada+, AMF, QSV; software SVT-AV1, BSD-3-Clause-Clear) | AAC-LC (FFmpeg native `aac`), PCM not allowed in MP4 |
+| MOV | ProRes 422 Proxy / LT / 422 / HQ / 4444 / 4444 XQ (FFmpeg `prores_ks`, FourCC apco / apcs / apcn / apch / ap4h / ap4x), DNxHR LB / SQ / HQ / HQX / 444 (FFmpeg `dnxhd`), H.264/HEVC (hardware) | PCM 16/24-bit, AAC |
+| MKV | H.264/HEVC/AV1 (as MP4), FFV1 (lossless archival) | PCM, FLAC, Opus, AAC |
+| MXF OP1a | DNxHR | PCM 24-bit (M2-07 optional) |
+| Image sequence | PNG 8/16-bit RGB(A) (`png` crate), OpenEXR half/float RGBA with PIZ, ZIP or DWAA compression (`exr` crate or OpenEXR through C++) | sidecar WAV/BWF |
+
+Encoded files carry colour tags (primaries, transfer, matrix, range) matching the output space; HDR
+PQ outputs carry mastering display metadata (SMPTE ST 2086) and MaxCLL/MaxFALL when the user provides
+them. EXR files carry `chromaticities` for UWG or the output gamut.
+
+### 6.4 Presets
+
+Built-in presets (TOML in `assets/render_presets/`): YouTube 1080p/2160p (H.264/HEVC, AAC 320 kbps,
+-14 LUFS reminder), Vimeo, ProRes 422 HQ master, ProRes 4444 with alpha, DNxHR HQX master, H.264
+review, EXR half sequence (VFX pull), PNG sequence with alpha, Audio only WAV. Users save their own.
+
+### 6.5 Render queue
+
+Jobs are snapshots of the timeline and settings at the time they are added (later edits do not change
+queued jobs unless the user re-adds them). Queue operations: render all, render selected, stop,
+reorder, duplicate, remove. Progress shows frames, fps, remaining time. Rendering runs in the same
+process on T1/T5; the UI stays responsive. A job writes to `<name>.part` and renames on success; a
+failure removes partial files and keeps the job with its error. Background rendering while editing is
+allowed (render requests have lower priority than viewer requests, ARCHITECTURE section 4).
+
+### 6.6 Headless render (CLI)
+
+`umbra-app --render <project.umbra> --timeline <name> --preset <name> --out <path>` (M7-15) renders
+without GUI. `--render-test <scene.umbra> --frame N --out out.png [--gpu]` (implemented for the CPU
+reference, M1-06) renders one frame for verification. Exit codes per ARCHITECTURE section 13.
+
+---
+
+## 7. Media I/O backend
+
+`cpp/media_io` (C++20, FFmpeg). Current API (`umbra/media_io.hpp`): `backend_info()`, `probe(path)`
+returning `MediaInfo` (resolution, rational rate, frame count, codec, pixel format, bit depth, audio
+channels and rate, colour primaries/transfer/matrix tags, start timecode). Built with
+`UMBRA_WITH_FFMPEG`; without it every call returns `Status::Unsupported` (listed in `docs/STATUS.md`).
+
+### 7.1 Decode (M2-02)
+
+* Frame-accurate seek: seek to the keyframe at or before the target PTS (`av_seek_frame` with
+  `AVSEEK_FLAG_BACKWARD`), decode forward to the exact frame; PTS to frame mapping uses the stream
+  time base and start time, never wall clock. Variable frame rate files are conformed by PTS to the
+  nearest timeline frame (reported in the Media page).
+* Per open reader: one decoder context and a small decoded-frame look-ahead (8 frames). Readers are
+  pooled per media item (max 4 concurrent readers per item for multicam / timeline reuse).
+* Test: for each test file, decoding frame N directly after a seek equals frame N obtained by
+  sequential decode (bit-exact planes) for N in a random set of 200 frames.
+
+### 7.2 Hardware decode (M2-03)
+
+Order of preference per platform: Windows D3D12VA, D3D11VA, NVDEC (CUDA), QSV; Linux VAAPI, NVDEC;
+macOS VideoToolbox. Fallback to software on any hardware error (`hw_decoders` from `backend_info`).
+Hardware frames are transferred to system memory planes in phase 1 (ARCHITECTURE 9.1).
+
+### 7.3 Upload and colour (M2-04)
+
+Planes are written into mapped wgpu staging buffers (row pitch 256), uploaded, and converted by
+`yuv_to_rgb.wgsl` to `Rgba32Float` using the matrix (BT.601, BT.709, BT.2020 NCL), range (video
+16..235 / full) and chroma siting from the stream (overridable per clip). 4:2:0 and 4:2:2 chroma is
+upsampled with a 4-tap filter respecting siting.
+
+### 7.4 Audio (M2-05)
+
+Decode to planar f32, resample to the project rate with `rubato` (sinc, 256 taps, Blackman-Harris)
+on T4, cache 2 s ahead per track.
+
+### 7.5 Encode and mux (M2-07)
+
+Encoders per 6.3; frames arrive from T1 as GPU-converted planes (ARCHITECTURE 9.4); audio from the Main
+bus render. Muxing with FFmpeg (libavformat). The encoder probes hardware availability at queue time
+and reports a clear error ("HEVC requires a hardware encoder; none available") instead of falling back
+silently to a different codec.
+
+---
+
+## 8. Proxies and caches
+
+* **Proxies** (M2-06): generated on T6 to `<cache>/proxies/<fingerprint>.mov` with the project's proxy
+  preset (default ProRes 422 Proxy at half resolution, or H.264 hardware 1/4). Proxy mode
+  (Playback > Use Proxy Media) swaps decode sources; renders use originals unless the job says
+  otherwise. Proxies are keyed by the media fingerprint (SHA-256 via `sha2`), so moved originals keep
+  their proxies.
+* **Render cache** (Smart cache): caches frames of clips with expensive effects, Stage clips and
+  grades as `Rgba16Float` in RAM and optionally on disk (`<cache>/render/`, EXR half DWAA), keyed by
+  the content hash of everything that affects the pixels (ARCHITECTURE 6.6). Timeline ruler shows red
+  (not cached) and blue (cached) bars as in Resolve.
+* **Thumbnails and waveforms**: generated lazily on T6, stored in `<cache>/thumbs/` and
+  `<cache>/waveforms/`.
+
+---
+
+## 9. Interchange
+
+| Format | Direction | Library | Task |
+|---|---|---|---|
+| OpenTimelineIO `.otio` | import/export | JSON via `serde_json` against the OTIO schema (no Python) | M3-14 |
+| EDL CMX 3600 | import/export | own parser/writer | M3-14 |
+| FCPXML 1.10+ | import/export (basic: clips, gaps, transitions, markers) | own (quick-xml, MIT) | M3-14 |
+| AAF | not in v1 | | |
+| `.cube` LUTs, CDL | import/export | SPEC_COLOR_PAGE 9 | M4-05, M5-08 |
+| SRT subtitles | import/export | own | post-v1 |
+
+Import reports unsupported elements in a dialog and never fails silently.
+
+---
+
+## 10. Playback and A/V sync
+
+* Audio is the master clock (ARCHITECTURE section 4 rule 4). Video frames are rendered for
+  `floor(audio_samples * fps / rate)`; late frames are dropped and counted (drop indicator in the
+  viewer, as Resolve's playback frame rate indicator).
+* Audio output through `cpal` (WASAPI shared/exclusive on Windows, CoreAudio, ALSA/PulseAudio/PipeWire).
+* Playback resolution: Full, Half, Quarter (viewer setting) and "Timeline proxy" automatic mode that
+  lowers resolution when the render time exceeds the frame budget.
+* Sync test (M3-10): a test pattern with a flash and a beep every second plays for 60 s; the measured
+  offset between the rendered flash frame time and the audio beep sample position on the output path
+  stays within +/-1 frame at 24 fps (+/-41.7 ms), and the drift is under 1 ms per minute.
+* Looping (Ctrl+/ PAR), play around current frame, play In to Out.
+
+---
+
+## 11. Text and generators
+
+* Generators (`umbra-core::timeline::Generator`): Solid colour, Gradient (linear, angle), Text.
+  Solid and Gradient are implemented in the CPU reference renderer (M1-06).
+* Text (M3-12): font file (TTF/OTF) shaping with `rustybuzz` (MIT) and rasterisation with
+  `ab_glyph` or `swash` (MIT/Apache) into a signed distance field atlas; layout with alignment, line
+  spacing, tracking, kerning, multi-line, stroke, drop shadow, background box. Rendered on the GPU from
+  the SDF atlas into scene-linear colour (text colour specified in display-referred sRGB and converted
+  through the inverse output transform so that white text is display white, Resolve "Text+" behaviour
+  without Fusion). Until M3-12 the CPU reference returns `Unsupported` for text clips.
+
+---
+
+## 12. Customisation
+
+### 12.1 Workspaces, docking and tear-off
+
+Model `umbra-ui::workspace` (implemented, tested): a `WorkspacePreset` holds a name, a theme, a keymap,
+the main window (rect, monitor, maximised), one `PageLayout` per page (dock tree plus page-owned OS
+windows), and floating OS windows that belong to no page. A dock tree is `Tabs` (stack of panels with
+an active index) or `Split` (horizontal or vertical, ratio in (0, 1), two children).
+
+Invariants checked by `WorkspacePreset::validate`:
+* I-WS-1: exactly one layout per page.
+* I-WS-2: a panel appears at most once per page (counting page windows and floating windows).
+* I-WS-3: split ratios in (0, 1); tab stacks non-empty with a valid active index.
+
+Operations: drag a panel's tab to another stack or edge (dock), drag it outside the main window or use
+`window.tear_off_panel` (Ctrl+Alt+T) to create an OS window (`WorkspacePreset::tear_off`), close,
+maximise a panel (`` ` `` PAR), reset page layout (`window.reset_workspace`), save the current state
+as a preset (`window.save_workspace`). Built-in presets (generated and checked by gate VG-UI-002
+against `assets/workspaces/*.toml`): `umbra-default`, `dual-monitor-grading` (Scopes on monitor 1),
+`stage-animator` (Graph Editor and Top view on monitor 1), `compact-laptop` (compact density theme,
+1366x768). User presets live in `<data>/workspaces/` and are validated on load; an invalid preset is
+rejected with the failing invariant and the built-in default is used.
+
+Multi-monitor: window positions are stored per monitor index and relative rect; when a monitor is
+missing at load, its windows move to the primary monitor (never off-screen).
+
+### 12.2 User FX and hot reload
+
+A user effect is one `.wgsl` file in the user shader folder (`<data>/fx/`) or a project-local `fx/`
+folder. Header annotations (`umbra-gpu::user_fx::parse`, implemented):
+
+```text
+// @fx name="Soft Glow" category="Stylize" kind=filter          kind: filter | transition | generator
+// @param float blur_radius 0.0..50.0 default=8.0 label="Blur Radius"
+// @param int taps 1..64 default=16
+// @param bool invert default=false
+// @param color tint default=1,0.9,0.8,1
+// @param vec2 center default=0.5,0.5
+```
+
+* The engine prepends a generated `struct UserParams` (one `vec4<f32>` per parameter in declaration
+  order; floats and ints in `.x`, bool as 0/1, vec2 in `.xy`, colour in `.xyzw`) and the standard
+  bindings: group 0 `src_img` (input, `texture_2d<f32>`), `dst_img` (`texture_storage_2d<rgba32float,
+  write>`); group 1 binding 0 `params: UserParams`, binding 1 `frame: FrameInfo` (time in seconds,
+  frame index, resolution, progress for transitions); transitions add `src_b` at group 0 binding 2.
+  Entry point `fx_main` with `@workgroup_size(8, 8, 1)`.
+* Examples: `shaders/user_fx_examples/soft_glow.wgsl`, `film_grain.wgsl` (validated by VG-SHD-001).
+* Hot reload (M7-16): `notify` watches the folders; on change the file is re-parsed and validated by
+  naga (ARCHITECTURE 6.4). On success the pipeline swaps between frames and existing instances keep
+  parameter values by name (new parameters get defaults, removed ones are dropped and logged). On
+  failure the previous pipeline stays active and the error (line, column, message) appears in the FX
+  browser and as a badge on affected clips. Parameters are keyframeable like built-in ones.
+* Effects can be used on Edit clips, as Stage layer effects and as `CustomWgsl` Color nodes.
+
+### 12.3 Themes and density
+
+Theme files `assets/themes/*.toml` (`umbra-dark`, `umbra-dark-compact`) define colours, metrics and
+fonts as tokens (`docs/UI_TOKENS.md`). Hot-reloaded in debug builds; switchable at runtime
+(Preferences > User Interface). Density (`regular`, `compact`) scales paddings, row heights and font
+sizes. User themes in `<data>/themes/` override tokens selectively (missing tokens fall back to the
+base theme named by `extends`).
+
+### 12.4 Command registry and keymaps
+
+* Every action is a command id in `umbra-ui::commands::COMMANDS` with a title; menus, buttons,
+  shortcuts, the command palette (Ctrl+Shift+P, Umbra extension) and scripts dispatch ids.
+* Keymap presets: `davinci` (default), `premiere`, `blender` in `assets/keymaps/`. A user overlay
+  (`<data>/keymap.toml`) adds or removes bindings. The keyboard customisation dialog shows a
+  visual keyboard (as Resolve) with conflicts highlighted.
+* Context: bindings are resolved for the active page first, then globally. The same chord MAY be bound
+  to commands of different pages (for example Alt+Y: Color page Add Splitter/Combiner, Edit page Select
+  Clips Forward); the preset loader rejects conflicts **within** one context (test
+  `presets_load_without_conflicts`).
+
+### 12.5 Scripting and macros (M7-17)
+
+* Languages: Lua 5.4 (`mlua`, vendored, sandboxed: no `io`, `os.execute`, `require` of native
+  modules, `load` of binary chunks) and Rhai (operation limit, memory limit).
+* API: `umbra.command(id, args)`, `umbra.project()` (read-only snapshot), `umbra.timeline()`,
+  `umbra.selection()`, typed mutation helpers that build commands (`umbra.edit.insert{...}`), events
+  (`on_page_changed`, `on_render_finished`). Every mutation is an undoable command; a script run is one
+  undo group.
+* Macros: record a sequence of commands with their arguments into a Rhai script; assign macros to
+  shortcuts or toolbar buttons. Script console panel (`Panel::ScriptConsole`).
+
+---
+
+## 13. Verification
+
+| Gate | Check | Task |
+|---|---|---|
+| VG-CORE-001 | time/timecode tests (drop-frame vectors), keyframe Bezier solve, undo merge/group, RON round-trip | M1 (done) |
+| VG-UI-001 | keymap presets load without conflicts; every bound command exists | M1 (done) |
+| VG-UI-002 | built-in workspace presets valid and equal to `assets/workspaces/*.toml` | M1 (done) |
+| VG-UI-003 | GUI smoke: launch, switch all six pages, tear off and redock a panel, save and reload a preset; scripted through `--gui-smoke` | M1-11 |
+| VG-MED-001 | probe of the test media set (generated with FFmpeg's `testsrc2` and `sine` sources at build time, no binary media committed) matches expected `MediaInfo` | M2-01 |
+| VG-MED-002 | frame-accurate seek (7.1) | M2-02 |
+| VG-MED-003 | decode-to-RGBA golden frames for 8-bit 4:2:0, 10-bit 4:2:2, 4:4:4 BT.709 and BT.2020 | M2-04 |
+| VG-EDT-001 | property test: random sequences of edit/trim commands keep I-TL-1 and undo restores the exact prior timeline | M3-04..M3-06 |
+| VG-EDT-002 | composite modes CPU vs GPU, 29 modes x 1 000 random pixel pairs | M3-09 |
+| VG-EDT-003 | A/V sync (10) | M3-10 |
+| VG-EDT-004 | OTIO/EDL/FCPXML round-trip of the reference timelines | M3-14 |
+| VG-AUD-001 | biquad magnitude responses vs analytic, K-weighting vs BS.1770 Annex 1 at 48 kHz | M1 (done) |
+| VG-AUD-002 | EBU Tech 3341 / 3342 conformance | M7-13 |
+| VG-AUD-003 | real-time safety: audio callback under `assert_no_alloc` for a 10 min render of a 32-track session | M3-10, M7-14 |
+| VG-DLV-001 | each built-in preset renders the 5 s reference timeline; output probed back with FFmpeg: codec, profile, size, rate, colour tags, duration (frames) and audio loudness within 0.1 LU of the timeline | M7-15 |
