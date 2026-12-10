@@ -21,10 +21,10 @@ cxx-build        = { version = "1.0.206", license = "MIT OR Apache-2.0", status 
 cmake            = { version = "0.1.58",  license = "MIT OR Apache-2.0", status = "active",   purpose = "build cpp/ from build.rs" }
 proptest         = { version = "1.12.0",  license = "MIT OR Apache-2.0", status = "active",   purpose = "property tests" }
 wgpu             = { version = "30",      license = "MIT OR Apache-2.0", status = "active",   first_use = "M1-07" }
-winit            = { version = "0.30",    license = "Apache-2.0",        status = "reserved", first_use = "M1-09" }
-dear-imgui-rs    = { version = "0.24.0",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M1-09" }
-dear-imgui-wgpu  = { version = "0.23.0",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M1-09" }
-dear-imgui-winit = { version = "0.23.0",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M1-09" }
+winit            = { version = "0.30",    license = "Apache-2.0",        status = "active", first_use = "M1-09" }
+dear-imgui-rs    = { version = "0.24.0",  license = "MIT OR Apache-2.0", status = "active", first_use = "M1-09" }
+dear-imgui-wgpu  = { version = "0.24.0",  license = "MIT OR Apache-2.0", status = "active", first_use = "M1-09" }
+dear-imgui-winit = { version = "0.24.0",  license = "MIT OR Apache-2.0", status = "active", first_use = "M1-09" }
 pollster         = { version = "1.0.3",   license = "Apache-2.0 OR MIT", status = "active",   first_use = "M1-07" }
 bytemuck         = { version = "1.25.2",  license = "Zlib OR Apache-2.0 OR MIT", status = "active", first_use = "M1-07" }
 half             = { version = "2.7.1",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-04" }

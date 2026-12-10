@@ -555,7 +555,7 @@ Memory targets (validated in M3 and M8 on the vendor matrix):
 ## 10. UI architecture
 
 * Toolkit: **Dear ImGui (docking branch) through `dear-imgui-rs` 0.24**, renderer
-  `dear-imgui-wgpu` 0.23 with `multi-viewport-winit`, platform `dear-imgui-winit` 0.23 (ADR-0002).
+  `dear-imgui-wgpu` 0.24 with `multi-viewport-winit`, platform `dear-imgui-winit` 0.24 (ADR-0002).
   Multi-viewport gives real OS windows for torn-off panels: any panel can be dragged out of the main
   window onto another monitor and docked again.
 * Layout model: `umbra-ui::workspace` (`WorkspacePreset` with per-page dock trees, page-specific

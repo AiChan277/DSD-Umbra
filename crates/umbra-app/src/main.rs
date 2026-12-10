@@ -11,6 +11,7 @@
 //! Exit codes (stable, used by `tools/ci.ps1` and the agent gates):
 //! `0` success · `1` error · `2` usage error · `3` feature not available yet (see docs/STATUS.md).
 
+mod gui;
 mod render_gpu;
 mod render_ref;
 mod scenes;
@@ -67,6 +68,25 @@ struct Cli {
     /// Print versions and native backend capabilities.
     #[arg(long)]
     info: bool,
+
+    /// Run automated GUI smoke test (all 6 pages, tear-off Scopes OS window, re-dock, exit 0).
+    #[arg(long)]
+    gui_smoke: bool,
+    /// Hide OS window while running GUI / smoke verification (offscreen-capable).
+    #[arg(long)]
+    offscreen: bool,
+    /// Workspace preset id or path stem to open with (e.g. umbra-default, dual-monitor-grading).
+    #[arg(long, default_value = "umbra-default")]
+    workspace: String,
+    /// Theme id (e.g. umbra-dark, umbra-dark-compact).
+    #[arg(long, default_value = "umbra-dark")]
+    theme: String,
+    /// Optional window dimensions `WIDTHxHEIGHT` (physical pixels when `--offscreen` or given explicitly).
+    #[arg(long, value_name = "WxH")]
+    window_size: Option<String>,
+    /// Save PNG captures of each visited page during `--gui-smoke` (layout PAR).
+    #[arg(long, value_name = "DIR")]
+    screenshot_dir: Option<PathBuf>,
 }
 
 const EXIT_UNSUPPORTED: u8 = 3;
@@ -174,10 +194,55 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Err(e) => Err(e.into()),
         };
     }
-    eprintln!(
-        "GUI shell not available yet (TASKS.md M1-09). Headless commands: --render-test, --info, --validate-shaders"
-    );
-    Ok(ExitCode::from(EXIT_UNSUPPORTED))
+    let gpu_cfg = build_gpu_config(&cli)?;
+    let (window_size, physical_size) = if let Some(ref sz) = cli.window_size {
+        (parse_window_size(sz)?, true)
+    } else if cli.screenshot_dir.is_some() {
+        ([1920, 1080], true)
+    } else {
+        ([1280, 720], false)
+    };
+    let options = gui::GuiOptions {
+        gpu_config: gpu_cfg,
+        theme_id: cli.theme,
+        workspace_id: cli.workspace,
+        smoke: cli.gui_smoke,
+        offscreen: cli.offscreen,
+        screenshot_dir: cli.screenshot_dir,
+        window_size,
+        physical_size,
+        ..Default::default()
+    };
+    if let Some(report) = gui::run_gui(options)? {
+        let pages: Vec<&str> = report.pages_visited.iter().map(|p| p.title()).collect();
+        println!(
+            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) tear_off_os_windows={} redocked_os_windows={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+            report.adapter_name,
+            report.backend,
+            report.pages_visited.len(),
+            pages.join(", "),
+            report.tear_off_os_windows,
+            report.redocked_os_windows,
+            report.idle_frames,
+            report.idle_p50_ms,
+            report.idle_p95_ms,
+            report.idle_max_ms
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn parse_window_size(s: &str) -> anyhow::Result<[u32; 2]> {
+    let parts: Vec<&str> = s.split(['x', 'X']).collect();
+    if parts.len() != 2 {
+        anyhow::bail!("--window-size must be WIDTHxHEIGHT, got '{s}'");
+    }
+    let w: u32 = parts[0].trim().parse()?;
+    let h: u32 = parts[1].trim().parse()?;
+    if w < 320 || h < 240 {
+        anyhow::bail!("--window-size must be at least 320x240");
+    }
+    Ok([w, h])
 }
 
 fn print_info() {

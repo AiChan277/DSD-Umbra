@@ -9,13 +9,14 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
 ## Milestone Progress
 
 - **M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)**: In progress.
-  - Done (M1-01 to M1-06): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
+  - Done (M1-01 to M1-09): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
     and tetrahedral evaluator; `umbra-core` data model, time and timecode, Bezier keyframes, undo
     stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 28 WGSL shaders validated
-    by naga 30; CPU reference renderer and `umbra-app --render-test` with golden images; command
-    registry, keymap presets, themes and workspace presets (data and tests).
-  - Open: M1-09 (GUI shell, docking, tear-off, page switcher) to M1-13 (command dispatch,
-    workspace restore, viewer, vendor matrix).
+    by naga 30; CPU and wgpu RGBA32F renderers (`umbra-app --render-test`); Open Sans + Noto Sans JP
+    fonts, build-time SDF icon atlas, themes; Dear ImGui docking + multi-viewport GUI shell with six
+    pages, custom panel chrome tear-off and bottom page switcher; command registry, keymap presets
+    and workspace presets.
+  - Open: M1-10 (command dispatch, keymaps, palette) to M1-13 (vendor matrix support).
 - **M2 — Media I/O**: Not started.
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
@@ -38,7 +39,7 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 
 | Symbol / Subsystem | File | Current Behaviour | Owning Task |
 |---|---|---|---|
-| GUI shell | `crates/umbra-app/src/main.rs` | running without a headless flag prints "GUI shell not available yet" and exits `3` | M1-09 |
+| Headless `--render-test` unsupported path | `crates/umbra-app/src/main.rs` | exits `3` (`EXIT_UNSUPPORTED`) when `render_ref` / `render_gpu` reports an unimplemented clip/colour feature | M2-09, M3-09 |
 | CPU reference: text generator | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("text generator (M3-12)")`, exit `3` | M3-12 |
 | CPU reference: output spaces other than Rec.709 Gamma 2.4 and sRGB | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("output space ... (M4-02)")` | M4-02 |
 | CPU reference: ACEScct colour science | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("ACEScct project (M4-02)")` | M4-02 |

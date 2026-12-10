@@ -1,0 +1,290 @@
+//! Dockable panel chrome and per-panel content rendering (`docs/UI_TOKENS.md` §8.2 UI-M4).
+//!
+//! IMPORTANT (HR-07, checked by `tools/check_gates.py`): zero literal hex colour strings or
+//! hardcoded pixel dimensions belong in this file; read every colour and metric from `Theme`
+//! and `ScaledMetrics`.
+
+use crate::i18n::LocaleStrings;
+use crate::icons::{self, IconEntry};
+use crate::pages::{Page, Panel};
+use crate::theme::{Hex, ScaledMetrics, Theme};
+use dear_imgui_rs::{Color, StyleColor, TextureId, Ui};
+
+/// Action emitted from a panel's custom header bar (`UI-M4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelChromeAction {
+    TearOff(Panel),
+    Redock(Panel),
+}
+
+/// Draw a colour helper converting a `theme::Hex` to Dear ImGui `Color`.
+#[inline]
+pub(crate) fn hex_color(h: Hex) -> Color {
+    Color::from_array(h.to_rgba_f32())
+}
+
+/// Optional GPU texture + font handles supplied by the host renderer.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ShellRenderHandles {
+    pub icon_atlas_tex: Option<TextureId>,
+    pub viewer_tex: Option<TextureId>,
+    pub font_regular: Option<dear_imgui_rs::FontId>,
+    pub font_semibold: Option<dear_imgui_rs::FontId>,
+}
+
+/// Per-panel runtime observation collected during UI submission.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PanelObservation {
+    pub is_docked: bool,
+    pub dock_id: dear_imgui_rs::Id,
+    pub is_focused: bool,
+    pub in_separate_os_window: bool,
+    pub viewport_id: dear_imgui_rs::Id,
+    pub action: Option<PanelChromeAction>,
+}
+
+/// Draw a packed SDF atlas icon centered inside `[center_min, center_max]` tinted with `tint`.
+pub(crate) fn draw_icon(
+    ui: &Ui,
+    atlas_tex: Option<TextureId>,
+    entry: Option<&IconEntry>,
+    rect_min: [f32; 2],
+    rect_max: [f32; 2],
+    tint: Hex,
+) {
+    ui.with_window_draw_list(|dl| {
+        if let (Some(tex), Some(icon)) = (atlas_tex, entry) {
+            dl.add_image(tex, rect_min, rect_max, icon.uv_min, icon.uv_max, hex_color(tint));
+        } else {
+            let inset = ((rect_max[0] - rect_min[0]) * 0.2).max(1.0);
+            dl.add_rect(
+                [rect_min[0] + inset, rect_min[1] + inset],
+                [rect_max[0] - inset, rect_max[1] - inset],
+                hex_color(tint),
+            )
+            .thickness(1.5)
+            .build();
+        }
+    });
+}
+
+/// Bundled context passed to [`render_panel_body`] so every panel chrome element uses the
+/// same resolved tokens without exceeding parameter limits.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PanelRenderCtx<'a> {
+    pub page: Page,
+    pub panel: Panel,
+    pub is_torn_off: bool,
+    pub theme: &'a Theme,
+    pub metrics: &'a ScaledMetrics,
+    pub strings: &'a LocaleStrings,
+    pub handles: &'a ShellRenderHandles,
+}
+
+/// Render a panel header (`panel_lo`, 2 px amber focus bar on left when active, SDF icon,
+/// title, and right-aligned tear-off / re-dock button) plus empty placeholder body (`M1-09`).
+pub(crate) fn render_panel_body(ui: &Ui, ctx: &PanelRenderCtx<'_>) -> PanelObservation {
+    let page = ctx.page;
+    let panel = ctx.panel;
+    let is_torn_off = ctx.is_torn_off;
+    let theme = ctx.theme;
+    let metrics = ctx.metrics;
+    let strings = ctx.strings;
+    let handles = ctx.handles;
+    let win_pos = ui.window_pos();
+    let win_size = ui.window_size();
+    let is_docked = ui.is_window_docked();
+    let dock_id = ui.get_window_dock_id();
+    let is_focused = ui.is_window_focused();
+    let viewport_id = ui.window_viewport().id();
+    let in_separate_os_window = viewport_id != ui.main_viewport().id();
+
+    let header_h = metrics.panel_header_h_px;
+    let pad = metrics.padding_px;
+    let btn_size = metrics.min_hit_target_px;
+    let focus_bar_w = (2.0 * metrics.dpi_scale).max(2.0);
+    let border_w = metrics.splitter_px;
+
+    let mut action = None;
+
+    // Place the header strip at the top of the panel's client rect (below any dock tab bar).
+    let client_origin = ui.cursor_screen_pos();
+    let header_top = (client_origin[1] - ui.style().window_padding()[1]).max(win_pos[1]);
+    let header_min = [win_pos[0], header_top];
+    let header_max = [win_pos[0] + win_size[0], header_top + header_h];
+    ui.with_window_draw_list(|dl| {
+        dl.add_rect(header_min, header_max, hex_color(theme.colors.panel_lo)).filled(true).build();
+        dl.add_line(
+            [header_min[0], header_max[1] - border_w],
+            [header_max[0], header_max[1] - border_w],
+            hex_color(theme.colors.line),
+        )
+        .thickness(border_w)
+        .build();
+        if is_focused {
+            dl.add_rect(
+                header_min,
+                [header_min[0] + focus_bar_w, header_max[1]],
+                hex_color(theme.colors.accent),
+            )
+            .filled(true)
+            .build();
+        }
+    });
+
+    // Tear-off / Re-dock button on the right of the header (`min_hit_target_px` >= 24 px).
+    let btn_x = (header_min[0] + win_size[0] - pad - btn_size).max(header_min[0] + pad);
+    let btn_y = header_min[1] + (header_h - btn_size) * 0.5;
+
+    // Header icon + title on the left.
+    let icon_size = (metrics.font_body_px * 1.15).round().max(12.0);
+    let icon_x = header_min[0] + pad + focus_bar_w;
+    let icon_y = header_min[1] + (header_h - icon_size) * 0.5;
+    let title_tint = if is_focused { theme.colors.text_hi } else { theme.colors.text };
+    draw_icon(
+        ui,
+        handles.icon_atlas_tex,
+        icons::find(panel.icon_id()),
+        [icon_x, icon_y],
+        [icon_x + icon_size, icon_y + icon_size],
+        if is_focused { theme.colors.accent } else { theme.colors.text_mid },
+    );
+
+    let title = strings.panel_title(panel);
+    let title_x = icon_x + icon_size + pad * 0.75;
+    let title_y = header_min[1] + (header_h - metrics.font_title_px) * 0.5;
+    let header_font = handles.font_semibold.or(handles.font_regular);
+    ui.with_font_and_size(header_font, metrics.font_title_px, || {
+        ui.with_window_draw_list(|dl| {
+            let max_text_x = (btn_x - pad * 0.5).max(title_x);
+            let clip = [title_x, header_min[1], max_text_x, header_max[1]];
+            if let Some(font_id) = header_font {
+                dl.add_text_with_font(
+                    font_id,
+                    metrics.font_title_px,
+                    [title_x, title_y],
+                    hex_color(title_tint),
+                    title,
+                    0.0,
+                    Some(clip),
+                );
+            } else {
+                dl.add_text([title_x, title_y], hex_color(title_tint), title);
+            }
+        });
+    });
+
+    // Reserve header interactive button and advance cursor below the header strip cleanly.
+    ui.set_cursor_screen_pos([btn_x, btn_y]);
+    let btn_label = format!("##chrome_toggle_{}_{}", page.stable_id(), panel.stable_id());
+    if ui.invisible_button(&btn_label, [btn_size, btn_size]) {
+        action = Some(if is_torn_off {
+            PanelChromeAction::Redock(panel)
+        } else {
+            PanelChromeAction::TearOff(panel)
+        });
+    }
+    let hovered = ui.is_item_hovered();
+    let btn_min = [btn_x, btn_y];
+    let btn_max = [btn_x + btn_size, btn_y + btn_size];
+    ui.with_window_draw_list(|dl| {
+        if hovered {
+            dl.add_rect(btn_min, btn_max, hex_color(theme.colors.hover))
+                .rounding(metrics.rounding_px)
+                .filled(true)
+                .build();
+        }
+        // Subtle vector tear-off / re-dock glyph inside the button (uses Theme colours cleanly).
+        let gly_pad = (btn_size * 0.27).round();
+        let gx0 = btn_min[0] + gly_pad;
+        let gy0 = btn_min[1] + gly_pad;
+        let gx1 = btn_max[0] - gly_pad;
+        let gy1 = btn_max[1] - gly_pad;
+        let col = hex_color(if is_torn_off {
+            theme.colors.accent
+        } else if hovered {
+            theme.colors.text_hi
+        } else {
+            theme.colors.text_mid
+        });
+        dl.add_rect([gx0, gy0 + 2.0], [gx1 - 2.0, gy1], col).thickness(1.25).build();
+        if is_torn_off {
+            // Arrow pointing inward toward dock frame.
+            dl.add_line([gx1, gy0], [gx0 + 3.0, gy1 - 3.0], col).thickness(1.4).build();
+        } else {
+            // Arrow pointing outward to OS window.
+            dl.add_line([gx0 + 3.0, gy1 - 3.0], [gx1, gy0], col).thickness(1.4).build();
+            dl.add_line([gx1 - 4.0, gy0], [gx1, gy0], col).thickness(1.4).build();
+            dl.add_line([gx1, gy0], [gx1, gy0 + 4.0], col).thickness(1.4).build();
+        }
+    });
+    if hovered {
+        let tip =
+            if is_torn_off { &strings.panel_chrome.redock } else { &strings.panel_chrome.tear_off };
+        ui.tooltip_text(tip);
+    }
+
+    // Move cursor cleanly into panel client area below header strip.
+    ui.set_cursor_screen_pos([header_min[0] + pad, header_max[1] + pad]);
+    let is_viewer =
+        matches!(panel, Panel::SourceViewer | Panel::TimelineViewer | Panel::ColorViewer);
+    if is_viewer {
+        render_viewer_placeholder(ui, theme, metrics, title, handles.viewer_tex);
+    } else {
+        let status = if is_torn_off || in_separate_os_window {
+            strings.panel_chrome.floating_badge.as_str()
+        } else {
+            strings.panel_chrome.empty_hint.as_str()
+        };
+        let _text_col = ui.push_style_color(StyleColor::Text, theme.colors.text_mid.to_rgba_f32());
+        ui.text(format!("{title} - {status}"));
+    }
+
+    PanelObservation { is_docked, dock_id, is_focused, in_separate_os_window, viewport_id, action }
+}
+
+fn render_viewer_placeholder(
+    ui: &Ui,
+    theme: &Theme,
+    metrics: &ScaledMetrics,
+    title: &str,
+    viewer_tex: Option<TextureId>,
+) {
+    let avail = ui.content_region_avail();
+    let w = (avail[0] - metrics.padding_px).max(32.0);
+    let h = (avail[1] - metrics.padding_px).max(32.0);
+    let well_pos = ui.cursor_screen_pos();
+    let well_max = [well_pos[0] + w, well_pos[1] + h];
+    ui.with_window_draw_list(|dl| {
+        dl.add_rect(well_pos, well_max, hex_color(theme.colors.well))
+            .rounding(metrics.rounding_px)
+            .filled(true)
+            .build();
+        dl.add_rect(well_pos, well_max, hex_color(theme.colors.well_edge))
+            .rounding(metrics.rounding_px)
+            .thickness(metrics.splitter_px)
+            .build();
+    });
+    if let Some(tex) = viewer_tex {
+        // Fit 16:9 image cleanly inside viewer well (UI_TOKENS well surround).
+        let aspect = 16.0 / 9.0;
+        let (img_w, img_h) = if w / h > aspect { (h * aspect, h) } else { (w, w / aspect) };
+        let ox = well_pos[0] + (w - img_w) * 0.5;
+        let oy = well_pos[1] + (h - img_h) * 0.5;
+        ui.with_window_draw_list(|dl| {
+            dl.add_image(
+                tex,
+                [ox, oy],
+                [ox + img_w, oy + img_h],
+                [0.0, 0.0],
+                [1.0, 1.0],
+                hex_color(theme.colors.text_hi),
+            );
+        });
+    } else {
+        let _text_col = ui.push_style_color(StyleColor::Text, theme.colors.text_mid.to_rgba_f32());
+        ui.text(format!("  {title} (1920x1080)"));
+    }
+    ui.set_cursor_screen_pos(well_pos);
+    ui.dummy([w, h]);
+}

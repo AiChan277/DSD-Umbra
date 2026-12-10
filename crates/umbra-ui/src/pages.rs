@@ -29,6 +29,32 @@ impl Page {
         }
     }
 
+    /// Stable lowercase identifier for window keys and layout routing.
+    #[must_use]
+    pub const fn stable_id(self) -> &'static str {
+        match self {
+            Self::Media => "media",
+            Self::Edit => "edit",
+            Self::Stage => "stage",
+            Self::Color => "color",
+            Self::Audio => "audio",
+            Self::Deliver => "deliver",
+        }
+    }
+
+    /// Stable ImGui dockspace root ID reserved for this page.
+    #[must_use]
+    pub const fn dockspace_root_id(self) -> u32 {
+        match self {
+            Self::Media => 0x554D_3001,
+            Self::Edit => 0x554D_3002,
+            Self::Stage => 0x554D_3003,
+            Self::Color => 0x554D_3004,
+            Self::Audio => 0x554D_3005,
+            Self::Deliver => 0x554D_3006,
+        }
+    }
+
     /// Icon file in `docs/design/icons/pages/` (converted to the icon font at build time).
     #[must_use]
     pub const fn icon(self) -> &'static str {
@@ -128,6 +154,138 @@ pub enum Panel {
     RenderSettings,
     RenderQueue,
     ScriptConsole,
+}
+
+impl Panel {
+    /// All 29 dockable panels in deterministic order.
+    pub const ALL: [Self; 29] = [
+        Self::MediaStorage,
+        Self::MediaPool,
+        Self::Metadata,
+        Self::SourceViewer,
+        Self::TimelineViewer,
+        Self::Timeline,
+        Self::Inspector,
+        Self::EffectsLibrary,
+        Self::StageOutliner,
+        Self::StageCamera,
+        Self::StageTop,
+        Self::StageSide,
+        Self::StageTimeline,
+        Self::GraphEditor,
+        Self::Gallery,
+        Self::ColorViewer,
+        Self::NodeGraph,
+        Self::LutBrowser,
+        Self::ColorPalettes,
+        Self::Scopes,
+        Self::ClipStrip,
+        Self::Keyframes,
+        Self::AudioTimeline,
+        Self::Mixer,
+        Self::AudioMeters,
+        Self::LoudnessMeter,
+        Self::RenderSettings,
+        Self::RenderQueue,
+        Self::ScriptConsole,
+    ];
+
+    /// Stable lowercase snake_case identifier matching `assets/i18n/en.toml` `[panels]`.
+    #[must_use]
+    pub const fn stable_id(self) -> &'static str {
+        match self {
+            Self::MediaStorage => "media_storage",
+            Self::MediaPool => "media_pool",
+            Self::Metadata => "metadata",
+            Self::SourceViewer => "source_viewer",
+            Self::TimelineViewer => "timeline_viewer",
+            Self::Timeline => "timeline",
+            Self::Inspector => "inspector",
+            Self::EffectsLibrary => "effects_library",
+            Self::StageOutliner => "stage_outliner",
+            Self::StageCamera => "stage_camera",
+            Self::StageTop => "stage_top",
+            Self::StageSide => "stage_side",
+            Self::StageTimeline => "stage_timeline",
+            Self::GraphEditor => "graph_editor",
+            Self::Gallery => "gallery",
+            Self::ColorViewer => "color_viewer",
+            Self::NodeGraph => "node_graph",
+            Self::LutBrowser => "lut_browser",
+            Self::ColorPalettes => "color_palettes",
+            Self::Scopes => "scopes",
+            Self::ClipStrip => "clip_strip",
+            Self::Keyframes => "keyframes",
+            Self::AudioTimeline => "audio_timeline",
+            Self::Mixer => "mixer",
+            Self::AudioMeters => "audio_meters",
+            Self::LoudnessMeter => "loudness_meter",
+            Self::RenderSettings => "render_settings",
+            Self::RenderQueue => "render_queue",
+            Self::ScriptConsole => "script_console",
+        }
+    }
+
+    /// Default English panel title.
+    #[must_use]
+    pub const fn default_title(self) -> &'static str {
+        match self {
+            Self::MediaStorage => "Media Storage",
+            Self::MediaPool => "Media Pool",
+            Self::Metadata => "Metadata",
+            Self::SourceViewer => "Source Viewer",
+            Self::TimelineViewer => "Timeline Viewer",
+            Self::Timeline => "Timeline",
+            Self::Inspector => "Inspector",
+            Self::EffectsLibrary => "Effects",
+            Self::StageOutliner => "Outliner",
+            Self::StageCamera => "Stage Camera",
+            Self::StageTop => "Stage Top",
+            Self::StageSide => "Stage Side",
+            Self::StageTimeline => "Stage Timeline",
+            Self::GraphEditor => "Graph Editor",
+            Self::Gallery => "Gallery",
+            Self::ColorViewer => "Viewer",
+            Self::NodeGraph => "Nodes",
+            Self::LutBrowser => "LUTs",
+            Self::ColorPalettes => "Color Palettes",
+            Self::Scopes => "Scopes",
+            Self::ClipStrip => "Clips",
+            Self::Keyframes => "Keyframes",
+            Self::AudioTimeline => "Audio Timeline",
+            Self::Mixer => "Mixer",
+            Self::AudioMeters => "Meters",
+            Self::LoudnessMeter => "Loudness",
+            Self::RenderSettings => "Render Settings",
+            Self::RenderQueue => "Render Queue",
+            Self::ScriptConsole => "Console",
+        }
+    }
+
+    /// Icon id inside `umbra_ui::icons` (from `docs/design/icons/**/*.svg`).
+    #[must_use]
+    pub const fn icon_id(self) -> &'static str {
+        match self {
+            Self::MediaStorage | Self::MediaPool | Self::ClipStrip => "pages/page-media",
+            Self::Metadata | Self::Inspector => "tools/selection",
+            Self::SourceViewer | Self::TimelineViewer | Self::ColorViewer => "tools/play",
+            Self::Timeline | Self::StageTimeline | Self::AudioTimeline => "pages/page-edit",
+            Self::EffectsLibrary | Self::LutBrowser => "tools/lamp",
+            Self::StageOutliner
+            | Self::StageCamera
+            | Self::StageTop
+            | Self::StageSide
+            | Self::GraphEditor => "tools/camera",
+            Self::Gallery => "tools/gallery",
+            Self::NodeGraph => "tools/node-serial",
+            Self::ColorPalettes => "pages/page-color",
+            Self::Scopes => "tools/scopes",
+            Self::Keyframes => "tools/keyframe",
+            Self::Mixer | Self::AudioMeters | Self::LoudnessMeter => "tools/mixer",
+            Self::RenderSettings | Self::RenderQueue => "tools/render",
+            Self::ScriptConsole => "tools/marker",
+        }
+    }
 }
 
 #[cfg(test)]

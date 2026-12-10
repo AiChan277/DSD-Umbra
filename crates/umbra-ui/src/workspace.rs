@@ -144,6 +144,21 @@ pub struct WorkspacePreset {
 }
 
 impl WorkspacePreset {
+    /// Load `<workspaces_dir>/<id>.toml`, falling back to built-in presets by stem or name.
+    pub fn load(workspaces_dir: &std::path::Path, id: &str) -> Result<Self, String> {
+        let path = workspaces_dir.join(format!("{id}.toml"));
+        if path.is_file() {
+            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            return toml::from_str(&text).map_err(|e| e.to_string());
+        }
+        for (stem, preset) in builtin_presets() {
+            if stem == id || preset.name.eq_ignore_ascii_case(id) {
+                return Ok(preset);
+            }
+        }
+        Err(format!("unknown workspace preset '{id}'"))
+    }
+
     #[must_use]
     pub fn layout(&self, page: Page) -> Option<&PageLayout> {
         self.pages.iter().find(|l| l.page == page)

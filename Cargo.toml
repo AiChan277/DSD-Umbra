@@ -39,7 +39,7 @@ float_cmp = "warn"
 # -----------------------------------------------------------------------------
 # Pinned third-party versions (UMBRA HR-10: every new dependency needs an entry
 # in docs/dependencies_allowlist.toml + an ADR when it is non-trivial).
-# wgpu/naga are pinned to the 30.x line because dear-imgui-wgpu 0.23 renders
+# wgpu/naga are pinned to the 30.x line because dear-imgui-wgpu 0.24 renders
 # through wgpu 30 and the UI must share the engine's wgpu::Device (ADR-0002).
 # -----------------------------------------------------------------------------
 [workspace.dependencies]
@@ -80,10 +80,10 @@ wgpu = "30"
 naga = { version = "30", features = ["wgsl-in", "spv-out"] }
 
 # UI (M1) — Dear ImGui docking + multi-viewport tear-off (ADR-0002)
-# dear-imgui-rs = "0.24.0"
-# dear-imgui-wgpu = { version = "0.23.0", features = ["multi-viewport-winit"] }
-# dear-imgui-winit = { version = "0.23.0", features = ["multi-viewport"] }
-# winit = "0.30"
+dear-imgui-rs = "0.24.0"
+dear-imgui-wgpu = { version = "0.24.0", features = ["multi-viewport-winit"] }
+dear-imgui-winit = { version = "0.24.0", features = ["multi-viewport"] }
+winit = "0.30"
 resvg = { version = "0.51.0", default-features = false }
 
 # FFI (M1)

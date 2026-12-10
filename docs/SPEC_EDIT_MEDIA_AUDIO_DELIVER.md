@@ -42,12 +42,23 @@ the parity task named in `TASKS.md` (M3-PAR for Edit and keyboard).
 +--------------------------------------------------------------------------------------+
 | Menu: File Edit Trim Timeline Clip Mark View Playback Stage Color Audio Workspace Help |
 +--------------------------------------------------------------------------------------+
+| Toolbar: [Umbra lamp + DSD Umbra]    Project / Timeline     [Workspace: <preset>]    |
++--------------------------------------------------------------------------------------+
 | Page content: dock tree of panels for the current page (section 12.1)                 |
 |                                                                                      |
 +--------------------------------------------------------------------------------------+
 | Project name     |   Media   Edit   Stage   Color   Audio   Deliver   | Home  Settings |
 +--------------------------------------------------------------------------------------+
 ```
+
+CLI entry modes (`umbra-app`):
+* Default (no headless flag): opens the GUI shell (`winit` + `dear-imgui-rs` docking + multi-viewport
+  tear-off on the shared `wgpu` device).
+* `--gui-smoke`: scripted verification walking all six pages, measuring idle frame times, tearing
+  `Scopes` off into a standalone OS viewport and re-docking it cleanly; `--offscreen` runs without
+  showing the main OS window (for headless/CI automation), `--screenshot-dir <DIR>` captures each
+  visited page to PNG, `--window-size WxH` sets window dimensions, `--workspace <ID>` selects a
+  workspace preset, and `--theme <ID>` selects a theme.
 
 ### 1.2 Page switcher
 
@@ -658,8 +669,9 @@ folder. Header annotations (`umbra-gpu::user_fx::parse`, implemented):
 ### 12.3 Themes and density
 
 Theme files `assets/themes/*.toml` (`umbra-dark`, `umbra-dark-compact`) define colours, metrics and
-fonts as tokens (`docs/UI_TOKENS.md`). Hot-reloaded in debug builds; switchable at runtime
-(Preferences > User Interface). Density (`regular`, `compact`) scales paddings, row heights and font
+fonts as tokens (`docs/UI_TOKENS.md`). Localised UI strings live in `assets/i18n/*.toml`
+(`umbra-ui::i18n::LocaleStrings`, checked by `tools/check_gates.py` against `UI_TOKENS.md` §8.3).
+Hot-reloaded in debug builds; switchable at runtime (Preferences > User Interface). Density (`regular`, `compact`) scales paddings, row heights and font
 sizes. User themes in `<data>/themes/` override tokens selectively (missing tokens fall back to the
 base theme named by `extends`).
 

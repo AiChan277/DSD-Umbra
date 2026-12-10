@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 06:06 +07:00 |
-| Start commit / last commit | `611a7d0` / `611a7d0` |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 06:30 +07:00 |
+| Start commit / last commit | `611a7d0` / `558aeee` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -15,9 +15,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M1-07 GPU device, texture pool and render graph - commit `23916ab`
   - Changed: `Cargo.toml`, `docs/dependencies_allowlist.toml`, `THIRD_PARTY_NOTICES.md`, `crates/umbra-gpu/src/{device,error,pool,shader_cache,graph,lib}.rs`, `crates/umbra-gpu/tests/gpu_engine.rs`, `shaders/compositing/generator.wgsl`, `crates/umbra-app/src/{render_gpu,render_ref,main}.rs`, `crates/umbra-app/tests/render_test.rs`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
   - What I thought: Kept `umbra-gpu` independent of `umbra-core`/`umbra-color` per ARCHITECTURE 3.1, shared `prepare_frame_plan` between CPU reference and GPU renderer, and used compute-only `Rgba32Float` storage textures with interval-coloring aliasing (`GV-2`, `ME-1`, `HR-05`). Tested cleanly across NVIDIA (DX12, Vulkan), Intel (DX12, Vulkan), and WARP (DX12) with 0 pixel difference against golden PNGs.
-- [x] M1-08 Theme, fonts and icon atlas - commit pending
+- [x] M1-08 Theme, fonts and icon atlas - commit `558aeee`
   - Changed: `Cargo.toml`, `docs/dependencies_allowlist.toml`, `.gitignore`, `tools/fetch_fonts.ps1`, `tools/check_gates.py`, `assets/fonts/{OpenSans-Regular-tnum.ttf,OpenSans-SemiBold-tnum.ttf,NotoSansJP-Subset.ttf,OFL-OpenSans.txt,OFL-NotoSansJP.txt}`, `crates/umbra-ui/{Cargo.toml,build.rs,src/{atlas_gen,icons,theme,lib}.rs}`, `docs/STATUS.md`, `TASKS.md`.
   - What I thought: Built the 8-bit SDF icon atlas at compile time via `resvg` (`default-features = false`, Apache-2.0 OR MIT) using exact 2D Felzenszwalb-Huttenlocher EDT over `docs/design/icons/**/*.svg` (`35` icons in a `64x64` cell grid), sharing `atlas_gen.rs` between `build.rs` and unit tests so every SVG is verified with zero missing glyphs. Verified `OpenSans` static TTFs natively carry equal-width tabular numerals (`1171` advance) and instantiated `NotoSansJP-VF.ttf` at `wght=400` subsetted to 3,536 Japanese/CJK glyphs (~1.01 MB) for `stb_truetype` compatibility. Added WCAG 2.2 AA contrast assertions and per-monitor DPI scaling (`min_hit_target >= 24 px`) plus the `HR-07` check in `tools/check_gates.py`.
+- [x] M1-09 GUI shell - commit pending
+  - Changed: `Cargo.toml`, `docs/dependencies_allowlist.toml`, `docs/ARCHITECTURE.md`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`, `tools/check_gates.py`, `assets/i18n/en.toml`, `crates/umbra-ui/{Cargo.toml,src/{i18n,pages,panels,shell,workspace,lib}.rs}`, `crates/umbra-app/{Cargo.toml,src/{gui,main}.rs}`.
+  - What I thought: Enabled `winit 0.30`, `dear-imgui-rs 0.24.0`, and aligned `dear-imgui-wgpu`/`dear-imgui-winit` to `0.24.0` (the previous `0.23.0` pin depends on `dear-imgui-rs ^0.23.0` which conflicts with `dear-imgui-rs 0.24.0` on native `links = "dear-imgui"`; same `MIT OR Apache-2.0` licence and `wgpu 30.0`). Built per-page `WindowKey`s and per-page `DockLayout` trees from `WorkspacePreset` so each of the six pages retains its own splits without cross-page ID collisions, placed panel headers (`panel_lo`, 2 px amber focus bar, SDF icon, tear-off button per `UI-M4`) cleanly below dock tab bars (`cursor_screen_pos`), implemented true OS secondary viewport tear-off/re-dock via `WinitViewportRoute` + `NO_AUTO_MERGE` `WindowClass`, and drove offscreen-capable `--gui-smoke` cleanly in `about_to_wait` so headless Windows runs never stall waiting for `WM_PAINT`. Verified idle frame p95 across NVIDIA DX12 (0.566 ms / visible 0.938 ms), NVIDIA Vulkan (0.328 ms), Intel DX12 (0.763 ms), Intel Vulkan (1.254 ms), and WARP DX12 (3.177 ms) — all well within `<= 8 ms`, and captured 1920x1080 shell PNGs into `docs/reference/_external/ui-par/` against `[RM21]` pages.
 
 ## 2. What failed
 
@@ -34,6 +37,10 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 * `resvg 0.51.0` (`Apache-2.0 OR MIT`) added to allowlist and `umbra-ui` for build-time SDF icon atlas generation (`umbra-ui::icons`)
 * `umbra-ui::theme` WCAG 2.2 relative luminance / AA contrast assertions and `ScaledMetrics` (`density * dpi_scale`)
 * `HR-07` panel hex-literal gate in `tools/check_gates.py`
+* Active UI stack (`winit 0.30`, `dear-imgui-rs 0.24.0`, `dear-imgui-winit 0.24.0`, `dear-imgui-wgpu 0.24.0`) wired on shared `umbra_gpu::device::GpuDevice`
+* `assets/i18n/en.toml` (`umbra-ui::i18n::LocaleStrings`) and `UI_TOKENS.md` §8.3 Resolve brand-string gate in `tools/check_gates.py`
+* Interactive GUI entry point (`umbra-app` default mode, M1-09 stub removed from `docs/STATUS.md`) plus `--gui-smoke`, `--offscreen`, `--screenshot-dir`, `--window-size`, `--workspace`, `--theme`
+* Layout PAR shell captures (1920x1080 `umbra_{media,edit,stage,color,audio,deliver}.png` and `[RM21]` reference sheets `rm21_p*.png`) in `docs/reference/_external/ui-par/`
 
 ## 4. Where the build is
 
@@ -56,7 +63,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
-| M1 | 8 / 13 | Pending M1-09..M1-13 | M1-07: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
+| `M1` | 9 / 13 | Pending M1-10..M1-13 | M1-07 & M1-09: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
 | M2 | 0 / 14 | Not started | - |
 | M3 | 0 / 16 | Not started | - |
 | M4 | 0 / 14 | Not started | - |
@@ -68,7 +75,6 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M1-09 GUI shell (with layout PAR against Resolve 21.1.1 and UI_TOKENS section 8 checks)
 * M1-10 Command dispatch, keymaps, command palette
 * M1-11 Workspace presets in the GUI
 * M1-12 Viewer and display transform

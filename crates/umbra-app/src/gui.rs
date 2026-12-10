@@ -1,0 +1,932 @@
+//! GUI application shell (`winit` 0.30 + `dear-imgui-rs` 0.24 + `dear-imgui-wgpu` 0.24).
+//! Renders on the shared `umbra_gpu::device::GpuDevice` and supports native multi-viewport
+//! panel tear-off (`docs/ARCHITECTURE.md` §10, ADR-0002).
+
+use anyhow::Context as _;
+use dear_imgui_rs::{ConfigFlags, Context, TextureId};
+use dear_imgui_wgpu::multi_viewport::WinitViewportRoute;
+use dear_imgui_wgpu::{
+    FramebufferExtent, GammaMode, WgpuInitInfo, WgpuRenderer, WgpuViewportSurfaceConfig,
+};
+use dear_imgui_winit::{HiDpiMode, WinitPlatform};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+use umbra_gpu::device::{GpuConfig, GpuDevice};
+use umbra_gpu::wgpu;
+use umbra_ui::i18n::LocaleStrings;
+use umbra_ui::icons;
+use umbra_ui::pages::{Page, Panel};
+use umbra_ui::panels::ShellRenderHandles;
+use umbra_ui::shell::UiShellState;
+use umbra_ui::theme::Theme;
+use umbra_ui::workspace::WorkspacePreset;
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowAttributes, WindowId};
+
+/// Options launching the Umbra GUI (interactive or `--gui-smoke`).
+#[derive(Debug, Clone)]
+pub struct GuiOptions {
+    pub gpu_config: GpuConfig,
+    pub theme_id: String,
+    pub workspace_id: String,
+    pub initial_page: Page,
+    pub smoke: bool,
+    pub offscreen: bool,
+    pub screenshot_dir: Option<PathBuf>,
+    pub window_size: [u32; 2],
+    pub physical_size: bool,
+}
+
+impl Default for GuiOptions {
+    fn default() -> Self {
+        Self {
+            gpu_config: GpuConfig::default(),
+            theme_id: "umbra-dark".to_owned(),
+            workspace_id: "umbra-default".to_owned(),
+            initial_page: Page::Edit,
+            smoke: false,
+            offscreen: false,
+            screenshot_dir: None,
+            window_size: [1280, 720],
+            physical_size: false,
+        }
+    }
+}
+
+/// Summary reported when `--gui-smoke` completes cleanly.
+#[derive(Debug, Clone)]
+pub struct GuiSmokeReport {
+    pub adapter_name: String,
+    pub backend: String,
+    pub pages_visited: Vec<Page>,
+    pub tear_off_os_windows: usize,
+    pub redocked_os_windows: usize,
+    pub idle_frames: usize,
+    pub idle_p50_ms: f64,
+    pub idle_p95_ms: f64,
+    pub idle_max_ms: f64,
+}
+
+#[derive(Debug)]
+enum SmokePhase {
+    Warmup(u32),
+    WalkPages(usize, u32),
+    IdleMeasure(Vec<f64>),
+    WaitTearOff(u32),
+    WaitRedock(u32),
+    Finished,
+}
+
+#[derive(Debug)]
+struct SmokeDriver {
+    phase: SmokePhase,
+    pages_visited: Vec<Page>,
+    tear_off_os_windows: usize,
+    redocked_os_windows: usize,
+    pending_screenshot_page: Option<Page>,
+    screenshot_dir: Option<PathBuf>,
+    report: Option<GuiSmokeReport>,
+    failure: Option<String>,
+}
+
+impl SmokeDriver {
+    fn new(screenshot_dir: Option<PathBuf>) -> Self {
+        Self {
+            phase: SmokePhase::Warmup(0),
+            pages_visited: Vec::new(),
+            tear_off_os_windows: 0,
+            redocked_os_windows: 0,
+            pending_screenshot_page: None,
+            screenshot_dir,
+            report: None,
+            failure: None,
+        }
+    }
+
+    fn pre_frame(&mut self, shell: &mut UiShellState) {
+        self.pending_screenshot_page = None;
+        match &mut self.phase {
+            SmokePhase::Warmup(f) => {
+                if *f >= 3 {
+                    self.phase = SmokePhase::WalkPages(0, 0);
+                    shell.set_page(Page::ALL[0]);
+                }
+            }
+            SmokePhase::WalkPages(idx, f) => {
+                let page = Page::ALL[*idx];
+                shell.set_page(page);
+                if *f == 3 {
+                    if self.screenshot_dir.is_some() {
+                        self.pending_screenshot_page = Some(page);
+                    }
+                    if !self.pages_visited.contains(&page) {
+                        self.pages_visited.push(page);
+                    }
+                }
+            }
+            SmokePhase::IdleMeasure(_) => {
+                shell.set_page(Page::Color);
+            }
+            SmokePhase::WaitTearOff(f) => {
+                shell.set_page(Page::Color);
+                if *f == 0 {
+                    // Place torn-off panel outside/overlapping with NO_AUTO_MERGE so it gets
+                    // a distinct OS window across every monitor layout cleanly.
+                    shell.tear_off_panel(Page::Color, Panel::Scopes, Some([80.0, 80.0]));
+                }
+            }
+            SmokePhase::WaitRedock(f) => {
+                shell.set_page(Page::Color);
+                if *f == 0 {
+                    shell.redock_panel(Page::Color, Panel::Scopes);
+                }
+            }
+            SmokePhase::Finished => {}
+        }
+    }
+
+    fn post_frame(
+        &mut self,
+        shell: &mut UiShellState,
+        platform: &WinitPlatform,
+        gpu: &GpuDevice,
+        frame_ms: f64,
+    ) {
+        let os_windows = platform.window_snapshots().map(|s| s.len()).unwrap_or(1);
+        match &mut self.phase {
+            SmokePhase::Warmup(f) => {
+                *f += 1;
+            }
+            SmokePhase::WalkPages(idx, f) => {
+                *f += 1;
+                if *f >= 4 {
+                    if *idx + 1 < Page::ALL.len() {
+                        *idx += 1;
+                        *f = 0;
+                    } else {
+                        self.phase = SmokePhase::IdleMeasure(Vec::with_capacity(32));
+                    }
+                }
+            }
+            SmokePhase::IdleMeasure(samples) => {
+                samples.push(frame_ms);
+                if samples.len() >= 30 {
+                    self.phase = SmokePhase::WaitTearOff(0);
+                }
+            }
+            SmokePhase::WaitTearOff(f) => {
+                *f += 1;
+                let sep = shell
+                    .panel_observation(Page::Color, Panel::Scopes)
+                    .is_some_and(|o| o.in_separate_os_window);
+                if sep && os_windows >= 2 {
+                    self.tear_off_os_windows = os_windows;
+                    self.phase = SmokePhase::WaitRedock(0);
+                } else if *f >= 30 {
+                    self.failure = Some(format!(
+                        "Scopes panel did not tear off into its own OS window within 30 frames (sep={sep}, os_windows={os_windows})"
+                    ));
+                    self.phase = SmokePhase::Finished;
+                }
+            }
+            SmokePhase::WaitRedock(f) => {
+                *f += 1;
+                let obs = shell.panel_observation(Page::Color, Panel::Scopes);
+                let redocked = obs.is_some_and(|o| o.is_docked && !o.in_separate_os_window);
+                if redocked && os_windows == 1 {
+                    self.redocked_os_windows = os_windows;
+                    self.phase = SmokePhase::Finished;
+                } else if *f >= 30 {
+                    self.failure = Some(format!(
+                        "Scopes panel did not re-dock within 30 frames (obs={obs:?}, os_windows={os_windows})"
+                    ));
+                    self.phase = SmokePhase::Finished;
+                }
+            }
+            SmokePhase::Finished => {}
+        }
+
+        if matches!(self.phase, SmokePhase::Finished)
+            && self.failure.is_none()
+            && self.report.is_none()
+        {
+            let _ = gpu;
+        }
+    }
+}
+
+pub fn resolve_assets_dir() -> anyhow::Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().skip(1) {
+            candidates.push(anc.join("assets"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for anc in cwd.ancestors().skip(1) {
+            candidates.push(anc.join("assets"));
+        }
+    }
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"));
+    for c in candidates {
+        if c.join("themes/umbra-dark.toml").is_file() {
+            return Ok(c);
+        }
+    }
+    anyhow::bail!("assets directory not found")
+}
+
+/// Launch the interactive GUI window or run the scripted `--gui-smoke` verification.
+pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
+    let assets_dir = resolve_assets_dir()?;
+    let theme = Theme::load(&assets_dir.join("themes"), &options.theme_id)?;
+    let strings = LocaleStrings::load(&assets_dir.join("i18n"), "en")?;
+    let preset = load_preset(&assets_dir.join("workspaces"), &options.workspace_id)?;
+    let gpu = GpuDevice::new(&options.gpu_config)?;
+
+    let mut shell = UiShellState::new(preset, theme.clone(), strings)?;
+    shell.set_page(options.initial_page);
+
+    let event_loop = EventLoop::new().context("failed to create winit event loop")?;
+    event_loop.set_control_flow(if options.smoke { ControlFlow::Poll } else { ControlFlow::Wait });
+
+    let mut app = GuiRunner {
+        options,
+        assets_dir,
+        gpu,
+        shell,
+        runtime: None,
+        smoke_idle_samples: Vec::new(),
+        smoke_driver: None,
+        exit_error: None,
+    };
+    if app.options.smoke {
+        app.smoke_driver = Some(SmokeDriver::new(app.options.screenshot_dir.clone()));
+    }
+
+    event_loop.run_app(&mut app).context("winit event loop failed")?;
+    if let Some(err) = app.exit_error {
+        anyhow::bail!("{err}");
+    }
+    if let Some(ref driver) = app.smoke_driver {
+        if let Some(ref err) = driver.failure {
+            anyhow::bail!("{err}");
+        }
+        return Ok(driver.report.clone());
+    }
+    Ok(None)
+}
+
+fn load_preset(workspaces_dir: &Path, id: &str) -> anyhow::Result<WorkspacePreset> {
+    WorkspacePreset::load(workspaces_dir, id).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+fn select_surface_format(caps: &wgpu::SurfaceCapabilities) -> anyhow::Result<wgpu::TextureFormat> {
+    if let Some(&f) = caps.formats.iter().find(|f| {
+        matches!(f, wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb)
+    }) {
+        return Ok(f);
+    }
+    if let Some(&f) = caps.formats.iter().find(|f| f.is_srgb()) {
+        return Ok(f);
+    }
+    caps.formats.first().copied().context("surface exposed zero supported texture formats")
+}
+
+fn select_present_mode(
+    caps: &wgpu::SurfaceCapabilities,
+    prefer_no_vsync: bool,
+) -> wgpu::PresentMode {
+    if prefer_no_vsync {
+        for m in [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox] {
+            if caps.present_modes.contains(&m) {
+                return m;
+            }
+        }
+    } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+        return wgpu::PresentMode::Mailbox;
+    }
+    wgpu::PresentMode::Fifo
+}
+
+fn upload_icon_atlas(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let rgba = icons::atlas_rgba_aa(1.0);
+    let size = wgpu::Extent3d {
+        width: icons::ATLAS_WIDTH,
+        height: icons::ATLAS_HEIGHT,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("umbra-icon-atlas"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(icons::ATLAS_WIDTH * 4),
+            rows_per_image: Some(icons::ATLAS_HEIGHT),
+        },
+        size,
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+struct LiveRuntime {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    surface_config: wgpu::SurfaceConfiguration,
+    imgui: Context,
+    platform: WinitPlatform,
+    route: WinitViewportRoute,
+    offscreen_tex: Option<wgpu::Texture>,
+    _icon_texture: wgpu::Texture,
+    _icon_view: wgpu::TextureView,
+    _icon_ext_id: dear_imgui_wgpu::ExternalTextureId,
+    icon_tex_id: TextureId,
+    font_regular: dear_imgui_rs::FontId,
+    font_semibold: dear_imgui_rs::FontId,
+}
+
+impl LiveRuntime {
+    fn shutdown(mut self) {
+        let _ = self.route.shutdown(&mut self.imgui);
+        let _ = self.platform.shutdown(&mut self.imgui);
+    }
+}
+
+struct GuiRunner {
+    options: GuiOptions,
+    assets_dir: PathBuf,
+    gpu: GpuDevice,
+    shell: UiShellState,
+    runtime: Option<LiveRuntime>,
+    smoke_idle_samples: Vec<f64>,
+    smoke_driver: Option<SmokeDriver>,
+    exit_error: Option<String>,
+}
+
+impl GuiRunner {
+    fn init_runtime(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<LiveRuntime> {
+        let mut attrs = WindowAttributes::default()
+            .with_title("DSD Umbra")
+            .with_decorations(!self.options.offscreen)
+            .with_visible(!self.options.offscreen);
+        attrs = if self.options.physical_size {
+            attrs.with_inner_size(PhysicalSize::new(
+                self.options.window_size[0],
+                self.options.window_size[1],
+            ))
+        } else {
+            attrs.with_inner_size(LogicalSize::new(
+                f64::from(self.options.window_size[0]),
+                f64::from(self.options.window_size[1]),
+            ))
+        };
+        let window =
+            Arc::new(event_loop.create_window(attrs).context("failed to create main window")?);
+        let phys = window.inner_size();
+        let width = phys.width.max(1);
+        let height = phys.height.max(1);
+
+        let surface = self
+            .gpu
+            .instance()
+            .create_surface(Arc::clone(&window))
+            .context("failed to create main window wgpu surface")?;
+        let caps = surface.get_capabilities(self.gpu.adapter());
+        let format = select_surface_format(&caps)?;
+        let present_mode = select_present_mode(&caps, self.options.smoke);
+        let alpha_mode = caps
+            .alpha_modes
+            .iter()
+            .copied()
+            .find(|&m| m == wgpu::CompositeAlphaMode::Opaque)
+            .unwrap_or(caps.alpha_modes[0]);
+        let surface_config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: wgpu::SurfaceColorSpace::Srgb,
+            width,
+            height,
+            present_mode,
+            desired_maximum_frame_latency: 2,
+            alpha_mode,
+            view_formats: vec![],
+        };
+        surface.configure(self.gpu.device(), &surface_config);
+
+        let mut imgui = Context::create();
+        imgui.set_ini_filename::<PathBuf>(None).context("failed to configure imgui ini policy")?;
+        let flags = imgui.io().config_flags()
+            | ConfigFlags::DOCKING_ENABLE
+            | ConfigFlags::VIEWPORTS_ENABLE
+            | ConfigFlags::NAV_ENABLE_KEYBOARD;
+        imgui.io_mut().set_config_flags(flags);
+        imgui.enable_multi_viewport();
+
+        let (font_regular, font_semibold) = UiShellState::load_fonts_into_context(
+            &mut imgui,
+            &self.assets_dir.join("fonts"),
+            &Theme::load(&self.assets_dir.join("themes"), &self.options.theme_id)?,
+        )?;
+        self.shell.set_dpi_scale(window.scale_factor() as f32);
+        self.shell.apply_theme_to_context(&mut imgui);
+
+        let mut platform = WinitPlatform::new(&mut imgui).context("WinitPlatform::new failed")?;
+        platform
+            .attach_window(Arc::clone(&window), HiDpiMode::Default, &mut imgui)
+            .context("WinitPlatform::attach_window failed")?;
+        platform.enable_viewports(&mut imgui).context("WinitPlatform::enable_viewports failed")?;
+
+        let vp_surface_cfg = if self.options.smoke {
+            WgpuViewportSurfaceConfig {
+                present_mode: wgpu::PresentMode::AutoNoVsync,
+                alpha_mode,
+                desired_maximum_frame_latency: 2,
+            }
+        } else {
+            WgpuViewportSurfaceConfig::from(&surface_config)
+        };
+        let init_info =
+            WgpuInitInfo::new(self.gpu.device().clone(), self.gpu.queue().clone(), format)
+                .with_instance(self.gpu.instance().clone())
+                .with_adapter(self.gpu.adapter().clone())
+                .with_viewport_surface_config(vp_surface_cfg);
+        let mut renderer =
+            WgpuRenderer::new(init_info, &mut imgui).context("WgpuRenderer::new failed")?;
+        renderer.set_gamma_mode(GammaMode::Auto);
+        let route = WinitViewportRoute::attach(&mut imgui, &platform, renderer)
+            .map_err(|e| anyhow::anyhow!("WinitViewportRoute::attach failed: {e}"))?;
+
+        let (icon_texture, icon_view) = upload_icon_atlas(self.gpu.device(), self.gpu.queue());
+        let icon_ext_id =
+            route.register_external_texture(&icon_view).context("register SDF icon atlas")?;
+        let icon_tex_id = icon_ext_id.texture_id();
+
+        Ok(LiveRuntime {
+            window,
+            surface,
+            surface_config,
+            imgui,
+            platform,
+            route,
+            offscreen_tex: None,
+            _icon_texture: icon_texture,
+            _icon_view: icon_view,
+            _icon_ext_id: icon_ext_id,
+            icon_tex_id,
+            font_regular,
+            font_semibold,
+        })
+    }
+
+    fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(rt) = self.runtime.as_mut() else {
+            return;
+        };
+
+        let frame_start = Instant::now();
+        let dpi = rt.window.scale_factor() as f32;
+        self.shell.set_dpi_scale(dpi);
+        self.shell.set_handles(ShellRenderHandles {
+            icon_atlas_tex: Some(rt.icon_tex_id),
+            viewer_tex: None,
+            font_regular: Some(rt.font_regular),
+            font_semibold: Some(rt.font_semibold),
+        });
+
+        if let Some(driver) = self.smoke_driver.as_mut() {
+            driver.pre_frame(&mut self.shell);
+        }
+
+        if let Err(e) = rt.platform.prepare_frame(&mut rt.imgui, &rt.window) {
+            self.exit_error = Some(format!("platform prepare_frame failed: {e}"));
+            event_loop.exit();
+            return;
+        }
+
+        let frame = rt.imgui.begin_frame();
+        self.shell.draw(frame.ui());
+        if let Err(e) = rt.platform.prepare_render(frame.ui(), &rt.window) {
+            self.exit_error = Some(format!("platform prepare_render failed: {e}"));
+            event_loop.exit();
+            return;
+        }
+
+        let prepared = match rt.route.prepare(event_loop, frame) {
+            Ok(p) => p,
+            Err(e) => {
+                self.exit_error = Some(format!("viewport prepare failed: {e}"));
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let main = match rt.route.complete_secondary(prepared, std::iter::empty()) {
+            Ok(m) => m,
+            Err(e) => {
+                self.exit_error = Some(format!("secondary viewport completion failed: {e}"));
+                event_loop.exit();
+                return;
+            }
+        };
+
+        // Optional screenshot capture on smoke walk (`UI_TOKENS` §8.4) BEFORE surface present.
+        let screenshot_page = self.smoke_driver.as_ref().and_then(|d| d.pending_screenshot_page);
+
+        let clear_rgba = Theme::load(&self.assets_dir.join("themes"), &self.options.theme_id)
+            .map_or([0.094, 0.094, 0.106, 1.0], |t| t.colors.line.to_rgba_f32());
+        let clear_color = wgpu::Color {
+            r: f64::from(clear_rgba[0]),
+            g: f64::from(clear_rgba[1]),
+            b: f64::from(clear_rgba[2]),
+            a: 1.0,
+        };
+
+        if let (Some(page), Some(dir)) = (screenshot_page, self.options.screenshot_dir.as_ref()) {
+            let cap_sz = rt.window.inner_size();
+            let cw = cap_sz.width.max(1);
+            let ch = cap_sz.height.max(1);
+            let spec = OffscreenCaptureSpec {
+                format: rt.surface_config.format,
+                width: cw,
+                height: ch,
+                clear_color,
+                out_path: &dir.join(format!("umbra_{}.png", page.stable_id())),
+            };
+            if let Err(e) = capture_offscreen_page_png(&self.gpu, &rt.route, main, &spec) {
+                self.exit_error = Some(format!("screenshot capture failed: {e:#}"));
+                event_loop.exit();
+                return;
+            }
+        } else if self.options.offscreen {
+            let cap_sz = rt.window.inner_size();
+            let cw = cap_sz.width.max(1);
+            let ch = cap_sz.height.max(1);
+            let needs_alloc =
+                rt.offscreen_tex.as_ref().is_none_or(|t| t.width() != cw || t.height() != ch);
+            if needs_alloc {
+                rt.offscreen_tex =
+                    Some(self.gpu.device().create_texture(&wgpu::TextureDescriptor {
+                        label: Some("umbra-ui-offscreen-target"),
+                        size: wgpu::Extent3d { width: cw, height: ch, depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: rt.surface_config.format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    }));
+            }
+            if let Some(ref tex) = rt.offscreen_tex {
+                let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                let mut encoder =
+                    self.gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("umbra-ui-offscreen-encoder"),
+                    });
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("umbra-ui-offscreen-pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(clear_color),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        occlusion_query_set: None,
+                        timestamp_writes: None,
+                        multiview_mask: None,
+                    });
+                    if let Err(e) =
+                        rt.route.record_main(main, &mut pass, FramebufferExtent::from_texture(tex))
+                    {
+                        drop(pass);
+                        self.exit_error = Some(format!("record_main offscreen failed: {e}"));
+                        event_loop.exit();
+                        return;
+                    }
+                }
+                self.gpu.queue().submit(std::iter::once(encoder.finish()));
+            } else {
+                drop(main);
+            }
+        } else {
+            let acquired = match rt.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(tex) => Some((tex, false)),
+                wgpu::CurrentSurfaceTexture::Suboptimal(tex) => Some((tex, true)),
+                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                    let sz = rt.window.inner_size();
+                    if sz.width > 0 && sz.height > 0 {
+                        rt.surface_config.width = sz.width;
+                        rt.surface_config.height = sz.height;
+                        rt.surface.configure(self.gpu.device(), &rt.surface_config);
+                    }
+                    drop(main);
+                    rt.window.request_redraw();
+                    return;
+                }
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    None
+                }
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    drop(main);
+                    self.exit_error = Some("surface validation failure".to_owned());
+                    event_loop.exit();
+                    return;
+                }
+            };
+
+            if let Some((surface_tex, suboptimal)) = acquired {
+                let view = surface_tex.texture.create_view(&wgpu::TextureViewDescriptor::default());
+                let mut encoder =
+                    self.gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("umbra-ui-main-encoder"),
+                    });
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("umbra-ui-main-pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(clear_color),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        occlusion_query_set: None,
+                        timestamp_writes: None,
+                        multiview_mask: None,
+                    });
+                    let extent = FramebufferExtent::from_texture(&surface_tex.texture);
+                    if let Err(e) = rt.route.record_main(main, &mut pass, extent) {
+                        drop(pass);
+                        self.exit_error = Some(format!("record_main failed: {e}"));
+                        event_loop.exit();
+                        return;
+                    }
+                }
+                self.gpu.queue().submit(std::iter::once(encoder.finish()));
+                self.gpu.queue().present(surface_tex);
+                if suboptimal {
+                    let sz = rt.window.inner_size();
+                    if sz.width > 0 && sz.height > 0 {
+                        rt.surface_config.width = sz.width;
+                        rt.surface_config.height = sz.height;
+                        rt.surface.configure(self.gpu.device(), &rt.surface_config);
+                    }
+                }
+            } else {
+                drop(main);
+            }
+        }
+
+        let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+
+        if self.shell.quit_requested() {
+            event_loop.exit();
+            return;
+        }
+
+        if let Some(driver) = self.smoke_driver.as_mut() {
+            driver.post_frame(&mut self.shell, &rt.platform, &self.gpu, elapsed_ms);
+            if let SmokePhase::IdleMeasure(ref samples) = driver.phase {
+                self.smoke_idle_samples = samples.clone();
+            }
+            if matches!(driver.phase, SmokePhase::WaitTearOff(0))
+                && self.smoke_idle_samples.len() < 30
+            {
+                self.smoke_idle_samples.push(elapsed_ms);
+            }
+            if matches!(driver.phase, SmokePhase::Finished) {
+                if driver.failure.is_none() {
+                    let mut sorted = self.smoke_idle_samples.clone();
+                    sorted.sort_by(|a, b| a.total_cmp(b));
+                    let p50 = percentile(&sorted, 0.50);
+                    let p95 = percentile(&sorted, 0.95);
+                    let max_ms = sorted.last().copied().unwrap_or(0.0);
+                    driver.report = Some(GuiSmokeReport {
+                        adapter_name: self.gpu.info().name.clone(),
+                        backend: format!("{:?}", self.gpu.info().backend),
+                        pages_visited: driver.pages_visited.clone(),
+                        tear_off_os_windows: driver.tear_off_os_windows,
+                        redocked_os_windows: driver.redocked_os_windows,
+                        idle_frames: sorted.len(),
+                        idle_p50_ms: p50,
+                        idle_p95_ms: p95,
+                        idle_max_ms: max_ms,
+                    });
+                }
+                event_loop.exit();
+                return;
+            }
+            rt.window.request_redraw();
+        }
+    }
+}
+
+impl ApplicationHandler for GuiRunner {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.runtime.is_some() {
+            return;
+        }
+        match self.init_runtime(event_loop) {
+            Ok(rt) => {
+                rt.window.request_redraw();
+                self.runtime = Some(rt);
+            }
+            Err(e) => {
+                self.exit_error = Some(format!("{e:#}"));
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(rt) = self.runtime.as_mut() else {
+            return;
+        };
+        let _ = rt.platform.handle_window_event(&mut rt.imgui, window_id, &event);
+
+        let is_main = window_id == rt.window.id();
+        match event {
+            WindowEvent::CloseRequested if is_main => {
+                event_loop.exit();
+            }
+            WindowEvent::Resized(new_size) if is_main => {
+                if new_size.width > 0 && new_size.height > 0 {
+                    rt.surface_config.width = new_size.width;
+                    rt.surface_config.height = new_size.height;
+                    rt.surface.configure(self.gpu.device(), &rt.surface_config);
+                    rt.window.request_redraw();
+                }
+            }
+            WindowEvent::RedrawRequested if is_main => {
+                self.render_frame(event_loop);
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.options.offscreen && self.options.smoke {
+            self.render_frame(event_loop);
+        } else if let Some(rt) = self.runtime.as_ref() {
+            rt.window.request_redraw();
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(rt) = self.runtime.take() {
+            rt.shutdown();
+        }
+    }
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = ((sorted.len() as f64 - 1.0) * p.clamp(0.0, 1.0)).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
+struct OffscreenCaptureSpec<'a> {
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+    clear_color: wgpu::Color,
+    out_path: &'a Path,
+}
+
+fn capture_offscreen_page_png(
+    gpu: &GpuDevice,
+    route: &WinitViewportRoute,
+    main: dear_imgui_wgpu::multi_viewport::WgpuPreparedMainFrame<'_>,
+    spec: &OffscreenCaptureSpec<'_>,
+) -> anyhow::Result<()> {
+    let device = gpu.device();
+    let queue = gpu.queue();
+    let (format, width, height, clear_color, out_path) =
+        (spec.format, spec.width, spec.height, spec.clear_color, spec.out_path);
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("umbra-ui-par-capture"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("umbra-ui-par-capture-encoder"),
+    });
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("umbra-ui-par-capture-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear_color),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+            multiview_mask: None,
+        });
+        route
+            .record_main(main, &mut pass, FramebufferExtent::from_texture(&tex))
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    }
+    let bytes_per_row = (width * 4).div_ceil(256) * 256;
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("umbra-ui-par-readback"),
+        size: u64::from(bytes_per_row) * u64::from(height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
+    queue.submit(std::iter::once(encoder.finish()));
+
+    let slice = buf.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    rx.recv()??;
+
+    let mapped = slice.get_mapped_range()?;
+    let is_bgra =
+        matches!(format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height as usize {
+        let row_start = y * bytes_per_row as usize;
+        let row = &mapped[row_start..row_start + (width as usize * 4)];
+        if is_bgra {
+            for px in row.as_chunks::<4>().0 {
+                rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            }
+        } else {
+            rgba.extend_from_slice(row);
+        }
+    }
+    drop(mapped);
+    buf.unmap();
+    let img =
+        image::RgbaImage::from_raw(width, height, rgba).context("failed to build PNG buffer")?;
+    img.save(out_path)?;
+    Ok(())
+}

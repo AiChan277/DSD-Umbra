@@ -27,6 +27,20 @@ TODO = re.compile(r"\b(TODO|FIXME|XXX)\b(?!\([A-Z0-9]+-[A-Z0-9-]+\))")
 RUST_BANNED = re.compile(r"\b(todo|unimplemented|dbg)!\s*\(")
 TASK_ID = re.compile(r"\bM\d{1,2}-\d{2}\b")
 HEX_COLOR_LITERAL = re.compile(r'"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?"')
+FORBIDDEN_BRAND_TERMS = (
+    "DaVinci",
+    "Resolve FX",
+    "Fairlight",
+    "Blackmagic",
+    "Magic Mask",
+    "Super Scale",
+    "Speed Warp",
+)
+ALLOWED_BRAND_EXCEPTIONS = (
+    '"DaVinci Resolve"',
+    '"davinci"',
+)
+STRING_LITERAL = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"')
 
 
 def files():
@@ -86,6 +100,31 @@ def main() -> int:
             stripped = line.lstrip()
             if not stripped.startswith("//") and HEX_COLOR_LITERAL.search(line):
                 errors.append(f"{rel}:{n}: literal hex colour in panel code; use Theme tokens (HR-07)")
+    i18n_dir = ROOT / "assets" / "i18n"
+    ui_src_dir = ROOT / "crates" / "umbra-ui" / "src"
+    brand_targets = []
+    if i18n_dir.exists():
+        brand_targets.extend(sorted(i18n_dir.rglob("*.toml")))
+    if ui_src_dir.exists():
+        brand_targets.extend(sorted(ui_src_dir.rglob("*.rs")))
+    for bf in brand_targets:
+        rel = bf.relative_to(ROOT).as_posix()
+        is_rust = bf.suffix == ".rs"
+        for n, line in enumerate(bf.read_text(encoding="utf-8").splitlines(), 1):
+            if is_rust and "#[cfg(test)]" in line:
+                break
+            stripped = line.lstrip()
+            if (is_rust and stripped.startswith("//")) or (not is_rust and stripped.startswith("#")):
+                continue
+            for m in STRING_LITERAL.finditer(line):
+                lit = m.group(0)
+                if lit in ALLOWED_BRAND_EXCEPTIONS:
+                    continue
+                for term in FORBIDDEN_BRAND_TERMS:
+                    if term.lower() in lit.lower():
+                        errors.append(
+                            f"{rel}:{n}: forbidden Resolve brand string {term!r} in UI string (UI_TOKENS 8.3)"
+                        )
     for e in errors:
         print(e)
     print(f"check_gates: {len(errors)} violation(s)")
