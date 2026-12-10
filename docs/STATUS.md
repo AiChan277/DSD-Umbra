@@ -14,8 +14,8 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 28 WGSL shaders validated
     by naga 30; CPU reference renderer and `umbra-app --render-test` with golden images; command
     registry, keymap presets, themes and workspace presets (data and tests).
-  - Open: M1-08 (theme, fonts, icon atlas) to M1-13 (GUI shell, docking, tear-off,
-    page switcher, command dispatch, workspace restore, viewer, vendor matrix).
+  - Open: M1-09 (GUI shell, docking, tear-off, page switcher) to M1-13 (command dispatch,
+    workspace restore, viewer, vendor matrix).
 - **M2 — Media I/O**: Not started.
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer

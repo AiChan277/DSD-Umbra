@@ -84,6 +84,7 @@ naga = { version = "30", features = ["wgsl-in", "spv-out"] }
 # dear-imgui-wgpu = { version = "0.23.0", features = ["multi-viewport-winit"] }
 # dear-imgui-winit = { version = "0.23.0", features = ["multi-viewport"] }
 # winit = "0.30"
+resvg = { version = "0.51.0", default-features = false }
 
 # FFI (M1)
 cxx = "1.0.206"

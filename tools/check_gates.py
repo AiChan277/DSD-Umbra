@@ -26,6 +26,7 @@ EMOJI = re.compile(
 TODO = re.compile(r"\b(TODO|FIXME|XXX)\b(?!\([A-Z0-9]+-[A-Z0-9-]+\))")
 RUST_BANNED = re.compile(r"\b(todo|unimplemented|dbg)!\s*\(")
 TASK_ID = re.compile(r"\bM\d{1,2}-\d{2}\b")
+HEX_COLOR_LITERAL = re.compile(r'"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?"')
 
 
 def files():
@@ -72,6 +73,19 @@ def main() -> int:
             for tid in TASK_ID.findall(line):
                 if tid not in defined:
                     errors.append(f"{rel}:{n}: task id {tid} is not defined in TASKS.md (VG-STU-001)")
+    panels_dir = ROOT / "crates" / "umbra-ui" / "src" / "panels"
+    panel_files = list(panels_dir.rglob("*.rs")) if panels_dir.exists() else []
+    panels_rs = ROOT / "crates" / "umbra-ui" / "src" / "panels.rs"
+    if panels_rs.exists():
+        panel_files.append(panels_rs)
+    for pf in panel_files:
+        rel = pf.relative_to(ROOT).as_posix()
+        for n, line in enumerate(pf.read_text(encoding="utf-8").splitlines(), 1):
+            if "#[cfg(test)]" in line:
+                break
+            stripped = line.lstrip()
+            if not stripped.startswith("//") and HEX_COLOR_LITERAL.search(line):
+                errors.append(f"{rel}:{n}: literal hex colour in panel code; use Theme tokens (HR-07)")
     for e in errors:
         print(e)
     print(f"check_gates: {len(errors)} violation(s)")

@@ -57,6 +57,7 @@ compile_commands.json
 # manifest with URLs + SHA-256.
 # ---------------------------------------------------------------------------
 /docs/reference/_external/
+/assets/fonts/_upstream/
 
 # ---------------------------------------------------------------------------
 # Logs, crash dumps, local state

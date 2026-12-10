@@ -6,10 +6,12 @@
 //!
 //! * [`pages`] — the six bottom-switcher pages and their panels.
 //! * [`theme`] — theme & density engine (TOML), tokens mirrored in `docs/UI_TOKENS.md`.
+//! * [`icons`] — build-time SDF icon atlas built from `docs/design/icons/**/*.svg`.
 //! * [`commands`] — command registry + keymap presets (DaVinci / Premiere / Blender).
 //! * [`workspace`] — multi-window workspace presets (tear-off layout persistence).
 
 pub mod commands;
+pub mod icons;
 pub mod pages;
 pub mod theme;
 pub mod workspace;
