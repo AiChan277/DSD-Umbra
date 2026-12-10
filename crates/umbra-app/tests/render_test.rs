@@ -3,13 +3,14 @@
 //!
 //! ```text
 //! umbra-app --make-test-scene solid_grey --out scene.umbra
-//! umbra-app --render-test scene.umbra --frame 0 --out out.png
+//! umbra-app --render-test scene.umbra --frame 0 --out out.png [--backend cpu-reference|gpu]
 //! ```
 //!
 //! Pass criteria: exit code 0, PNG exists, every pixel of `solid_grey` equals the
 //! documented 8-bit value 125 (scene-linear 0.18 grey in Umbra Wide Gamut,
-//! converted to Rec.709 and encoded with BT.1886 2.4), and the frame matches the
-//! committed golden image `tests/golden/expected/solid_grey_f0.png` exactly.
+//! converted to Rec.709 and encoded with BT.1886 2.4), `solid_grey` matches the
+//! committed golden image byte-for-byte on CPU, and `--backend gpu` matches the
+//! CPU reference within max abs diff <= 1 and mean <= 0.05 (ARCHITECTURE §11.3).
 
 // Tests may fail loudly: panicking helpers are the assertion mechanism here.
 #![allow(clippy::expect_used, clippy::panic)]
@@ -32,21 +33,25 @@ fn run(args: &[&str]) -> std::process::Output {
     Command::new(bin()).args(args).output().expect("failed to spawn umbra-app")
 }
 
-fn render(scene: &str, dir: &Path) -> image::RgbaImage {
+fn render_with_backend(scene: &str, dir: &Path, backend: &str) -> Result<image::RgbaImage, String> {
     let scene_path = dir.join(format!("{scene}.umbra"));
-    let png = dir.join(format!("{scene}.png"));
+    let png = dir.join(format!("{scene}_{backend}.png"));
     let s = scene_path.to_string_lossy().into_owned();
     let p = png.to_string_lossy().into_owned();
     let o = run(&["--make-test-scene", scene, "--out", &s]);
     assert!(o.status.success(), "make-test-scene failed: {}", String::from_utf8_lossy(&o.stderr));
-    let o = run(&["--render-test", &s, "--frame", "0", "--out", &p]);
-    assert_eq!(
-        o.status.code(),
-        Some(0),
-        "render-test failed: {}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    image::open(&png).unwrap_or_else(|e| panic!("cannot read {}: {e}", png.display())).to_rgba8()
+    let o = run(&["--render-test", &s, "--frame", "0", "--out", &p, "--backend", backend]);
+    if o.status.code() != Some(0) {
+        return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+    }
+    Ok(image::open(&png)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", png.display()))
+        .to_rgba8())
+}
+
+fn render(scene: &str, dir: &Path) -> image::RgbaImage {
+    render_with_backend(scene, dir, "cpu-reference")
+        .unwrap_or_else(|err| panic!("cpu-reference render failed: {err}"))
 }
 
 #[test]
@@ -94,11 +99,37 @@ fn gradient_over_solid_is_monotonic() {
 }
 
 #[test]
-fn gpu_backend_reports_unsupported_until_m1_07() {
-    let dir = work_dir("gpu");
-    let s = dir.join("s.umbra").to_string_lossy().into_owned();
-    let p = dir.join("o.png").to_string_lossy().into_owned();
-    assert!(run(&["--make-test-scene", "solid_grey", "--out", &s]).status.success());
-    let o = run(&["--render-test", &s, "--out", &p, "--backend", "gpu"]);
-    assert_eq!(o.status.code(), Some(3));
+fn gpu_matches_cpu_reference() {
+    let dir = work_dir("gpu_parity");
+    for scene in ["solid_grey", "gradient_over_solid"] {
+        let cpu = render(scene, &dir);
+        let gpu = match render_with_backend(scene, &dir, "gpu") {
+            Ok(img) => img,
+            Err(stderr)
+                if stderr.contains("no suitable GPU adapter")
+                    && std::env::var_os("CI").is_some() =>
+            {
+                eprintln!("SKIPPED (CI without GPU adapter) on {scene}: {stderr}");
+                return;
+            }
+            Err(stderr) => panic!("gpu render failed on {scene}: {stderr}"),
+        };
+        assert_eq!(gpu.dimensions(), cpu.dimensions(), "dimension mismatch on {scene}");
+        let mut max_diff = 0u8;
+        let mut sum_diff = 0u64;
+        let mut samples = 0u64;
+        for (g, c) in gpu.pixels().zip(cpu.pixels()) {
+            for ch in 0..4 {
+                let d = g.0[ch].abs_diff(c.0[ch]);
+                max_diff = max_diff.max(d);
+                sum_diff += u64::from(d);
+                samples += 1;
+            }
+        }
+        let mean_diff = sum_diff as f64 / samples as f64;
+        assert!(
+            max_diff <= 1 && mean_diff <= 0.05,
+            "{scene} GPU vs CPU mismatch: max_diff={max_diff} (limit 1), mean_diff={mean_diff:.6} (limit 0.05)"
+        );
+    }
 }

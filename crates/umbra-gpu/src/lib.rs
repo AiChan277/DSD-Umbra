@@ -3,15 +3,28 @@
 //! GPU engine (`docs/ARCHITECTURE.md` §6). M1 adds the `wgpu` 30 device,
 //! render graph and texture pool on top of the contracts defined here:
 //!
+//! * [`device`] — adapter enumeration, vendor-neutral selection, device-loss handling.
+//! * [`pool`] — `Rgba32Float` pooled textures with frame-scoped leases and VRAM budget.
+//! * [`graph`] — SSA render graph with culling, deterministic scheduling, aliasing, 1 submit/frame.
+//! * [`shader_cache`] — WGSL `//!include` module & compute pipeline cache.
 //! * [`shader_lib`] — WGSL `//!include` preprocessor and naga validation (gate VG-SHD-001).
 //! * [`user_fx`] — `// @param` annotation parser for hot-reload user effects (§12 of the Edit spec).
 //! * [`budget`] — RGBA32F texture memory accounting for the pool.
 
 pub mod budget;
+pub mod device;
+pub mod error;
+pub mod graph;
+pub mod pool;
+pub mod shader_cache;
 pub mod shader_lib;
 pub mod user_fx;
 
+pub use wgpu;
+
 /// The one texture format of the processing pipeline (HR-06).
+pub const PIPELINE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// String name of [`PIPELINE_FORMAT`].
 pub const PIPELINE_FORMAT_NAME: &str = "Rgba32Float";
 /// Bytes per texel of the processing format.
 pub const PIPELINE_BYTES_PER_TEXEL: u64 = 16;

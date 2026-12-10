@@ -11,12 +11,14 @@
 //! Exit codes (stable, used by `tools/ci.ps1` and the agent gates):
 //! `0` success · `1` error · `2` usage error · `3` feature not available yet (see docs/STATUS.md).
 
+mod render_gpu;
 mod render_ref;
 mod scenes;
 
 use clap::{Parser, ValueEnum};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use umbra_gpu::device::{AdapterSelector, GpuBackend, GpuConfig};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Backend {
@@ -45,6 +47,12 @@ struct Cli {
     out: Option<PathBuf>,
     #[arg(long, value_enum, default_value_t = Backend::CpuReference)]
     backend: Backend,
+    /// GPU backend when `--backend gpu` is used (auto, dx12, vulkan, metal).
+    #[arg(long, value_name = "NAME")]
+    gpu_backend: Option<String>,
+    /// GPU adapter selector (auto, warp, index, or name substring).
+    #[arg(long, value_name = "SELECTOR")]
+    gpu_adapter: Option<String>,
 
     /// Write one of the built-in deterministic test scenes (see `scenes.rs`).
     #[arg(long, value_name = "NAME")]
@@ -78,13 +86,51 @@ fn main() -> ExitCode {
     }
 }
 
+fn resolve_shaders_dir(requested: &Path) -> anyhow::Result<PathBuf> {
+    if requested.is_dir() {
+        return Ok(requested.to_path_buf());
+    }
+    if requested == Path::new("shaders") {
+        let mut candidates = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            for anc in exe.ancestors().skip(1) {
+                candidates.push(anc.join("shaders"));
+            }
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            for anc in cwd.ancestors().skip(1) {
+                candidates.push(anc.join("shaders"));
+            }
+        }
+        candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders"));
+        for c in candidates {
+            if c.join("common/bindings.wgsl").is_file() {
+                return Ok(c);
+            }
+        }
+    }
+    anyhow::bail!("shaders directory not found: {}", requested.display())
+}
+
+fn build_gpu_config(cli: &Cli) -> anyhow::Result<GpuConfig> {
+    let mut cfg = GpuConfig::from_env()?;
+    if let Some(ref b) = cli.gpu_backend {
+        cfg.backend = b.parse::<GpuBackend>().map_err(|e| anyhow::anyhow!(e))?;
+    }
+    if let Some(ref a) = cli.gpu_adapter {
+        cfg.selector = AdapterSelector::parse(a);
+    }
+    Ok(cfg)
+}
+
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if cli.info {
         print_info();
         return Ok(ExitCode::SUCCESS);
     }
     if cli.validate_shaders {
-        return validate_shaders(&cli.shaders);
+        let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
+        return validate_shaders(&shaders_dir);
     }
     if let Some(name) = cli.make_test_scene {
         let out = cli.out.ok_or_else(|| anyhow::anyhow!("--make-test-scene requires --out"))?;
@@ -93,35 +139,39 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         println!("wrote {}", out.display());
         return Ok(ExitCode::SUCCESS);
     }
-    if let Some(scene) = cli.render_test {
-        let out = cli.out.ok_or_else(|| anyhow::anyhow!("--render-test requires --out"))?;
-        return match cli.backend {
-            Backend::CpuReference => {
-                let project = umbra_core::io::load(&scene)?;
-                match render_ref::render_frame(&project, cli.frame) {
-                    Ok(img) => {
-                        img.save(&out)?;
-                        println!(
-                            "rendered frame {} of {} -> {}",
-                            cli.frame,
-                            scene.display(),
-                            out.display()
-                        );
-                        Ok(ExitCode::SUCCESS)
-                    }
-                    Err(render_ref::RenderError::Unsupported(what)) => {
-                        eprintln!("unsupported by cpu-reference renderer: {what}");
-                        Ok(ExitCode::from(EXIT_UNSUPPORTED))
-                    }
-                    Err(e) => Err(e.into()),
-                }
-            }
+    if let Some(ref scene) = cli.render_test {
+        let out =
+            cli.out.as_ref().ok_or_else(|| anyhow::anyhow!("--render-test requires --out"))?;
+        let project = umbra_core::io::load(scene)?;
+        let render_result = match cli.backend {
+            Backend::CpuReference => render_ref::render_frame(&project, cli.frame),
             Backend::Gpu => {
-                eprintln!(
-                    "gpu backend not available yet (TASKS.md M1-07); use --backend cpu-reference"
+                let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
+                let gpu_cfg = build_gpu_config(&cli)?;
+                let mut renderer = render_gpu::GpuRenderer::new(&gpu_cfg, shaders_dir)?;
+                renderer.render_frame(&project, cli.frame)
+            }
+        };
+        return match render_result {
+            Ok(img) => {
+                img.save(out)?;
+                println!(
+                    "rendered frame {} of {} -> {}",
+                    cli.frame,
+                    scene.display(),
+                    out.display()
                 );
+                Ok(ExitCode::SUCCESS)
+            }
+            Err(render_ref::RenderError::Unsupported(what)) => {
+                let label = match cli.backend {
+                    Backend::CpuReference => "cpu-reference",
+                    Backend::Gpu => "gpu",
+                };
+                eprintln!("unsupported by {label} renderer: {what}");
                 Ok(ExitCode::from(EXIT_UNSUPPORTED))
             }
+            Err(e) => Err(e.into()),
         };
     }
     eprintln!(
@@ -150,7 +200,7 @@ fn print_info() {
     println!("pages: {}", pages.join(" | "));
 }
 
-fn validate_shaders(dir: &std::path::Path) -> anyhow::Result<ExitCode> {
+fn validate_shaders(dir: &Path) -> anyhow::Result<ExitCode> {
     let files = umbra_gpu::shader_lib::collect_wgsl(dir)?;
     let mut failed = 0usize;
     let mut ok = 0usize;

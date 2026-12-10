@@ -21,6 +21,7 @@ umbra-ffi.workspace = true
 umbra-ui.workspace = true
 clap.workspace = true
 anyhow.workspace = true
+bytemuck.workspace = true
 image.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

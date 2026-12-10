@@ -14,8 +14,8 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 28 WGSL shaders validated
     by naga 30; CPU reference renderer and `umbra-app --render-test` with golden images; command
     registry, keymap presets, themes and workspace presets (data and tests).
-  - Open: M1-07 (wgpu device, RGBA32F pool, render graph, GPU render-test backend) to M1-12 (GUI shell,
-    docking, tear-off, page switcher, command dispatch, workspace restore, viewer).
+  - Open: M1-08 (theme, fonts, icon atlas) to M1-13 (GUI shell, docking, tear-off,
+    page switcher, command dispatch, workspace restore, viewer, vendor matrix).
 - **M2 — Media I/O**: Not started.
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
@@ -39,7 +39,6 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | Symbol / Subsystem | File | Current Behaviour | Owning Task |
 |---|---|---|---|
 | GUI shell | `crates/umbra-app/src/main.rs` | running without a headless flag prints "GUI shell not available yet" and exits `3` | M1-09 |
-| `--render-test --backend gpu` | `crates/umbra-app/src/main.rs` | prints "gpu backend not available yet" and exits `3` | M1-07 |
 | CPU reference: text generator | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("text generator (M3-12)")`, exit `3` | M3-12 |
 | CPU reference: output spaces other than Rec.709 Gamma 2.4 and sRGB | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("output space ... (M4-02)")` | M4-02 |
 | CPU reference: ACEScct colour science | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("ACEScct project (M4-02)")` | M4-02 |

@@ -590,7 +590,8 @@ Import reports unsupported elements in a dialog and never fails silently.
 ## 11. Text and generators
 
 * Generators (`umbra-core::timeline::Generator`): Solid colour, Gradient (linear, angle), Text.
-  Solid and Gradient are implemented in the CPU reference renderer (M1-06).
+  Solid and Gradient are implemented in the CPU reference renderer (M1-06) and on the GPU via
+  `shaders/compositing/generator.wgsl` (premultiplied scene-linear `Rgba32Float`, M1-07).
 * Text (M3-12): font file (TTF/OTF) shaping with `rustybuzz` (MIT) and rasterisation with
   `ab_glyph` or `swash` (MIT/Apache) into a signed distance field atlas; layout with alignment, line
   spacing, tracking, kerning, multi-line, stroke, drop shadow, background box. Rendered on the GPU from
