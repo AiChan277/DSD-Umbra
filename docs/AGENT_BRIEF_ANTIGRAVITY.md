@@ -354,3 +354,79 @@ expert user and a test engineer would, never the way a reverse engineer would:
   do not weaken the gate.
 * Security: never commit secrets, tokens, personal data, the Resolve PDFs, model weights or
   third-party media.
+
+## 14. Autonomous run mode
+
+Used when the Licensor is away and asks the agent to work through everything that is left. These
+rules replace "stop for review at each milestone" (section 0, AGENTS section 4) for that run only;
+every other rule stays in force.
+
+1. **Report first.** Copy `docs/phases/RUN-REPORT-TEMPLATE.md` to
+   `docs/phases/RUN-<date>-report.md` and update it after every task (checklist with what changed
+   and what you thought, failures, what is new, where the build is, what needs the Licensor).
+2. **Keep going.** Work through `TASKS.md` in order. At a milestone gate: run it, write
+   `docs/phases/M<n>-report.md`, and if everything except the AMD row passes, mark the milestone
+   "green except AMD (pending hardware)" in STATUS and continue with the next milestone.
+3. **Blocked is not a reason to stop.** If a task cannot be done (missing hardware, a licence, a
+   decision only the Licensor can make, an external service), record it in section 5 of the run
+   report with options and your recommendation, leave its box unchecked, keep any dependent path
+   returning `Unsupported` with the task id, and continue with the next task that does not depend on
+   it. Never fake a result to get past it.
+4. **A failing task**: up to three real attempts at the root cause; then record it in section 2 of the
+   run report (command, error, attempts), revert to the last green state if needed, and move on to an
+   independent task. The repository must never be left with failing gates at a commit.
+5. **Build after every milestone** (and at the end of the run): `cargo build --release -p umbra-app`,
+   then copy `umbra-app.exe` with the runtime files it needs (shaders, assets, FFmpeg and other DLLs
+   when enabled) to `dist\latest\` (gitignored) and write `dist\latest\BUILD-INFO.txt` (commit,
+   date, enabled features, adapters tested). Before copying, check that `dist\latest\umbra-app.exe`
+   starts with `--info`. After M7-18 also produce the installer and portable zip in
+   `dist\installer\`.
+6. **Push** `main` (fast-forward only, never force) after each green milestone gate and at the end of
+   the run.
+7. **UI**: every UI task follows UI_TOKENS section 8 (1:1 with Resolve in function and layout, with
+   the Umbra identity modifications UI-M1 to UI-M7 and the names of 8.3) and records the layout PAR
+   of section 8.4.
+8. **Never**: create accounts, accept terms, buy anything, enter credentials, change system
+   settings, or touch `D:\BlackMagicDesign` beyond REFERENCES 1.2. These need the Licensor.
+9. **End of run** (all tasks done, or the run must end): final `.\tools\ci.ps1`, final build in
+   `dist\latest\`, push, and reply with the run report's sections 1 to 5 in short form plus the path
+   of the full report.
+
+
+### 14.1 Message for an autonomous run
+
+```text
+Good work on M1-07. I am away now. Work through EVERYTHING that is still open in TASKS.md
+(M1-08 onward to M9-15) in autonomous run mode, without waiting for me.
+
+1. Pull nothing, rewrite nothing: start from the current main in D:\Project\DSD-Umbra. Re-read
+   docs/AGENT_BRIEF_ANTIGRAVITY.md sections 12 to 14, AGENTS.md (R-01 to R-19), docs/UI_TOKENS.md
+   section 8 and docs/phases/RUN-REPORT-TEMPLATE.md.
+2. Create docs/phases/RUN-<today>-report.md from the template now, and update it after EVERY task:
+   - a checklist of every task with what you changed and what you thought about it
+     (design choice, alternatives, risks);
+   - what failed (command, error, what you tried, state);
+   - what is new (features, flags, files, dependencies, ADRs, removed stubs);
+   - where the build is (absolute paths, how to run it);
+   - what needs my decision.
+3. Follow brief section 14 exactly: keep going past milestone gates when everything except the
+   AMD row is green; when blocked, record it with options and a recommendation and continue with
+   the next independent task; after three real attempts on a failing task, record it and move on;
+   never leave a commit with failing gates; never fake a result.
+4. UI must be 1:1 with DaVinci Resolve in layout, controls and behaviour, with the Umbra identity
+   modifications of UI_TOKENS section 8 (amber accent, our own icons and fonts, panel chrome with
+   tear-off button and focus bar, Umbra names instead of Blackmagic names, Umbra splash and
+   About), so it is never an exact copy. Record the layout PAR per page (UI_TOKENS 8.4) using the
+   installed Resolve 21.1.1, clean-room only (REFERENCES 1.2: observe, measure, script through the
+   documented API; never disassemble, extract or copy anything from it).
+5. After every milestone and at the end: cargo build --release -p umbra-app, copy the app with its
+   runtime files to D:\Project\DSD-Umbra\dist\latest\ with BUILD-INFO.txt, check that
+   dist\latest\umbra-app.exe --info runs, then push main (fast-forward only). After M7-18 also put
+   the installer and portable zip in dist\installer\.
+6. Do not create accounts, accept terms, buy anything, enter credentials or change system
+   settings; note those in the report as needing me.
+
+When you finish (or must stop), run .\tools\ci.ps1 one last time, build, push, and reply with:
+(1) the checklist of what you changed and what you thought, (2) what failed, (3) what is new,
+(4) where the build is, (5) what needs me, plus the path of the full run report.
+```
