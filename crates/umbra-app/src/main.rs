@@ -78,9 +78,9 @@ struct Cli {
     /// Workspace preset id or path stem to open with (e.g. umbra-default, dual-monitor-grading).
     #[arg(long, default_value = "umbra-default")]
     workspace: String,
-    /// Theme id (e.g. umbra-dark, umbra-dark-compact).
-    #[arg(long, default_value = "umbra-dark")]
-    theme: String,
+    /// Theme id override (e.g. umbra-dark, umbra-dark-compact); defaults to the workspace preset's theme.
+    #[arg(long)]
+    theme: Option<String>,
     /// Keymap preset id (davinci, premiere, blender). Overrides workspace preset keymap.
     #[arg(long)]
     keymap: Option<String>,
@@ -224,12 +224,16 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if let Some(report) = gui::run_gui(options)? {
         let pages: Vec<&str> = report.pages_visited.iter().map(|p| p.title()).collect();
         let shift6 = report.shortcut_shift_6_page.map_or("none", |p| p.title());
+        let ws_rt = if report.workspace_roundtrip { "ok" } else { "fail" };
         println!(
-            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) workspace_roundtrip={} monitors={} missing_monitor_fallback={} tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
             report.adapter_name,
             report.backend,
             report.pages_visited.len(),
             pages.join(", "),
+            ws_rt,
+            report.monitors,
+            report.missing_monitor_fallback,
             report.tear_off_os_windows,
             report.redocked_os_windows,
             shift6,

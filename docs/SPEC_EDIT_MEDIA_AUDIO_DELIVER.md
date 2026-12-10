@@ -628,15 +628,22 @@ Invariants checked by `WorkspacePreset::validate`:
 
 Operations: drag a panel's tab to another stack or edge (dock), drag it outside the main window or use
 `window.tear_off_panel` (Ctrl+Alt+T) to create an OS window (`WorkspacePreset::tear_off`), close,
-maximise a panel (`` ` `` PAR), reset page layout (`window.reset_workspace`), save the current state
-as a preset (`window.save_workspace`). Built-in presets (generated and checked by gate VG-UI-002
-against `assets/workspaces/*.toml`): `umbra-default`, `dual-monitor-grading` (Scopes on monitor 1),
+maximise a panel (`` ` `` PAR), reset active page layout (`window.reset_workspace`), load built-in presets
+at runtime (`window.load_workspace_default`, `window.load_workspace_dual`, `window.load_workspace_stage`,
+`window.load_workspace_compact`, and custom presets in `<data>/workspaces/`), or save the live layout
+(`UiShellState::export_workspace_preset` -> `window.save_workspace`). When `--theme` is omitted at
+startup, `umbra-app` uses the workspace preset's configured theme stem (`umbra-dark` or
+`umbra-dark-compact`). Built-in presets (generated and checked by gate VG-UI-002 against
+`assets/workspaces/*.toml`): `umbra-default`, `dual-monitor-grading` (Scopes on monitor 1),
 `stage-animator` (Graph Editor and Top view on monitor 1), `compact-laptop` (compact density theme,
-1366x768). User presets live in `<data>/workspaces/` and are validated on load; an invalid preset is
-rejected with the failing invariant and the built-in default is used.
+1366x768). User presets live in `<data>/workspaces/` and are validated on load via
+`WorkspacePreset::load_with_user_fallback`; an invalid preset is rejected with the failing invariant and
+the built-in default is used. `WorkspacePreset::normalize` canonicalises page order, window order, theme
+stem, and 4-decimal split ratios for deterministic TOML round-trips (`VG-UI-003`).
 
-Multi-monitor: window positions are stored per monitor index and relative rect; when a monitor is
-missing at load, its windows move to the primary monitor (never off-screen).
+Multi-monitor: host monitor rectangles (`MonitorBounds`) are discovered via `winit` and mapped with
+`resolve_monitor_rect` / `desktop_rect_to_monitor`; when a monitor index is missing at load, its
+windows move onto the primary monitor work area (never off-screen).
 
 ### 12.2 User FX and hot reload
 
@@ -716,7 +723,7 @@ base theme named by `extends`).
 | VG-CORE-001 | time/timecode tests (drop-frame vectors), keyframe Bezier solve, undo merge/group, RON round-trip | M1 (done) |
 | VG-UI-001 | keymap presets load without conflicts; every bound command exists | M1 (done) |
 | VG-UI-002 | built-in workspace presets valid and equal to `assets/workspaces/*.toml` | M1 (done) |
-| VG-UI-003 | GUI smoke: launch, switch all six pages, tear off and redock a panel, save and reload a preset; scripted through `--gui-smoke` | M1-11 |
+| VG-UI-003 | GUI smoke: launch, switch all six pages, tear off and redock a panel, save and reload a preset; scripted through `--gui-smoke` | M1-11 (done) |
 | VG-MED-001 | probe of the test media set (generated with FFmpeg's `testsrc2` and `sine` sources at build time, no binary media committed) matches expected `MediaInfo` | M2-01 |
 | VG-MED-002 | frame-accurate seek (7.1) | M2-02 |
 | VG-MED-003 | decode-to-RGBA golden frames for 8-bit 4:2:0, 10-bit 4:2:2, 4:4:4 BT.709 and BT.2020 | M2-04 |

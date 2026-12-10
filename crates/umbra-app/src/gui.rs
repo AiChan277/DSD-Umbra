@@ -21,7 +21,7 @@ use umbra_ui::pages::{Page, Panel};
 use umbra_ui::panels::ShellRenderHandles;
 use umbra_ui::shell::UiShellState;
 use umbra_ui::theme::Theme;
-use umbra_ui::workspace::WorkspacePreset;
+use umbra_ui::workspace::{MonitorBounds, WorkspacePreset, default_user_workspaces_dir};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
@@ -32,7 +32,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 #[derive(Debug, Clone)]
 pub struct GuiOptions {
     pub gpu_config: GpuConfig,
-    pub theme_id: String,
+    pub theme_id: Option<String>,
     pub workspace_id: String,
     pub keymap_id: Option<String>,
     pub keymap_overlay: Option<PathBuf>,
@@ -48,7 +48,7 @@ impl Default for GuiOptions {
     fn default() -> Self {
         Self {
             gpu_config: GpuConfig::default(),
-            theme_id: "umbra-dark".to_owned(),
+            theme_id: None,
             workspace_id: "umbra-default".to_owned(),
             keymap_id: None,
             keymap_overlay: None,
@@ -68,6 +68,9 @@ pub struct GuiSmokeReport {
     pub adapter_name: String,
     pub backend: String,
     pub pages_visited: Vec<Page>,
+    pub workspace_roundtrip: bool,
+    pub monitors: usize,
+    pub missing_monitor_fallback: bool,
     pub tear_off_os_windows: usize,
     pub redocked_os_windows: usize,
     pub shortcut_shift_6_page: Option<Page>,
@@ -81,6 +84,7 @@ pub struct GuiSmokeReport {
 enum SmokePhase {
     Warmup(u32),
     WalkPages(usize, u32),
+    VerifyWorkspaceRoundTrip,
     IdleMeasure(Vec<f64>),
     WaitTearOff(u32),
     WaitRedock(u32),
@@ -91,6 +95,10 @@ enum SmokePhase {
 #[derive(Debug)]
 struct SmokeDriver {
     phase: SmokePhase,
+    loaded_preset: WorkspacePreset,
+    tear_off_target: Option<Panel>,
+    baseline_os_windows: usize,
+    workspace_roundtrip: bool,
     pages_visited: Vec<Page>,
     tear_off_os_windows: usize,
     redocked_os_windows: usize,
@@ -102,9 +110,13 @@ struct SmokeDriver {
 }
 
 impl SmokeDriver {
-    fn new(screenshot_dir: Option<PathBuf>) -> Self {
+    fn new(loaded_preset: WorkspacePreset, screenshot_dir: Option<PathBuf>) -> Self {
         Self {
             phase: SmokePhase::Warmup(0),
+            loaded_preset,
+            tear_off_target: None,
+            baseline_os_windows: 1,
+            workspace_roundtrip: false,
             pages_visited: Vec::new(),
             tear_off_os_windows: 0,
             redocked_os_windows: 0,
@@ -137,21 +149,31 @@ impl SmokeDriver {
                     }
                 }
             }
+            SmokePhase::VerifyWorkspaceRoundTrip => {
+                shell.set_page(Page::Color);
+            }
             SmokePhase::IdleMeasure(_) => {
                 shell.set_page(Page::Color);
             }
             SmokePhase::WaitTearOff(f) => {
                 shell.set_page(Page::Color);
                 if *f == 0 {
-                    // Place torn-off panel outside/overlapping with NO_AUTO_MERGE so it gets
-                    // a distinct OS window across every monitor layout cleanly.
-                    shell.tear_off_panel(Page::Color, Panel::Scopes, Some([80.0, 80.0]));
+                    let target = if shell.is_panel_torn_off(Page::Color, Panel::Scopes) {
+                        Panel::NodeGraph
+                    } else {
+                        Panel::Scopes
+                    };
+                    self.tear_off_target = Some(target);
+                    // Place torn-off panel cleanly inside monitor 0 with NO_AUTO_MERGE.
+                    shell.tear_off_panel(Page::Color, target, Some([80.0, 80.0]));
                 }
             }
             SmokePhase::WaitRedock(f) => {
                 shell.set_page(Page::Color);
-                if *f == 0 {
-                    shell.redock_panel(Page::Color, Panel::Scopes);
+                if *f == 0
+                    && let Some(target) = self.tear_off_target
+                {
+                    shell.redock_panel(Page::Color, target);
                 }
             }
             SmokePhase::WaitShortcutShift6(f) => {
@@ -193,41 +215,76 @@ impl SmokeDriver {
                         *idx += 1;
                         *f = 0;
                     } else {
+                        self.phase = SmokePhase::VerifyWorkspaceRoundTrip;
+                    }
+                }
+            }
+            SmokePhase::VerifyWorkspaceRoundTrip => {
+                let tmp = std::env::temp_dir().join("umbra_vg_ui_003_roundtrip.toml");
+                let res: Result<(), String> = (|| {
+                    let expected = self.loaded_preset.normalized();
+                    let exported = shell.export_workspace_preset(&self.loaded_preset.name)?;
+                    exported.save(&tmp)?;
+                    let reloaded = WorkspacePreset::load_from_path(&tmp)?.normalized();
+                    let expected_toml = expected.to_toml_string()?;
+                    let reloaded_toml = reloaded.to_toml_string()?;
+                    if expected_toml != reloaded_toml {
+                        return Err(format!(
+                            "workspace roundtrip mismatch for '{}'\nexpected:\n{expected_toml}\ngot:\n{reloaded_toml}",
+                            expected.name
+                        ));
+                    }
+                    Ok(())
+                })();
+                let _ = std::fs::remove_file(&tmp);
+                match res {
+                    Ok(()) => {
+                        self.workspace_roundtrip = true;
+                        self.baseline_os_windows = os_windows;
                         self.phase = SmokePhase::IdleMeasure(Vec::with_capacity(32));
+                    }
+                    Err(e) => {
+                        self.failure = Some(e);
+                        self.phase = SmokePhase::Finished;
                     }
                 }
             }
             SmokePhase::IdleMeasure(samples) => {
                 samples.push(frame_ms);
                 if samples.len() >= 30 {
+                    self.baseline_os_windows = os_windows;
                     self.phase = SmokePhase::WaitTearOff(0);
                 }
             }
             SmokePhase::WaitTearOff(f) => {
                 *f += 1;
+                let target = self.tear_off_target.unwrap_or(Panel::Scopes);
                 let sep = shell
-                    .panel_observation(Page::Color, Panel::Scopes)
+                    .panel_observation(Page::Color, target)
                     .is_some_and(|o| o.in_separate_os_window);
-                if sep && os_windows >= 2 {
+                if sep && os_windows > self.baseline_os_windows {
                     self.tear_off_os_windows = os_windows;
                     self.phase = SmokePhase::WaitRedock(0);
                 } else if *f >= 30 {
                     self.failure = Some(format!(
-                        "Scopes panel did not tear off into its own OS window within 30 frames (sep={sep}, os_windows={os_windows})"
+                        "{target:?} panel did not tear off into its own OS window within 30 frames (sep={sep}, os_windows={os_windows}, baseline={})",
+                        self.baseline_os_windows
                     ));
                     self.phase = SmokePhase::Finished;
                 }
             }
             SmokePhase::WaitRedock(f) => {
                 *f += 1;
-                let obs = shell.panel_observation(Page::Color, Panel::Scopes);
+                let target = self.tear_off_target.unwrap_or(Panel::Scopes);
+                let obs = shell.panel_observation(Page::Color, target);
                 let redocked = obs.is_some_and(|o| o.is_docked && !o.in_separate_os_window);
-                if redocked && os_windows == 1 {
+                if redocked && os_windows == self.baseline_os_windows {
                     self.redocked_os_windows = os_windows;
                     self.phase = SmokePhase::WaitShortcutShift6(0);
                 } else if *f >= 30 {
                     self.failure = Some(format!(
-                        "Scopes panel did not re-dock within 30 frames (obs={obs:?}, os_windows={os_windows})"
+                        "{target:?} panel did not re-dock within 30 frames (obs={obs:?}, os_windows={os_windows}, baseline={})",
+                        self.baseline_os_windows
                     ));
                     self.phase = SmokePhase::Finished;
                 }
@@ -281,12 +338,19 @@ pub fn resolve_assets_dir() -> anyhow::Result<PathBuf> {
 /// Launch the interactive GUI window or run the scripted `--gui-smoke` verification.
 pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
     let assets_dir = resolve_assets_dir()?;
-    let theme = Theme::load(&assets_dir.join("themes"), &options.theme_id)?;
     let strings = LocaleStrings::load(&assets_dir.join("i18n"), "en")?;
     let preset = load_preset(&assets_dir.join("workspaces"), &options.workspace_id)?;
+    let effective_theme_id = options.theme_id.as_deref().unwrap_or(&preset.theme);
+    let theme = Theme::load(&assets_dir.join("themes"), effective_theme_id)?;
     let gpu = GpuDevice::new(&options.gpu_config)?;
 
+    let preset_loaded = preset.clone();
     let mut shell = UiShellState::new(preset, theme.clone(), strings)?;
+    shell.configure_workspaces(
+        Some(assets_dir.join("workspaces")),
+        if options.smoke { None } else { Some(default_user_workspaces_dir()) },
+        Some(assets_dir.join("themes")),
+    );
     let preset_override =
         options.keymap_id.as_deref().map(KeymapPresetId::from_name).transpose()?;
     let overlay_path = if options.keymap_overlay.is_some() {
@@ -313,7 +377,8 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         exit_error: None,
     };
     if app.options.smoke {
-        app.smoke_driver = Some(SmokeDriver::new(app.options.screenshot_dir.clone()));
+        app.smoke_driver =
+            Some(SmokeDriver::new(preset_loaded, app.options.screenshot_dir.clone()));
     }
 
     event_loop.run_app(&mut app).context("winit event loop failed")?;
@@ -436,6 +501,32 @@ struct GuiRunner {
 
 impl GuiRunner {
     fn init_runtime(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<LiveRuntime> {
+        let primary_pos = event_loop.primary_monitor().map(|m| m.position());
+        let monitors: Vec<MonitorBounds> = event_loop
+            .available_monitors()
+            .enumerate()
+            .map(|(i, m)| {
+                let scale = m.scale_factor().max(1.0);
+                let p = m.position();
+                let s = m.size();
+                MonitorBounds {
+                    index: i as u32,
+                    origin: [
+                        (f64::from(p.x) / scale).round() as i32,
+                        (f64::from(p.y) / scale).round() as i32,
+                    ],
+                    size: [
+                        (f64::from(s.width) / scale).round() as i32,
+                        (f64::from(s.height) / scale).round() as i32,
+                    ],
+                    is_primary: primary_pos.is_some_and(|pp| pp == p) || i == 0,
+                }
+            })
+            .collect();
+        if !monitors.is_empty() {
+            self.shell.set_monitors(monitors);
+        }
+
         let mut attrs = WindowAttributes::default()
             .with_title("DSD Umbra")
             .with_decorations(!self.options.offscreen)
@@ -496,7 +587,7 @@ impl GuiRunner {
         let (font_regular, font_semibold) = UiShellState::load_fonts_into_context(
             &mut imgui,
             &self.assets_dir.join("fonts"),
-            &Theme::load(&self.assets_dir.join("themes"), &self.options.theme_id)?,
+            self.shell.theme(),
         )?;
         self.shell.set_dpi_scale(window.scale_factor() as f32);
         self.shell.apply_theme_to_context(&mut imgui);
@@ -603,8 +694,7 @@ impl GuiRunner {
         // Optional screenshot capture on smoke walk (`UI_TOKENS` §8.4) BEFORE surface present.
         let screenshot_page = self.smoke_driver.as_ref().and_then(|d| d.pending_screenshot_page);
 
-        let clear_rgba = Theme::load(&self.assets_dir.join("themes"), &self.options.theme_id)
-            .map_or([0.094, 0.094, 0.106, 1.0], |t| t.colors.line.to_rgba_f32());
+        let clear_rgba = self.shell.theme().colors.line.to_rgba_f32();
         let clear_color = wgpu::Color {
             r: f64::from(clear_rgba[0]),
             g: f64::from(clear_rgba[1]),
@@ -784,6 +874,9 @@ impl GuiRunner {
                         adapter_name: self.gpu.info().name.clone(),
                         backend: format!("{:?}", self.gpu.info().backend),
                         pages_visited: driver.pages_visited.clone(),
+                        workspace_roundtrip: driver.workspace_roundtrip,
+                        monitors: self.shell.monitors().len(),
+                        missing_monitor_fallback: self.shell.used_missing_monitor_fallback(),
                         tear_off_os_windows: driver.tear_off_os_windows,
                         redocked_os_windows: driver.redocked_os_windows,
                         shortcut_shift_6_page: driver.shortcut_shift_6_page,

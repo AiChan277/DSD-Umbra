@@ -14,6 +14,7 @@
 
 use crate::pages::{Page, Panel};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 /// `Horizontal`: `a` left, `b` right. `Vertical`: `a` top, `b` bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +82,11 @@ impl DockNode {
     }
 
     /// Remove `panel`; collapses splits whose side becomes empty. `None` if nothing is left.
+    #[must_use]
+    pub fn without_panel(self, panel: Panel) -> Option<Self> {
+        self.without(panel)
+    }
+
     fn without(self, panel: Panel) -> Option<Self> {
         match self {
             Self::Tabs { mut panels, active } => {
@@ -100,6 +106,134 @@ impl DockNode {
             },
         }
     }
+
+    /// Normalize split ratios to deterministic 4-decimal precision for preset comparison.
+    pub fn normalize(&mut self) {
+        match self {
+            Self::Tabs { panels, active } => {
+                if !panels.is_empty() {
+                    *active = (*active).min(panels.len() - 1);
+                }
+            }
+            Self::Split { ratio, a, b, .. } => {
+                let rounded = (*ratio * 10_000.0).round() / 10_000.0;
+                *ratio = rounded.clamp(0.05, 0.95);
+                a.normalize();
+                b.normalize();
+            }
+        }
+    }
+}
+
+/// Host monitor work area reported by the windowing backend (`EMAD 12.1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonitorBounds {
+    pub index: u32,
+    pub origin: [i32; 2],
+    pub size: [i32; 2],
+    pub is_primary: bool,
+}
+
+/// Resolved desktop placement for an `OsWindow` after missing-monitor fallback.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedWindowRect {
+    pub monitor_used: u32,
+    pub desktop_pos: [f32; 2],
+    pub size: [f32; 2],
+    pub used_fallback: bool,
+}
+
+/// Resolve `[monitor, rect, maximized]` onto actual host monitors, falling back to primary
+/// when `monitor` is unavailable so no torn-off or floating window spawns off-screen (`EMAD 12.1`).
+#[must_use]
+pub fn resolve_monitor_rect(
+    monitor: u32,
+    rect: [i32; 4],
+    maximized: bool,
+    monitors: &[MonitorBounds],
+) -> ResolvedWindowRect {
+    let fallback_default =
+        MonitorBounds { index: 0, origin: [0, 0], size: [1920, 1080], is_primary: true };
+    let primary = monitors
+        .iter()
+        .find(|m| m.is_primary)
+        .or_else(|| monitors.first())
+        .copied()
+        .unwrap_or(fallback_default);
+
+    let (target, used_fallback) = match monitors.iter().find(|m| m.index == monitor).copied() {
+        Some(m) => (m, false),
+        None => (primary, !monitors.is_empty()),
+    };
+
+    let mw = target.size[0].max(320);
+    let mh = target.size[1].max(240);
+    let rw = rect[2].max(320).min(mw);
+    let rh = rect[3].max(240).min(mh);
+
+    if maximized && !used_fallback {
+        return ResolvedWindowRect {
+            monitor_used: target.index,
+            desktop_pos: [target.origin[0] as f32, target.origin[1] as f32],
+            size: [mw as f32, mh as f32],
+            used_fallback,
+        };
+    }
+
+    let (w, h) = if maximized {
+        // Keep floating secondary window manageable when clamped onto primary monitor.
+        ((mw as f32 * 0.65).round().max(480.0), (mh as f32 * 0.65).round().max(360.0))
+    } else {
+        (rw as f32, rh as f32)
+    };
+    let max_x = (target.origin[0] + mw) as f32 - w;
+    let max_y = (target.origin[1] + mh) as f32 - h;
+    let rel_x = if used_fallback { (mw as f32 - w) * 0.5 } else { rect[0] as f32 };
+    let rel_y = if used_fallback { (mh as f32 - h) * 0.5 } else { rect[1] as f32 };
+    let x = (target.origin[0] as f32 + rel_x)
+        .clamp(target.origin[0] as f32, max_x.max(target.origin[0] as f32));
+    let y = (target.origin[1] as f32 + rel_y)
+        .clamp(target.origin[1] as f32, max_y.max(target.origin[1] as f32));
+
+    ResolvedWindowRect {
+        monitor_used: target.index,
+        desktop_pos: [x, y],
+        size: [w, h],
+        used_fallback,
+    }
+}
+
+/// Convert live desktop coordinates back to `(monitor_index, relative_rect)` (`EMAD 12.1`).
+#[must_use]
+pub fn desktop_rect_to_monitor(
+    pos: [f32; 2],
+    size: [f32; 2],
+    monitors: &[MonitorBounds],
+) -> (u32, [i32; 4]) {
+    let cx = pos[0] + size[0] * 0.5;
+    let cy = pos[1] + size[1] * 0.5;
+    let chosen = monitors
+        .iter()
+        .find(|m| {
+            let x0 = m.origin[0] as f32;
+            let y0 = m.origin[1] as f32;
+            let x1 = x0 + m.size[0] as f32;
+            let y1 = y0 + m.size[1] as f32;
+            cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1
+        })
+        .or_else(|| monitors.iter().find(|m| m.is_primary))
+        .or_else(|| monitors.first());
+    let origin = chosen.map_or([0, 0], |m| m.origin);
+    let idx = chosen.map_or(0, |m| m.index);
+    (
+        idx,
+        [
+            pos[0].round() as i32 - origin[0],
+            pos[1].round() as i32 - origin[1],
+            size[0].round().max(320.0) as i32,
+            size[1].round().max(240.0) as i32,
+        ],
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,19 +278,129 @@ pub struct WorkspacePreset {
 }
 
 impl WorkspacePreset {
-    /// Load `<workspaces_dir>/<id>.toml`, falling back to built-in presets by stem or name.
-    pub fn load(workspaces_dir: &std::path::Path, id: &str) -> Result<Self, String> {
+    /// Load `<workspaces_dir>/<id>.toml` and validate `I-WS-1..3`, falling back to built-in
+    /// presets by stem or name. Invalid TOML files are rejected explicitly rather than loaded.
+    pub fn load(workspaces_dir: &Path, id: &str) -> Result<Self, String> {
         let path = workspaces_dir.join(format!("{id}.toml"));
         if path.is_file() {
-            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-            return toml::from_str(&text).map_err(|e| e.to_string());
+            return Self::load_from_path(&path);
         }
         for (stem, preset) in builtin_presets() {
             if stem == id || preset.name.eq_ignore_ascii_case(id) {
+                preset.validate()?;
                 return Ok(preset);
             }
         }
         Err(format!("unknown workspace preset '{id}'"))
+    }
+
+    /// Load and validate a single preset TOML file at `path`.
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let preset: Self = toml::from_str(&text).map_err(|e| e.to_string())?;
+        preset.validate()?;
+        Ok(preset)
+    }
+
+    /// Load from `<user_dir>/<id>.toml`, `<builtin_dir>/<id>.toml`, or built-ins. If a user preset
+    /// violates `I-WS-1..3` or TOML syntax, return `(default_preset, Some(warning_reason))` (`EMAD 12.1`).
+    #[must_use]
+    pub fn load_with_user_fallback(
+        user_dir: Option<&Path>,
+        builtin_dir: Option<&Path>,
+        id: &str,
+    ) -> (Self, Option<String>) {
+        if let Some(udir) = user_dir {
+            let path = udir.join(format!("{id}.toml"));
+            if path.is_file() {
+                match Self::load_from_path(&path) {
+                    Ok(p) => return (p, None),
+                    Err(reason) => {
+                        let fallback = base("Umbra Default", "umbra-dark");
+                        return (
+                            fallback,
+                            Some(format!(
+                                "Rejected invalid preset '{}': {reason}; fell back to Umbra Default",
+                                path.display()
+                            )),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(bdir) = builtin_dir {
+            match Self::load(bdir, id) {
+                Ok(p) => return (p, None),
+                Err(reason) => {
+                    return (
+                        base("Umbra Default", "umbra-dark"),
+                        Some(format!(
+                            "Preset '{id}' unavailable ({reason}); fell back to Umbra Default"
+                        )),
+                    );
+                }
+            }
+        }
+        for (stem, preset) in builtin_presets() {
+            if stem == id || preset.name.eq_ignore_ascii_case(id) {
+                return (preset, None);
+            }
+        }
+        (
+            base("Umbra Default", "umbra-dark"),
+            Some(format!("Unknown preset '{id}'; fell back to Umbra Default")),
+        )
+    }
+
+    /// Canonicalize page order, window sorting, and split ratios for deterministic comparison.
+    pub fn normalize(&mut self) {
+        self.theme = slugify_preset_name(&self.theme);
+        self.pages.sort_by_key(|l| page_sort_key(l.page));
+        for l in &mut self.pages {
+            l.dock.normalize();
+            for w in &mut l.windows {
+                w.dock.normalize();
+            }
+            l.windows.sort_by(|a, b| {
+                a.title
+                    .cmp(&b.title)
+                    .then_with(|| a.monitor.cmp(&b.monitor))
+                    .then_with(|| a.rect.cmp(&b.rect))
+            });
+        }
+        for w in &mut self.floating {
+            w.dock.normalize();
+        }
+        self.floating.sort_by(|a, b| {
+            a.title
+                .cmp(&b.title)
+                .then_with(|| a.monitor.cmp(&b.monitor))
+                .then_with(|| a.rect.cmp(&b.rect))
+        });
+    }
+
+    /// Return a normalized clone for comparison (`VG-UI-003`).
+    #[must_use]
+    pub fn normalized(&self) -> Self {
+        let mut copy = self.clone();
+        copy.normalize();
+        copy
+    }
+
+    /// Serialize `self` cleanly to formatted TOML.
+    pub fn to_toml_string(&self) -> Result<String, String> {
+        let body = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
+        Ok(format!("# DSD Umbra workspace preset.\n\n{body}"))
+    }
+
+    /// Validate `self` and save as formatted TOML to `path`.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        self.validate()?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let content = self.to_toml_string()?;
+        std::fs::write(path, content).map_err(|e| e.to_string())
     }
 
     #[must_use]
@@ -343,6 +587,66 @@ fn base(name: &str, theme: &str) -> WorkspacePreset {
     }
 }
 
+/// Default user presets folder `<data>/workspaces/` (`EMAD 12.1`).
+#[must_use]
+pub fn default_user_workspaces_dir() -> PathBuf {
+    crate::commands::default_user_data_dir().join("workspaces")
+}
+
+/// Convert a human workspace name into a filesystem-safe stem (`"My Preset"` -> `"my-preset"`).
+#[must_use]
+pub fn slugify_preset_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = out.trim_end_matches('-');
+    if trimmed.is_empty() { "custom-workspace".to_owned() } else { trimmed.to_owned() }
+}
+
+/// Discover available workspace presets (`(stem, name, is_builtin)`).
+#[must_use]
+pub fn list_available_presets(user_dir: Option<&Path>) -> Vec<(String, String, bool)> {
+    let mut list: Vec<(String, String, bool)> =
+        builtin_presets().into_iter().map(|(stem, p)| (stem.to_owned(), p.name, true)).collect();
+    if let Some(dir) = user_dir
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        let mut custom = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("toml")
+                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                && !list.iter().any(|(b, _, _)| b == stem)
+                && let Ok(preset) = WorkspacePreset::load_from_path(&path)
+            {
+                custom.push((stem.to_owned(), preset.name, false));
+            }
+        }
+        custom.sort_by(|a, b| a.1.cmp(&b.1));
+        list.extend(custom);
+    }
+    list
+}
+
+const fn page_sort_key(page: Page) -> usize {
+    match page {
+        Page::Media => 0,
+        Page::Edit => 1,
+        Page::Stage => 2,
+        Page::Color => 3,
+        Page::Audio => 4,
+        Page::Deliver => 5,
+    }
+}
+
 /// Built-in presets shipped in `assets/workspaces/` as `(file stem, preset)`.
 #[must_use]
 pub fn builtin_presets() -> Vec<(&'static str, WorkspacePreset)> {
@@ -433,6 +737,56 @@ mod tests {
             let parsed: WorkspacePreset = toml::from_str(&text)?;
             assert_eq!(parsed, preset, "{} is stale; run with UMBRA_BLESS=1", path.display());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn missing_monitor_falls_back_to_primary_inside_bounds() {
+        let single =
+            [MonitorBounds { index: 0, origin: [0, 0], size: [1920, 1080], is_primary: true }];
+        let resolved = resolve_monitor_rect(1, [0, 0, 1920, 1080], true, &single);
+        assert!(resolved.used_fallback);
+        assert_eq!(resolved.monitor_used, 0);
+        assert!(resolved.desktop_pos[0] >= 0.0 && resolved.desktop_pos[1] >= 0.0);
+        assert!(resolved.desktop_pos[0] + resolved.size[0] <= 1920.0);
+        assert!(resolved.desktop_pos[1] + resolved.size[1] <= 1080.0);
+    }
+
+    #[test]
+    fn invalid_user_preset_is_rejected_with_invariant_and_falls_back()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp_dir = std::env::temp_dir().join("umbra_test_ws_fallback");
+        std::fs::create_dir_all(&tmp_dir)?;
+        let mut bad = base("Broken", "umbra-dark");
+        bad.floating.push(OsWindow {
+            title: "Dup".into(),
+            monitor: 0,
+            rect: [0, 0, 640, 480],
+            maximized: false,
+            dock: DockNode::tabs(&[Panel::Timeline]),
+        });
+        std::fs::write(tmp_dir.join("broken.toml"), toml::to_string_pretty(&bad)?)?;
+
+        let (loaded, err_msg) =
+            WorkspacePreset::load_with_user_fallback(Some(&tmp_dir), None, "broken");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        assert_eq!(loaded.name, "Umbra Default");
+        assert!(err_msg.is_some_and(|m| m.contains("I-WS-2")));
+        Ok(())
+    }
+
+    #[test]
+    fn normalize_and_save_reload_roundtrip_all_builtins() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let tmp = std::env::temp_dir().join("umbra_test_ws_roundtrip.toml");
+        for (_stem, preset) in builtin_presets() {
+            let expected = preset.normalized();
+            expected.save(&tmp)?;
+            let reloaded = WorkspacePreset::load_from_path(&tmp)?.normalized();
+            assert_eq!(expected.to_toml_string()?, reloaded.to_toml_string()?);
+            assert_eq!(expected, reloaded);
+        }
+        let _ = std::fs::remove_file(&tmp);
         Ok(())
     }
 }

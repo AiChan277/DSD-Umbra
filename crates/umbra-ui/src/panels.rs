@@ -40,6 +40,8 @@ pub struct PanelObservation {
     pub is_focused: bool,
     pub in_separate_os_window: bool,
     pub viewport_id: dear_imgui_rs::Id,
+    pub pos: [f32; 2],
+    pub size: [f32; 2],
     pub action: Option<PanelChromeAction>,
 }
 
@@ -240,7 +242,16 @@ pub(crate) fn render_panel_body(ui: &Ui, ctx: &PanelRenderCtx<'_>) -> PanelObser
         ui.text(format!("{title} - {status}"));
     }
 
-    PanelObservation { is_docked, dock_id, is_focused, in_separate_os_window, viewport_id, action }
+    PanelObservation {
+        is_docked,
+        dock_id,
+        is_focused,
+        in_separate_os_window,
+        viewport_id,
+        pos: win_pos,
+        size: win_size,
+        action,
+    }
 }
 
 fn render_viewer_placeholder(

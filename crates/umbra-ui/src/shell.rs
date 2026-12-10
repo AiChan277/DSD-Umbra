@@ -15,11 +15,15 @@ use crate::panels::{
     render_panel_body,
 };
 use crate::theme::{Theme, ThemeError};
-use crate::workspace::{DockNode, Split, WorkspacePreset};
+use crate::workspace::{
+    DockNode, MonitorBounds, OsWindow, PageLayout, Split, WorkspacePreset, desktop_rect_to_monitor,
+    list_available_presets, resolve_monitor_rect, slugify_preset_name,
+};
 use dear_imgui_rs::{
     Condition, Context, ContextError, DockLayout, DockLayoutApply, DockNodeFlags, DockSplit,
     FontConfig, FontError, FontId, FontSource, Id, InputTextFlags, ItemHoveredFlags, Key, KeyMods,
-    StyleColor, StyleVar, Ui, WindowClass, WindowClassViewportFlags, WindowFlags, WindowKey,
+    MouseButton, StyleColor, StyleVar, Ui, WindowClass, WindowClassViewportFlags, WindowFlags,
+    WindowKey,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -45,11 +49,25 @@ pub enum CommandOutcome {
     Unknown(String),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct TornOffState {
+    title: String,
     desktop_pos: [f32; 2],
     size: [f32; 2],
+    logical_monitor: u32,
+    logical_rect: [i32; 4],
+    maximized: bool,
+    used_fallback: bool,
+    user_moved: bool,
     needs_undock: bool,
+}
+
+#[derive(Debug)]
+struct CompiledPresetState {
+    torn_off: HashMap<(Page, Panel), TornOffState>,
+    floating_panels: HashMap<Panel, TornOffState>,
+    live_dock_trees: [DockNode; 6],
+    dock_layouts: [DockLayout; 6],
 }
 
 /// Runtime state of the DSD Umbra GUI shell.
@@ -58,6 +76,7 @@ pub struct UiShellState {
     active_page: Page,
     preset: WorkspacePreset,
     theme: Theme,
+    theme_id: String,
     strings: LocaleStrings,
     handles: ShellRenderHandles,
     dpi_scale: f32,
@@ -79,6 +98,16 @@ pub struct UiShellState {
     keyboard_mod_ctrl: bool,
     keyboard_mod_alt: bool,
     keyboard_mod_shift: bool,
+    save_workspace_open: bool,
+    save_workspace_name: String,
+    workspace_status_msg: Option<(String, bool)>,
+    themes_dir: Option<PathBuf>,
+    workspaces_dir: Option<PathBuf>,
+    user_workspaces_dir: Option<PathBuf>,
+    monitors: Vec<MonitorBounds>,
+    main_window_rect: [f32; 4],
+    main_window_maximized: bool,
+    main_window_user_moved: bool,
     keymap_preset: KeymapPresetId,
     keymap_presets: BTreeMap<KeymapPresetId, Keymap>,
     keymap_overlay: KeymapOverlay,
@@ -90,6 +119,7 @@ pub struct UiShellState {
     timeline_title: String,
     window_keys: HashMap<(Page, Panel), WindowKey>,
     floating_keys: HashMap<Panel, WindowKey>,
+    live_dock_trees: [DockNode; 6],
     dock_layouts: [DockLayout; 6],
     dock_apply: [DockLayoutApply; 6],
     saved_dock_ids: HashMap<(Page, Panel), Id>,
@@ -125,21 +155,13 @@ impl UiShellState {
             floating_keys.insert(panel, WindowKey::new(stable_id, title)?);
         }
 
-        let mut floating_panels = HashMap::new();
-        for w in &preset.floating {
-            for panel in w.dock.panels() {
-                floating_panels.insert(
-                    panel,
-                    TornOffState {
-                        desktop_pos: [w.rect[0] as f32 + 64.0, w.rect[1] as f32 + 64.0],
-                        size: [(w.rect[2] as f32).max(420.0), (w.rect[3] as f32).max(320.0)],
-                        needs_undock: true,
-                    },
-                );
-            }
-        }
-
-        let dock_layouts = Self::build_dock_layouts(&preset, &window_keys)?;
+        let default_monitors =
+            vec![MonitorBounds { index: 0, origin: [0, 0], size: [1920, 1080], is_primary: true }];
+        let compiled = Self::compile_preset_state(&preset, &window_keys, &default_monitors)?;
+        let torn_off = compiled.torn_off;
+        let floating_panels = compiled.floating_panels;
+        let live_dock_trees = compiled.live_dock_trees;
+        let dock_layouts = compiled.dock_layouts;
 
         let mut keymap_presets = BTreeMap::new();
         for id in KeymapPresetId::ALL {
@@ -153,10 +175,21 @@ impl UiShellState {
             .ok_or_else(|| KeymapError::UnknownPreset(preset.keymap.clone()))?
             .with_overlay(&keymap_overlay)?;
 
+        let main_rect = [
+            preset.main.rect[0] as f32,
+            preset.main.rect[1] as f32,
+            preset.main.rect[2] as f32,
+            preset.main.rect[3] as f32,
+        ];
+        let main_max = preset.main.maximized;
+
+        let theme_id = slugify_preset_name(&theme.name);
+
         Ok(Self {
             active_page: Page::Edit,
             preset,
             theme,
+            theme_id,
             strings,
             handles: ShellRenderHandles::default(),
             dpi_scale: 1.0,
@@ -178,6 +211,16 @@ impl UiShellState {
             keyboard_mod_ctrl: false,
             keyboard_mod_alt: false,
             keyboard_mod_shift: false,
+            save_workspace_open: false,
+            save_workspace_name: String::new(),
+            workspace_status_msg: None,
+            themes_dir: None,
+            workspaces_dir: None,
+            user_workspaces_dir: None,
+            monitors: default_monitors,
+            main_window_rect: main_rect,
+            main_window_maximized: main_max,
+            main_window_user_moved: false,
             keymap_preset,
             keymap_presets,
             keymap_overlay,
@@ -189,10 +232,11 @@ impl UiShellState {
             timeline_title: "Timeline 1".to_owned(),
             window_keys,
             floating_keys,
+            live_dock_trees,
             dock_layouts,
             dock_apply: [DockLayoutApply::Replace; 6],
             saved_dock_ids: HashMap::new(),
-            torn_off: HashMap::new(),
+            torn_off,
             floating_panels,
             last_observations: HashMap::new(),
             last_floating_observations: HashMap::new(),
@@ -203,21 +247,85 @@ impl UiShellState {
         })
     }
 
-    fn build_dock_layouts(
+    fn compile_preset_state(
         preset: &WorkspacePreset,
         window_keys: &HashMap<(Page, Panel), WindowKey>,
-    ) -> Result<[DockLayout; 6], ShellError> {
-        let mut out = Vec::with_capacity(6);
+        monitors: &[MonitorBounds],
+    ) -> Result<CompiledPresetState, ShellError> {
+        let mut floating_panels = HashMap::new();
+        for w in &preset.floating {
+            let resolved = resolve_monitor_rect(w.monitor, w.rect, w.maximized, monitors);
+            for panel in w.dock.panels() {
+                floating_panels.insert(
+                    panel,
+                    TornOffState {
+                        title: w.title.clone(),
+                        desktop_pos: resolved.desktop_pos,
+                        size: resolved.size,
+                        logical_monitor: w.monitor,
+                        logical_rect: w.rect,
+                        maximized: w.maximized,
+                        used_fallback: resolved.used_fallback,
+                        user_moved: false,
+                        needs_undock: true,
+                    },
+                );
+            }
+        }
+
+        let mut torn_off = HashMap::new();
+        for layout in &preset.pages {
+            for w in &layout.windows {
+                let resolved = resolve_monitor_rect(w.monitor, w.rect, w.maximized, monitors);
+                for panel in w.dock.panels() {
+                    torn_off.insert(
+                        (layout.page, panel),
+                        TornOffState {
+                            title: w.title.clone(),
+                            desktop_pos: resolved.desktop_pos,
+                            size: resolved.size,
+                            logical_monitor: w.monitor,
+                            logical_rect: w.rect,
+                            maximized: w.maximized,
+                            used_fallback: resolved.used_fallback,
+                            user_moved: false,
+                            needs_undock: true,
+                        },
+                    );
+                }
+            }
+        }
+
+        let mut trees = Vec::with_capacity(6);
+        let mut layouts = Vec::with_capacity(6);
         for page in Page::ALL {
-            let dock_node = preset
+            let mut tree = preset
                 .layout(page)
                 .map(|l| l.dock.clone())
                 .unwrap_or_else(|| DockNode::tabs(page.default_panels()));
-            let layout = dock_node_to_layout(&dock_node, page, window_keys)?;
+            for &panel in floating_panels.keys() {
+                if let Some(next) = tree.clone().without_panel(panel) {
+                    tree = next;
+                }
+            }
+            for &(p, panel) in torn_off.keys() {
+                if p == page
+                    && let Some(next) = tree.clone().without_panel(panel)
+                {
+                    tree = next;
+                }
+            }
+            let layout = dock_node_to_layout(&tree, page, window_keys)?;
             layout.validate()?;
-            out.push(layout);
+            trees.push(tree);
+            layouts.push(layout);
         }
-        out.try_into().map_err(|_| ShellError::Context(ContextError::MissingRootId))
+
+        let live_dock_trees: [DockNode; 6] =
+            trees.try_into().map_err(|_| ShellError::Context(ContextError::MissingRootId))?;
+        let dock_layouts: [DockLayout; 6] =
+            layouts.try_into().map_err(|_| ShellError::Context(ContextError::MissingRootId))?;
+        Ok(CompiledPresetState { torn_off, floating_panels, live_dock_trees, dock_layouts })
     }
 
     /// Apply theme colours and metrics (`docs/UI_TOKENS.md` §1–§4) onto a Dear ImGui `Context`.
@@ -466,6 +574,231 @@ impl UiShellState {
         self.rebuild_active_keymap()
     }
 
+    /// Configure workspace preset directories and theme directory (`<data>/workspaces/`, `<assets>`).
+    pub fn configure_workspaces(
+        &mut self,
+        workspaces_dir: Option<PathBuf>,
+        user_workspaces_dir: Option<PathBuf>,
+        themes_dir: Option<PathBuf>,
+    ) {
+        self.workspaces_dir = workspaces_dir;
+        self.user_workspaces_dir = user_workspaces_dir;
+        self.themes_dir = themes_dir;
+    }
+
+    /// Update the known host monitor layout and re-resolve non-moved OS windows onto primary
+    /// when a configured monitor index is absent (`EMAD 12.1`).
+    pub fn set_monitors(&mut self, monitors: Vec<MonitorBounds>) {
+        if monitors.is_empty() {
+            return;
+        }
+        self.monitors = monitors;
+        for state in self.torn_off.values_mut().chain(self.floating_panels.values_mut()) {
+            if !state.user_moved {
+                let resolved = resolve_monitor_rect(
+                    state.logical_monitor,
+                    state.logical_rect,
+                    state.maximized,
+                    &self.monitors,
+                );
+                state.desktop_pos = resolved.desktop_pos;
+                state.size = resolved.size;
+                state.used_fallback = resolved.used_fallback;
+                state.needs_undock = true;
+            }
+        }
+    }
+
+    /// Record interactive main-window bounds changes from the host window.
+    pub fn record_main_window_geometry(&mut self, pos: [f32; 2], size: [f32; 2], maximized: bool) {
+        self.main_window_rect = [pos[0], pos[1], size[0], size[1]];
+        self.main_window_maximized = maximized;
+        self.main_window_user_moved = true;
+    }
+
+    #[must_use]
+    pub const fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    #[must_use]
+    pub const fn active_workspace_preset(&self) -> &WorkspacePreset {
+        &self.preset
+    }
+
+    #[must_use]
+    pub fn used_missing_monitor_fallback(&self) -> bool {
+        self.torn_off.values().any(|s| s.used_fallback)
+            || self.floating_panels.values().any(|s| s.used_fallback)
+    }
+
+    #[must_use]
+    pub fn monitors(&self) -> &[MonitorBounds] {
+        &self.monitors
+    }
+
+    /// Apply `preset` to all six dock trees, torn-off page windows, floating windows, keymap,
+    /// and theme density (`M1-11`).
+    pub fn apply_workspace_preset(&mut self, preset: WorkspacePreset) -> Result<(), ShellError> {
+        let compiled = Self::compile_preset_state(&preset, &self.window_keys, &self.monitors)?;
+        self.torn_off = compiled.torn_off;
+        self.floating_panels = compiled.floating_panels;
+        self.live_dock_trees = compiled.live_dock_trees;
+        self.dock_layouts = compiled.dock_layouts;
+        self.dock_apply = [DockLayoutApply::Replace; 6];
+        self.saved_dock_ids.clear();
+        self.last_observations.clear();
+        self.last_floating_observations.clear();
+        self.main_window_rect = [
+            preset.main.rect[0] as f32,
+            preset.main.rect[1] as f32,
+            preset.main.rect[2] as f32,
+            preset.main.rect[3] as f32,
+        ];
+        self.main_window_maximized = preset.main.maximized;
+        self.main_window_user_moved = false;
+
+        if let Ok(km_id) = KeymapPresetId::from_name(&preset.keymap) {
+            self.set_keymap_preset(km_id);
+        }
+        if preset.theme != self.theme_id {
+            let loaded_theme = if let Some(ref dir) = self.themes_dir {
+                Theme::load(dir, &preset.theme).or_else(|_| Theme::builtin(&preset.theme))
+            } else {
+                Theme::builtin(&preset.theme)
+            };
+            if let Ok(t) = loaded_theme {
+                self.theme_id = slugify_preset_name(&t.name);
+                self.theme = t;
+            }
+        }
+        self.preset = preset;
+        Ok(())
+    }
+
+    /// Load a workspace preset by id from `<data>/workspaces/`, `<assets>/workspaces/`, or built-ins.
+    pub fn load_workspace_by_id(&mut self, id: &str) -> Result<(), String> {
+        let (preset, notice) = WorkspacePreset::load_with_user_fallback(
+            self.user_workspaces_dir.as_deref(),
+            self.workspaces_dir.as_deref(),
+            id,
+        );
+        self.apply_workspace_preset(preset).map_err(|e| e.to_string())?;
+        if let Some(msg) = notice {
+            self.workspace_status_msg = Some((msg.clone(), true));
+            self.last_command_status = Some((msg, true));
+        } else {
+            self.workspace_status_msg = Some((format!("Workspace: {}", self.preset.name), false));
+        }
+        Ok(())
+    }
+
+    /// Reconstruct a [`WorkspacePreset`] representing live dock splits, torn-off page windows,
+    /// and floating OS windows (`M1-11`, `VG-UI-003`).
+    pub fn export_workspace_preset(&self, name: &str) -> Result<WorkspacePreset, String> {
+        let out_name =
+            if name.trim().is_empty() { self.preset.name.clone() } else { name.trim().to_owned() };
+        let main = if self.main_window_user_moved {
+            let (monitor, rect) = desktop_rect_to_monitor(
+                [self.main_window_rect[0], self.main_window_rect[1]],
+                [self.main_window_rect[2], self.main_window_rect[3]],
+                &self.monitors,
+            );
+            crate::workspace::MainWindow { monitor, rect, maximized: self.main_window_maximized }
+        } else {
+            self.preset.main.clone()
+        };
+
+        let mut pages = Vec::with_capacity(Page::ALL.len());
+        for page in Page::ALL {
+            let idx = page_index(page);
+            let mut dock = self.live_dock_trees[idx].clone();
+            let mut docked_obs: HashMap<Panel, PanelObservation> = HashMap::new();
+            for (&(obs_page, panel), &obs) in &self.last_observations {
+                if obs_page == page
+                    && obs.is_docked
+                    && !obs.in_separate_os_window
+                    && !self.torn_off.contains_key(&(page, panel))
+                    && !self.floating_panels.contains_key(&panel)
+                {
+                    docked_obs.insert(panel, obs);
+                }
+            }
+            dock = capture_live_dock_tree(&dock, &docked_obs);
+
+            let mut windows = Vec::new();
+            for (&(w_page, panel), state) in &self.torn_off {
+                if w_page == page {
+                    let (monitor, rect, maximized) = if state.user_moved {
+                        let (m, r) =
+                            desktop_rect_to_monitor(state.desktop_pos, state.size, &self.monitors);
+                        (m, r, false)
+                    } else {
+                        (state.logical_monitor, state.logical_rect, state.maximized)
+                    };
+                    windows.push(OsWindow {
+                        title: state.title.clone(),
+                        monitor,
+                        rect,
+                        maximized,
+                        dock: DockNode::tabs(&[panel]),
+                    });
+                }
+            }
+            pages.push(PageLayout { page, dock, windows });
+        }
+
+        let mut floating = Vec::new();
+        for (&panel, state) in &self.floating_panels {
+            let (monitor, rect, maximized) = if state.user_moved {
+                let (m, r) = desktop_rect_to_monitor(state.desktop_pos, state.size, &self.monitors);
+                (m, r, false)
+            } else {
+                (state.logical_monitor, state.logical_rect, state.maximized)
+            };
+            floating.push(OsWindow {
+                title: state.title.clone(),
+                monitor,
+                rect,
+                maximized,
+                dock: DockNode::tabs(&[panel]),
+            });
+        }
+
+        let mut out = WorkspacePreset {
+            name: out_name,
+            theme: self.theme_id.clone(),
+            keymap: self.keymap_preset.stem().to_owned(),
+            main,
+            pages,
+            floating,
+        };
+        out.validate()?;
+        out.normalize();
+        Ok(out)
+    }
+
+    /// Save the live layout to `<dir>/<slug>.toml` after validation and normalization.
+    pub fn save_workspace_preset_to_dir(
+        &mut self,
+        name: &str,
+        dir: &Path,
+    ) -> Result<PathBuf, String> {
+        let preset = self.export_workspace_preset(name)?;
+        let slug = slugify_preset_name(&preset.name);
+        let path = dir.join(format!("{slug}.toml"));
+        preset.save(&path)?;
+        self.preset = preset;
+        self.workspace_status_msg =
+            Some((format!("Saved workspace '{}'", self.preset.name), false));
+        Ok(path)
+    }
+
+    #[must_use]
+    pub const fn is_save_workspace_open(&self) -> bool {
+        self.save_workspace_open
+    }
+
     /// Unified command dispatcher called by menus, toolbar buttons, page switcher,
     /// shortcuts, and the Command Palette (`EMAD 12.4`).
     pub fn dispatch_command(&mut self, cmd_id: &str) -> CommandOutcome {
@@ -494,13 +827,29 @@ impl UiShellState {
             "window.tear_off_panel" => {
                 let target = self
                     .focused_panel
-                    .or_else(|| self.preset.visible_panels(self.active_page).first().copied());
+                    .or_else(|| self.visible_dock_panels(self.active_page).first().copied());
                 if let Some(panel) = target {
                     self.pending_actions
                         .push((self.active_page, PanelChromeAction::TearOff(panel)));
                 }
             }
+            "window.save_workspace" => {
+                self.save_workspace_open = true;
+                self.save_workspace_name = format!("{} Custom", self.preset.name);
+            }
             "window.reset_workspace" => self.reset_page_layout(self.active_page),
+            "window.load_workspace_default" => {
+                let _ = self.load_workspace_by_id("umbra-default");
+            }
+            "window.load_workspace_dual" => {
+                let _ = self.load_workspace_by_id("dual-monitor-grading");
+            }
+            "window.load_workspace_stage" => {
+                let _ = self.load_workspace_by_id("stage-animator");
+            }
+            "window.load_workspace_compact" => {
+                let _ = self.load_workspace_by_id("compact-laptop");
+            }
             "window.keymap_default" => self.set_keymap_preset(KeymapPresetId::Davinci),
             "window.keymap_premiere" => self.set_keymap_preset(KeymapPresetId::Premiere),
             "window.keymap_blender" => self.set_keymap_preset(KeymapPresetId::Blender),
@@ -532,32 +881,126 @@ impl UiShellState {
         self.torn_off.contains_key(&(page, panel)) || self.floating_panels.contains_key(&panel)
     }
 
+    #[must_use]
+    fn visible_dock_panels(&self, page: Page) -> Vec<Panel> {
+        let mut out = self.live_dock_trees[page_index(page)].panels();
+        for &(w_page, panel) in self.torn_off.keys() {
+            if w_page == page && !out.contains(&panel) {
+                out.push(panel);
+            }
+        }
+        for &panel in self.floating_panels.keys() {
+            if !out.contains(&panel) {
+                out.push(panel);
+            }
+        }
+        out
+    }
+
     /// Tear off a docked panel into its own native OS viewport (`UI-M4`).
     pub fn tear_off_panel(&mut self, page: Page, panel: Panel, pos: Option<[f32; 2]>) {
         if self.is_panel_torn_off(page, panel) {
             return;
         }
         let default_pos = pos.unwrap_or([120.0, 120.0]);
+        let (monitor, rect) = desktop_rect_to_monitor(default_pos, [480.0, 360.0], &self.monitors);
+        let title = self.strings.panel_title(panel).to_owned();
         self.torn_off.insert(
             (page, panel),
-            TornOffState { desktop_pos: default_pos, size: [480.0, 360.0], needs_undock: true },
+            TornOffState {
+                title,
+                desktop_pos: default_pos,
+                size: [480.0, 360.0],
+                logical_monitor: monitor,
+                logical_rect: rect,
+                maximized: false,
+                used_fallback: false,
+                user_moved: true,
+                needs_undock: true,
+            },
         );
+        let idx = page_index(page);
+        if let Some(next) = self.live_dock_trees[idx].clone().without_panel(panel) {
+            self.live_dock_trees[idx] = next;
+            if let Ok(layout) =
+                dock_node_to_layout(&self.live_dock_trees[idx], page, &self.window_keys)
+            {
+                self.dock_layouts[idx] = layout;
+            }
+        }
     }
 
-    /// Re-dock a torn-off panel into its page's dock tree.
+    /// Re-dock a torn-off or floating panel into `page`'s dock tree.
     pub fn redock_panel(&mut self, page: Page, panel: Panel) {
         let was_page = self.torn_off.remove(&(page, panel)).is_some();
         let was_floating = self.floating_panels.remove(&panel).is_some();
         if was_page || was_floating {
-            let page_idx = page_index(page);
-            self.dock_apply[page_idx] = DockLayoutApply::Replace;
+            let idx = page_index(page);
+            if !self.live_dock_trees[idx].panels().contains(&panel) {
+                self.live_dock_trees[idx] = restore_panel_in_dock_tree(
+                    &self.live_dock_trees[idx],
+                    panel,
+                    self.preset.layout(page),
+                );
+            }
+            if let Ok(layout) =
+                dock_node_to_layout(&self.live_dock_trees[idx], page, &self.window_keys)
+            {
+                self.dock_layouts[idx] = layout;
+            }
+            self.dock_apply[idx] = DockLayoutApply::Replace;
         }
     }
 
     /// Reset a page's layout to its preset definition.
     pub fn reset_page_layout(&mut self, page: Page) {
         self.torn_off.retain(|(p, _), _| *p != page);
-        self.dock_apply[page_index(page)] = DockLayoutApply::Replace;
+        if let Some(layout) = self.preset.layout(page) {
+            for w in &layout.windows {
+                let resolved = resolve_monitor_rect(w.monitor, w.rect, w.maximized, &self.monitors);
+                for panel in w.dock.panels() {
+                    self.torn_off.insert(
+                        (page, panel),
+                        TornOffState {
+                            title: w.title.clone(),
+                            desktop_pos: resolved.desktop_pos,
+                            size: resolved.size,
+                            logical_monitor: w.monitor,
+                            logical_rect: w.rect,
+                            maximized: w.maximized,
+                            used_fallback: resolved.used_fallback,
+                            user_moved: false,
+                            needs_undock: true,
+                        },
+                    );
+                }
+            }
+        }
+        let idx = page_index(page);
+        let mut tree = self
+            .preset
+            .layout(page)
+            .map(|l| l.dock.clone())
+            .unwrap_or_else(|| DockNode::tabs(page.default_panels()));
+        for &panel in self.floating_panels.keys() {
+            if let Some(next) = tree.clone().without_panel(panel) {
+                tree = next;
+            }
+        }
+        for &(w_page, panel) in self.torn_off.keys() {
+            if w_page == page
+                && let Some(next) = tree.clone().without_panel(panel)
+            {
+                tree = next;
+            }
+        }
+        self.live_dock_trees[idx] = tree;
+        if let Ok(dock_layout) =
+            dock_node_to_layout(&self.live_dock_trees[idx], page, &self.window_keys)
+        {
+            self.dock_layouts[idx] = dock_layout;
+        }
+        self.dock_apply[idx] = DockLayoutApply::Replace;
     }
 
     /// Render the entire GUI shell for the active frame.
@@ -616,7 +1059,7 @@ impl UiShellState {
         // 5. Submit all visible docked, torn-off, and floating panels.
         self.draw_panels(ui, &metrics);
 
-        // 6. Command Palette, Keyboard Customization, Preferences, and About dialogs.
+        // 6. Command Palette, Keyboard Customization, Preferences, Save Workspace, and About dialogs.
         if self.command_palette_open {
             self.draw_command_palette(ui, &metrics);
         }
@@ -625,6 +1068,9 @@ impl UiShellState {
         }
         if self.preferences_open {
             self.draw_preferences_dialog(ui, &metrics);
+        }
+        if self.save_workspace_open {
+            self.draw_save_workspace_dialog(ui, &metrics);
         }
         if self.about_open {
             self.draw_about_dialog(ui, &metrics);
@@ -806,6 +1252,7 @@ impl UiShellState {
                 false,
             );
         }
+        let mut load_custom_ws: Option<String> = None;
         if let Some(_m) = ui.begin_menu(self.strings.menu_title("workspace", "Workspace")) {
             for page in Page::ALL {
                 self.menu_command(
@@ -816,6 +1263,51 @@ impl UiShellState {
                 );
             }
             ui.separator();
+            if let Some(_ws) = ui.begin_menu("Load Preset") {
+                self.menu_command(
+                    ui,
+                    "window.load_workspace_default",
+                    self.preset.name == "Umbra Default",
+                    &mut clicked,
+                );
+                self.menu_command(
+                    ui,
+                    "window.load_workspace_dual",
+                    self.preset.name == "Dual Monitor Grading",
+                    &mut clicked,
+                );
+                self.menu_command(
+                    ui,
+                    "window.load_workspace_stage",
+                    self.preset.name == "Stage Animator",
+                    &mut clicked,
+                );
+                self.menu_command(
+                    ui,
+                    "window.load_workspace_compact",
+                    self.preset.name == "Compact Laptop",
+                    &mut clicked,
+                );
+                let custom = list_available_presets(self.user_workspaces_dir.as_deref());
+                let user_items: Vec<(String, String)> = custom
+                    .into_iter()
+                    .filter(|(_, _, is_builtin)| !is_builtin)
+                    .map(|(stem, name, _)| (stem, name))
+                    .collect();
+                if !user_items.is_empty() {
+                    ui.separator();
+                    for (stem, name) in user_items {
+                        if ui.menu_item_enabled_selected(
+                            &name,
+                            None::<&str>,
+                            self.preset.name == name,
+                            true,
+                        ) {
+                            load_custom_ws = Some(stem);
+                        }
+                    }
+                }
+            }
             if let Some(_km) = ui.begin_menu("Keymap Preset") {
                 for preset_id in KeymapPresetId::ALL {
                     self.menu_command(
@@ -839,6 +1331,9 @@ impl UiShellState {
             }
         }
 
+        if let Some(stem) = load_custom_ws {
+            let _ = self.load_workspace_by_id(&stem);
+        }
         if let Some(cmd_id) = clicked {
             let _ = self.dispatch_command(&cmd_id);
         }
@@ -1194,8 +1689,9 @@ impl UiShellState {
             .docking_allow_unclassed(false);
 
         let page = self.active_page;
-        let panels = self.preset.visible_panels(page);
+        let panels = self.visible_dock_panels(page);
         let title_padding_zero = [metrics.padding_px * 0.5, metrics.padding_px * 0.5];
+        let mouse_down = ui.is_mouse_down(MouseButton::Left);
 
         for panel in panels {
             if self.floating_panels.contains_key(&panel) {
@@ -1207,6 +1703,7 @@ impl UiShellState {
             let title = self.strings.panel_title(panel).to_owned();
             let mut is_torn = false;
             let mut undock_placement: Option<([f32; 2], [f32; 2])> = None;
+            let mut just_undocked = false;
             if let Some(torn) = self.torn_off.get_mut(&(page, panel)) {
                 is_torn = true;
                 ui.set_next_window_class(&floating_class);
@@ -1214,6 +1711,7 @@ impl UiShellState {
                     ui.set_next_window_dock_id(Id::from(0));
                     undock_placement = Some((torn.desktop_pos, torn.size));
                     torn.needs_undock = false;
+                    just_undocked = true;
                 }
             }
 
@@ -1242,6 +1740,16 @@ impl UiShellState {
                 if obs.is_focused {
                     self.focused_panel = Some(panel);
                 }
+                if is_torn
+                    && !just_undocked
+                    && obs.is_focused
+                    && mouse_down
+                    && let Some(torn) = self.torn_off.get_mut(&(page, panel))
+                {
+                    torn.desktop_pos = obs.pos;
+                    torn.size = obs.size;
+                    torn.user_moved = true;
+                }
                 if let Some(action) = obs.action {
                     self.pending_actions.push((page, action));
                 }
@@ -1251,7 +1759,7 @@ impl UiShellState {
 
         // Cross-page floating OS windows (`WorkspacePreset::floating`).
         let floating_list: Vec<(Panel, TornOffState)> =
-            self.floating_panels.iter().map(|(&p, &s)| (p, s)).collect();
+            self.floating_panels.iter().map(|(&p, s)| (p, s.clone())).collect();
         for (panel, mut torn) in floating_list {
             let Some(key) = self.floating_keys.get(&panel).cloned() else {
                 continue;
@@ -1259,18 +1767,18 @@ impl UiShellState {
             let title = self.strings.panel_title(panel).to_owned();
             ui.set_next_window_class(&floating_class);
             let mut placement = None;
+            let mut just_undocked = false;
             if torn.needs_undock {
                 ui.set_next_window_dock_id(Id::from(0));
                 placement = Some((torn.desktop_pos, torn.size));
                 torn.needs_undock = false;
-                self.floating_panels.insert(panel, torn);
+                just_undocked = true;
+                self.floating_panels.insert(panel, torn.clone());
             }
             let _pad = ui.push_style_var(StyleVar::WindowPadding(title_padding_zero));
             let mut builder = ui.window(key.label(&title)).flags(WindowFlags::NO_COLLAPSE);
             if let Some((pos, sz)) = placement {
-                builder = builder
-                    .position(pos, Condition::FirstUseEver)
-                    .size(sz, Condition::FirstUseEver);
+                builder = builder.position(pos, Condition::Always).size(sz, Condition::Always);
             }
             let obs = builder.build(|| {
                 let pctx = PanelRenderCtx {
@@ -1287,6 +1795,15 @@ impl UiShellState {
             if let Some(obs) = obs {
                 if obs.is_focused {
                     self.focused_panel = Some(panel);
+                }
+                if !just_undocked
+                    && obs.is_focused
+                    && mouse_down
+                    && let Some(entry) = self.floating_panels.get_mut(&panel)
+                {
+                    entry.desktop_pos = obs.pos;
+                    entry.size = obs.size;
+                    entry.user_moved = true;
                 }
                 if let Some(action) = obs.action {
                     self.pending_actions.push((page, action));
@@ -2015,6 +2532,146 @@ impl UiShellState {
             self.open_keyboard_customization();
         }
     }
+
+    fn draw_save_workspace_dialog(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let mut opened = self.save_workspace_open;
+        let mut submit = false;
+        let mut close_now = false;
+        let slug = slugify_preset_name(&self.save_workspace_name);
+        let dir = self
+            .user_workspaces_dir
+            .clone()
+            .unwrap_or_else(crate::workspace::default_user_workspaces_dir);
+        let dest = dir.join(format!("{slug}.toml"));
+
+        ui.window("Save Workspace Preset###save_workspace_dialog")
+            .size([440.0 * metrics.dpi_scale, 180.0 * metrics.dpi_scale], Condition::Appearing)
+            .opened(&mut opened)
+            .flags(WindowFlags::NO_RESIZE | WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
+            .build(|| {
+                ui.text("Preset Name:");
+                if ui
+                    .input_text("##save_ws_name", &mut self.save_workspace_name)
+                    .flags(InputTextFlags::AUTO_SELECT_ALL | InputTextFlags::ENTER_RETURNS_TRUE)
+                    .build()
+                {
+                    submit = true;
+                }
+                ui.text_colored(
+                    self.theme.colors.text_dim.to_rgba_f32(),
+                    format!("Destination: {}", dest.display()),
+                );
+                ui.separator();
+                if ui.button("Save") {
+                    submit = true;
+                }
+                ui.same_line();
+                if ui.button("Cancel") {
+                    close_now = true;
+                }
+                if let Some((ref msg, is_err)) = self.workspace_status_msg {
+                    let col = if is_err {
+                        self.theme.colors.error.to_rgba_f32()
+                    } else {
+                        self.theme.colors.accent.to_rgba_f32()
+                    };
+                    ui.text_colored(col, msg);
+                }
+            });
+
+        self.save_workspace_open = opened && !close_now;
+        if submit {
+            let name = self.save_workspace_name.clone();
+            match self.save_workspace_preset_to_dir(&name, &dir) {
+                Ok(_) => {
+                    self.save_workspace_open = false;
+                }
+                Err(err) => {
+                    self.workspace_status_msg = Some((err, true));
+                }
+            }
+        }
+    }
+}
+
+fn restore_panel_in_dock_tree(
+    tree: &DockNode,
+    panel: Panel,
+    preset_page: Option<&PageLayout>,
+) -> DockNode {
+    if tree.panels().contains(&panel) {
+        return tree.clone();
+    }
+    // Check if the preset explicitly places `panel` in a sibling tab group or split.
+    if let Some(pl) = preset_page
+        && pl.dock.panels().contains(&panel)
+    {
+        let mut merged = pl.dock.clone();
+        for p in pl.dock.panels() {
+            if p != panel
+                && !tree.panels().contains(&p)
+                && let Some(trimmed) = merged.clone().without_panel(p)
+            {
+                merged = trimmed;
+            }
+        }
+        return merged;
+    }
+    DockNode::hsplit(0.75, tree.clone(), DockNode::tabs(&[panel]))
+}
+
+fn subtree_bounds(node: &DockNode, obs: &HashMap<Panel, PanelObservation>) -> Option<[f32; 4]> {
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut found = false;
+    for p in node.panels() {
+        if let Some(o) = obs.get(&p)
+            && o.size[0] > 0.0
+            && o.size[1] > 0.0
+        {
+            min_x = min_x.min(o.pos[0]);
+            min_y = min_y.min(o.pos[1]);
+            max_x = max_x.max(o.pos[0] + o.size[0]);
+            max_y = max_y.max(o.pos[1] + o.size[1]);
+            found = true;
+        }
+    }
+    found.then_some([min_x, min_y, max_x, max_y])
+}
+
+fn capture_live_dock_tree(node: &DockNode, obs: &HashMap<Panel, PanelObservation>) -> DockNode {
+    match node {
+        DockNode::Tabs { panels, active } => {
+            DockNode::Tabs { panels: panels.clone(), active: *active }
+        }
+        DockNode::Split { dir, ratio, a, b } => {
+            let next_a = capture_live_dock_tree(a, obs);
+            let next_b = capture_live_dock_tree(b, obs);
+            let mut live_ratio = *ratio;
+            if let (Some(ba), Some(bb)) =
+                (subtree_bounds(&next_a, obs), subtree_bounds(&next_b, obs))
+            {
+                let (span_a, total_span) = match dir {
+                    Split::Horizontal => (ba[2] - ba[0], (bb[2].max(ba[2]) - ba[0].min(bb[0]))),
+                    Split::Vertical => (ba[3] - ba[1], (bb[3].max(ba[3]) - ba[1].min(bb[1]))),
+                };
+                if total_span > 32.0 {
+                    let measured = (span_a / total_span).clamp(0.05, 0.95);
+                    if (measured - *ratio).abs() > 0.025 {
+                        live_ratio = (measured * 10_000.0).round() / 10_000.0;
+                    }
+                }
+            }
+            DockNode::Split {
+                dir: *dir,
+                ratio: live_ratio,
+                a: Box::new(next_a),
+                b: Box::new(next_b),
+            }
+        }
+    }
 }
 
 const fn page_index(page: Page) -> usize {
@@ -2098,6 +2755,50 @@ mod tests {
 
         let undo = shell.dispatch_command("app.undo");
         assert!(matches!(undo, CommandOutcome::DisabledUntil { task: "M3-11", .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_load_missing_monitor_and_export_roundtrip()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let theme = Theme::builtin("umbra-dark")?;
+        let strings = LocaleStrings::builtin_en()?;
+        let default_preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell = UiShellState::new(default_preset, theme, strings)?;
+
+        // Single monitor laptop loading `dual-monitor-grading` (Monitor 1 missing -> primary).
+        shell.set_monitors(vec![MonitorBounds {
+            index: 0,
+            origin: [0, 0],
+            size: [1920, 1080],
+            is_primary: true,
+        }]);
+        assert_eq!(
+            shell.dispatch_command("window.load_workspace_dual"),
+            CommandOutcome::Executed("window.load_workspace_dual")
+        );
+        assert!(shell.used_missing_monitor_fallback());
+        assert!(shell.is_panel_torn_off(Page::Color, Panel::Scopes));
+
+        // Save exported preset to temp dir, reload, and confirm normalized equality (`VG-UI-003`).
+        let tmp_dir = std::env::temp_dir().join("umbra_test_shell_ws_export");
+        let saved_path = shell.save_workspace_preset_to_dir("Dual Monitor Grading", &tmp_dir)?;
+        let reloaded = WorkspacePreset::load_from_path(&saved_path)?.normalized();
+        let loaded = builtin_presets()
+            .into_iter()
+            .find(|(s, _)| *s == "dual-monitor-grading")
+            .ok_or("missing preset")?
+            .1
+            .normalized();
+        assert_eq!(reloaded.to_toml_string()?, loaded.to_toml_string()?);
+
+        // Switching to compact-laptop switches theme density too.
+        assert_eq!(
+            shell.dispatch_command("window.load_workspace_compact"),
+            CommandOutcome::Executed("window.load_workspace_compact")
+        );
+        assert_eq!(shell.theme.name, "Umbra Dark Compact");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
         Ok(())
     }
 }

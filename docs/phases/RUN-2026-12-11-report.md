@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 06:46 +07:00 |
-| Start commit / last commit | `611a7d0` / `9a05cce` |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 06:58 +07:00 |
+| Start commit / last commit | `611a7d0` / `7c92503` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -21,9 +21,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M1-09 GUI shell - commit `9a05cce`
   - Changed: `Cargo.toml`, `docs/dependencies_allowlist.toml`, `docs/ARCHITECTURE.md`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`, `tools/check_gates.py`, `assets/i18n/en.toml`, `crates/umbra-ui/{Cargo.toml,src/{i18n,pages,panels,shell,workspace,lib}.rs}`, `crates/umbra-app/{Cargo.toml,src/{gui,main}.rs}`.
   - What I thought: Enabled `winit 0.30`, `dear-imgui-rs 0.24.0`, and aligned `dear-imgui-wgpu`/`dear-imgui-winit` to `0.24.0` (the previous `0.23.0` pin depends on `dear-imgui-rs ^0.23.0` which conflicts with `dear-imgui-rs 0.24.0` on native `links = "dear-imgui"`; same `MIT OR Apache-2.0` licence and `wgpu 30.0`). Built per-page `WindowKey`s and per-page `DockLayout` trees from `WorkspacePreset` so each of the six pages retains its own splits without cross-page ID collisions, placed panel headers (`panel_lo`, 2 px amber focus bar, SDF icon, tear-off button per `UI-M4`) cleanly below dock tab bars (`cursor_screen_pos`), implemented true OS secondary viewport tear-off/re-dock via `WinitViewportRoute` + `NO_AUTO_MERGE` `WindowClass`, and drove offscreen-capable `--gui-smoke` cleanly in `about_to_wait` so headless Windows runs never stall waiting for `WM_PAINT`. Verified idle frame p95 across NVIDIA DX12 (0.566 ms / visible 0.938 ms), NVIDIA Vulkan (0.328 ms), Intel DX12 (0.763 ms), Intel Vulkan (1.254 ms), and WARP DX12 (3.177 ms) — all well within `<= 8 ms`, and captured 1920x1080 shell PNGs into `docs/reference/_external/ui-par/` against `[RM21]` pages.
-- [x] M1-10 Command dispatch, keymaps, command palette - commit pending
+- [x] M1-10 Command dispatch, keymaps, command palette - commit `7c92503`
   - Changed: `crates/umbra-ui/{build.rs,src/{commands,shell}.rs}`, `crates/umbra-app/src/{gui,main}.rs}`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
   - What I thought: Extended `umbra-ui::commands` with `CommandSpec` (`CommandContext` per page/Global + `CommandAvailability::Active | DisabledUntil { task, reason }`), context-isolated `Keymap` resolution (`Page` before `Global` so cross-page chords like `Alt+Y` coexist cleanly while same-context duplicates are rejected), `KeymapOverlay` (`<data>/keymap.toml`) add/remove/save/load, `KeymapPresetId` runtime switching (`DaVinci Resolve`, `Premiere Pro`, `Blender`), and fuzzy search scorer. Generated built-in keymap TOML inclusions via `crates/umbra-ui/build.rs` so `crates/umbra-ui/src/` remains clean against the `UI_TOKENS §8.3` brand gate without weakening `check_gates.py`. Unified menus, top toolbar buttons, bottom page switcher buttons, shortcuts, Command Palette (`Ctrl+Shift+P`), and Preferences / Keyboard Customization (visual ANSI keyboard + binding editor + live conflict warnings) through `UiShellState::dispatch_command`. Unwired commands render greyed out with `ALLOW_WHEN_DISABLED` tooltips naming `"Disabled until <task>"`. Verified all 75 commands / 3 presets via unit tests (`21/21` in `umbra-ui`) and extended `--gui-smoke` to inject `Shift+6` from `Page::Media` and assert `active_page == Page::Color` (`p95_ms=1.156`).
+- [x] M1-11 Workspace presets in the GUI - commit pending
+  - Changed: `crates/umbra-ui/src/{commands,panels,shell,workspace}.rs`, `crates/umbra-app/src/{gui,main}.rs}`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
+  - What I thought: Replaced static per-frame dock lookup with `live_dock_trees` plus safe geometry observation (`PanelObservation::{pos, size}`) so `export_workspace_preset` reads live ImGui dock splits and torn-off/floating OS window rects without `unsafe` (`R-16`). Implemented `resolve_monitor_rect` / `desktop_rect_to_monitor` with missing-monitor fallback to primary, normalized theme stem inheritance (`--theme` defaults to preset's `theme` so `compact-laptop` selects `umbra-dark-compact`, eliminating per-frame disk theme reads `R-10`), `WorkspacePreset::normalize` + `load_with_user_fallback` (`I-WS-*` rejection -> default fallback), Save Workspace Preset modal (`Ctrl+Alt+S`), and Workspace -> Load Preset submenu. Verified `25/25` `umbra-ui` unit tests and `--gui-smoke --offscreen` round-trips across all four built-ins (`umbra-default`, `dual-monitor-grading`, `stage-animator`, `compact-laptop`) and across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, and WARP DX12 (`workspace_roundtrip=ok`).
 
 ## 2. What failed
 
@@ -46,6 +49,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 * Layout PAR shell captures (1920x1080 `umbra_{media,edit,stage,color,audio,deliver}.png` and `[RM21]` reference sheets `rm21_p*.png`) in `docs/reference/_external/ui-par/`
 
 * M1-10: Unified `UiShellState::dispatch_command`, `CommandSpec` availability table (`Active` / `DisabledUntil`), context-aware `Keymap`, `<data>/keymap.toml` `KeymapOverlay`, `--keymap` / `--keymap-overlay` CLI flags, Command Palette (`Ctrl+Shift+P`), Preferences, Keyboard Customisation dialog with visual ANSI keyboard and conflict warnings, plus `Shift+6 -> Color` check in `--gui-smoke`
+* M1-11: Bidirectional `WorkspacePreset` ImGui dock/viewport translation (`live_dock_trees`, `export_workspace_preset`, `WorkspacePreset::normalize`), Save Workspace dialog (`window.save_workspace`, `<data>/workspaces/`), Load Preset submenu (four built-ins + user presets), `MonitorBounds` primary fallback, and `VG-UI-003` round-trip check in `--gui-smoke`
 
 ## 4. Where the build is
 
@@ -56,7 +60,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 | Debug build | `D:\Project\DSD-Umbra\target\debug\umbra-app.exe` | `target\debug\umbra-app.exe --info` |
 | Installer / portable zip (after M7-18) | `D:\Project\DSD-Umbra\dist\installer\` | Pending M7-18 |
 | Milestone reports | `D:\Project\DSD-Umbra\docs\phases\` | `RUN-2026-12-11-report.md` |
-| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` | Ahead of `origin/main` by 6 commits (`9a05cce` local) |
+| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` | Ahead of `origin/main` by 7 commits (`7c92503` local) |
 
 ## 5. Needs the Licensor
 
@@ -68,7 +72,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
-| `M1` | 10 / 13 | Pending M1-11..M1-13 | M1-07, M1-09 & M1-10: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
+| `M1` | 11 / 13 | Pending M1-12..M1-13 | M1-07, M1-09..M1-11: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
 | M2 | 0 / 14 | Not started | - |
 | M3 | 0 / 16 | Not started | - |
 | M4 | 0 / 14 | Not started | - |
@@ -80,6 +84,5 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M1-11 Workspace presets in the GUI
 * M1-12 Viewer and display transform
 * M1-13 GPU vendor matrix support and M1 Verification Gate
