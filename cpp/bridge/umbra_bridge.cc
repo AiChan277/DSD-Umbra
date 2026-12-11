@@ -58,6 +58,7 @@ ProbeResult to_probe_result(std::int32_t status,
                        m.vfr,
                        rust::String(m.codec),
                        rust::String(m.profile),
+                       rust::String(m.profile_fourcc),
                        rust::String(m.pixel_format),
                        m.bit_depth,
                        m.audio_channels,
@@ -67,6 +68,11 @@ ProbeResult to_probe_result(std::int32_t status,
                        rust::String(m.color_primaries),
                        rust::String(m.color_transfer),
                        rust::String(m.color_matrix),
+                       m.has_mastering_display,
+                       m.hdr_max_luminance,
+                       m.hdr_min_luminance,
+                       m.hdr_max_cll,
+                       m.hdr_max_fall,
                        rust::String(m.start_timecode),
                        m.start_timecode_frame};
 }
@@ -346,6 +352,118 @@ ProxyTranscodeResult transcode_proxy(const ProxyTranscodeOptions& options) {
                                 rust::String(r.value.pixel_format),
                                 r.value.used_hardware,
                                 rust::String(r.value.notice)};
+}
+
+std::unique_ptr<MediaWriterHandle> open_media_writer(const FfiEncodeJobSpec& spec,
+                                                     std::int32_t& out_status,
+                                                     rust::String& out_message) {
+    umbra::media::EncodeJobSpec native;
+    native.output_path = std::string(spec.output_path.data(), spec.output_path.size());
+    native.container = static_cast<umbra::media::ContainerFormat>(spec.container);
+    native.width = spec.width;
+    native.height = spec.height;
+    native.fps_num = spec.fps_num;
+    native.fps_den = spec.fps_den;
+    native.video_codec = static_cast<umbra::media::VideoEncodeCodec>(spec.video_codec);
+    native.video_profile = std::string(spec.video_profile.data(), spec.video_profile.size());
+    native.forced_encoder_name =
+        std::string(spec.forced_encoder_name.data(), spec.forced_encoder_name.size());
+    native.hw_preference = static_cast<umbra::media::EncoderHwPreference>(spec.hw_preference);
+    native.allow_sw_fallback = spec.allow_sw_fallback;
+    native.bit_depth = spec.bit_depth;
+    native.bitrate_kbps = spec.bitrate_kbps;
+    native.quality_crf = spec.quality_crf;
+    native.gop_size = spec.gop_size;
+    native.color_range = std::string(spec.color_range.data(), spec.color_range.size());
+    native.color_primaries = std::string(spec.color_primaries.data(), spec.color_primaries.size());
+    native.color_transfer = std::string(spec.color_transfer.data(), spec.color_transfer.size());
+    native.color_matrix = std::string(spec.color_matrix.data(), spec.color_matrix.size());
+    native.start_timecode = std::string(spec.start_timecode.data(), spec.start_timecode.size());
+    native.hdr.has_mastering_display = spec.hdr_has_mastering_display;
+    native.hdr.display_primaries_xy = {spec.hdr_primaries_xy[0], spec.hdr_primaries_xy[1],
+                                       spec.hdr_primaries_xy[2], spec.hdr_primaries_xy[3],
+                                       spec.hdr_primaries_xy[4], spec.hdr_primaries_xy[5]};
+    native.hdr.white_point_xy = {spec.hdr_white_point_xy[0], spec.hdr_white_point_xy[1]};
+    native.hdr.max_luminance = spec.hdr_max_luminance;
+    native.hdr.min_luminance = spec.hdr_min_luminance;
+    native.hdr.max_cll = spec.hdr_max_cll;
+    native.hdr.max_fall = spec.hdr_max_fall;
+    native.audio_codec = static_cast<umbra::media::AudioEncodeCodec>(spec.audio_codec);
+    native.audio_sample_rate = spec.audio_sample_rate;
+    native.audio_channels = spec.audio_channels;
+    native.audio_bitrate_kbps = spec.audio_bitrate_kbps;
+
+    auto r = umbra::media::MediaWriter::open(native);
+    out_status = static_cast<std::int32_t>(r.status);
+    out_message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return nullptr;
+    }
+    return std::make_unique<MediaWriterHandle>(std::move(r.value));
+}
+
+FfiEncodeStatus MediaWriterHandle::write_video_frame(std::uint32_t width,
+                                                     std::uint32_t height,
+                                                     rust::Str pixel_format,
+                                                     rust::Slice<const FramePlane> planes,
+                                                     rust::Slice<const std::uint8_t> data) {
+    if (writer_ == nullptr) {
+        return FfiEncodeStatus{static_cast<std::int32_t>(umbra::Status::Internal),
+                               rust::String("null MediaWriter")};
+    }
+    std::array<umbra::media::PlaneDesc, 4> native_planes{};
+    const std::size_t n = std::min<std::size_t>(planes.size(), 4);
+    for (std::size_t i = 0; i < n; ++i) {
+        native_planes[i] = umbra::media::PlaneDesc{
+            planes[i].offset, planes[i].row_bytes, planes[i].width, planes[i].height};
+    }
+    auto r = writer_->write_video_frame(
+        width, height, std::string_view(pixel_format.data(), pixel_format.size()),
+        native_planes.data(), n, data.data(), data.size());
+    return FfiEncodeStatus{static_cast<std::int32_t>(r.status), rust::String(r.message)};
+}
+
+FfiEncodeStatus MediaWriterHandle::write_audio_planar_f32(std::uint32_t sample_rate,
+                                                          std::uint16_t channels,
+                                                          std::uint32_t frames,
+                                                          rust::Slice<const float> planar_data) {
+    if (writer_ == nullptr) {
+        return FfiEncodeStatus{static_cast<std::int32_t>(umbra::Status::Internal),
+                               rust::String("null MediaWriter")};
+    }
+    auto r = writer_->write_audio_planar_f32(
+        sample_rate, channels, frames, planar_data.data(), planar_data.size());
+    return FfiEncodeStatus{static_cast<std::int32_t>(r.status), rust::String(r.message)};
+}
+
+FfiEncodeSummary MediaWriterHandle::finish() {
+    if (writer_ == nullptr) {
+        return FfiEncodeSummary{static_cast<std::int32_t>(umbra::Status::Internal),
+                                rust::String("null MediaWriter"),
+                                rust::String(),
+                                0,
+                                0,
+                                rust::String(),
+                                rust::String(),
+                                rust::String(),
+                                rust::String(),
+                                rust::String(),
+                                false,
+                                rust::String()};
+    }
+    auto r = writer_->finish();
+    return FfiEncodeSummary{static_cast<std::int32_t>(r.status),
+                            rust::String(r.message),
+                            rust::String(r.value.output_path),
+                            r.value.frames_encoded,
+                            r.value.audio_samples_encoded,
+                            rust::String(r.value.video_encoder),
+                            rust::String(r.value.audio_encoder),
+                            rust::String(r.value.profile),
+                            rust::String(r.value.profile_fourcc),
+                            rust::String(r.value.pixel_format),
+                            r.value.used_hardware,
+                            rust::String(r.value.notice)};
 }
 
 ColorBackendInfo color_backend_info() {

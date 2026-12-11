@@ -469,9 +469,11 @@ reference, M1-06) renders one frame for verification. Exit codes per ARCHITECTUR
 `BackendInfo` reports `ffmpeg_enabled`, `ffmpeg_version`, `configure_line` (checked by `--info` and
 native tests to verify neither `--enable-gpl` nor `--enable-nonfree` per `ADR-0005`), `hw_decoders`,
 and `hw_encoders`. `probe(path)` returns `MediaInfo` (`width`, `height`, rational `fps_num`/`fps_den`,
-`duration_frames`, `codec`, `profile`, `pixel_format`, `bit_depth`, `audio_channels`,
-`audio_sample_rate`, `audio_duration_samples`, `color_range`, `color_primaries`, `color_transfer`,
-`color_matrix`, SMPTE `start_timecode` string, `start_timecode_frame`). Image sequences use printf
+`duration_frames`, `codec`, `profile`, `profile_fourcc` FourCC tag e.g. `apco`..`ap4x`/`avc1`/`hvc1`/`AVdn`,
+`pixel_format`, `bit_depth`, `audio_channels`, `audio_sample_rate`, `audio_duration_samples`,
+`color_range`, `color_primaries`, `color_transfer`, `color_matrix`, HDR metadata `has_mastering_display`/
+`hdr_max_luminance`/`hdr_min_luminance`/`hdr_max_cll`/`hdr_max_fall`, SMPTE `start_timecode` string,
+`start_timecode_frame`). Image sequences use printf
 patterns (`frame_%04d.png`) opened with `libavformat`'s `image2` demuxer. `umbra-app --probe <file>`
 prints those `MediaInfo` fields together with `path` and `ffmpeg_version` as pretty JSON (exiting
 with code `3` / `EXIT_UNSUPPORTED` when built with `UMBRA_WITH_FFMPEG=OFF`). Built with
@@ -557,10 +559,21 @@ display-referred passthrough):
 
 ### 7.5 Encode and mux (M2-07)
 
-Encoders per 6.3; frames arrive from T1 as GPU-converted planes (ARCHITECTURE 9.2); audio from the Main
-bus render. Muxing with FFmpeg (libavformat). The encoder probes hardware availability at queue time
-and reports a clear error ("HEVC requires a hardware encoder; none available") instead of falling back
-silently to a different codec.
+Encoders per 6.3 (`umbra::media::MediaWriter` in `cpp/media_io/src/media_writer.cpp`,
+`umbra_ffi::MediaWriter`); frames arrive from T1 as GPU-converted planes (ARCHITECTURE 9.2);
+audio arrives as planar `f32` from the Main bus render (`AVAudioFifo`-buffered across `aac`,
+`pcm_s16le`, `pcm_s24le`, `flac`, and `libopus`). Muxing uses FFmpeg `libavformat` into `MP4`,
+`MOV`, `MKV` (`matroska`), and `MXF` OP1a (`mxf`), staging writes into `<name>.part` and atomically
+renaming on `finish()` (removing partial files on error per §6.5). Container and codec combinations
+from §6.3 are validated up front (`MP4` rejects PCM/FLAC/Opus/ProRes/DNxHR/FFV1; `MXF` requires
+DNxHR + PCM). Hardware availability is probed before opening a session (`HEVC` requires hardware
+NVENC/QSV/AMF/MF with no software fallback in v1 and returns an explicit `"HEVC requires a hardware
+encoder; none available"` error rather than changing codecs silently; `H.264` and `AV1` allow
+`libopenh264` / `libsvtav1` only when `allow_sw_fallback` is enabled). ProRes (`prores_ks`) maps the
+six profiles (`proxy`/`apco`, `lt`/`apcs`, `standard`/`apcn`, `hq`/`apch`, `4444`/`ap4h`,
+`4444xq`/`ap4x`), DNxHR (`dnxhd`) maps `dnxhr_lb`/`dnxhr_sq`/`dnxhr_hq`/`dnxhr_hqx`/`dnxhr_444`,
+`ffv1` handles lossless MKV, and colour tags plus SMPTE ST 2086 Mastering Display + CTA-861.3
+MaxCLL/MaxFALL HDR side data are written cleanly into containers and streams.
 
 Hardware encode settings exposed on the Deliver page (mapped to each encoder's options, unsupported
 combinations greyed out from the probe): rate control (constant quality, VBR, CBR), quality or

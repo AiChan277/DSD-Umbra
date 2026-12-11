@@ -19,6 +19,7 @@ extern "C" {
 #include <libavutil/avutil.h>
 #include <libavutil/dict.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/mastering_display_metadata.h>
 #include <libavutil/mathematics.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/timecode.h>
@@ -155,6 +156,47 @@ std::string normalize_profile(AVCodecID codec_id, int profile, const char* ff_na
     return {};
 }
 
+std::string prores_fourcc_for_profile(int profile) {
+    switch (profile) {
+        case 0: return "apco";
+        case 1: return "apcs";
+        case 2: return "apcn";
+        case 3: return "apch";
+        case 4: return "ap4h";
+        case 5: return "ap4x";
+        default: return {};
+    }
+}
+
+void extract_hdr_side_data_from_packet_list(const AVPacketSideData* list,
+                                            int count,
+                                            MediaInfo& mi) {
+    if (list == nullptr || count <= 0) {
+        return;
+    }
+    if (const AVPacketSideData* sd = av_packet_side_data_get(
+            list, count, AV_PKT_DATA_MASTERING_DISPLAY_METADATA)) {
+        if (sd->size >= sizeof(AVMasteringDisplayMetadata)) {
+            const auto* mdm = reinterpret_cast<const AVMasteringDisplayMetadata*>(sd->data);
+            if (mdm->has_luminance) {
+                mi.has_mastering_display = true;
+                mi.hdr_max_luminance = av_q2d(mdm->max_luminance);
+                mi.hdr_min_luminance = av_q2d(mdm->min_luminance);
+            } else if (mdm->has_primaries) {
+                mi.has_mastering_display = true;
+            }
+        }
+    }
+    if (const AVPacketSideData* cll =
+            av_packet_side_data_get(list, count, AV_PKT_DATA_CONTENT_LIGHT_LEVEL)) {
+        if (cll->size >= sizeof(AVContentLightMetadata)) {
+            const auto* meta = reinterpret_cast<const AVContentLightMetadata*>(cll->data);
+            mi.hdr_max_cll = meta->MaxCLL;
+            mi.hdr_max_fall = meta->MaxFALL;
+        }
+    }
+}
+
 }  // namespace
 
 BackendInfo backend_info() {
@@ -223,6 +265,13 @@ Result<MediaInfo> probe(std::string_view path) {
         mi.codec = safe_cstr(avcodec_get_name(cp->codec_id));
         mi.profile = normalize_profile(
             cp->codec_id, cp->profile, avcodec_profile_name(cp->codec_id, cp->profile));
+        if (cp->codec_tag != 0) {
+            char fourcc[AV_FOURCC_MAX_STRING_SIZE] = {};
+            av_fourcc_make_string(fourcc, cp->codec_tag);
+            mi.profile_fourcc = fourcc;
+        } else if (cp->codec_id == AV_CODEC_ID_PRORES) {
+            mi.profile_fourcc = prores_fourcc_for_profile(cp->profile);
+        }
         if (const AVPixFmtDescriptor* d =
                 av_pix_fmt_desc_get(static_cast<AVPixelFormat>(cp->format))) {
             mi.pixel_format = safe_cstr(d->name);
@@ -234,6 +283,62 @@ Result<MediaInfo> probe(std::string_view path) {
         mi.color_primaries = safe_cstr(av_color_primaries_name(cp->color_primaries));
         mi.color_transfer = safe_cstr(av_color_transfer_name(cp->color_trc));
         mi.color_matrix = safe_cstr(av_color_space_name(cp->color_space));
+        extract_hdr_side_data_from_packet_list(
+            cp->coded_side_data, cp->nb_coded_side_data, mi);
+        if (!mi.has_mastering_display && cp->color_trc == AVCOL_TRC_SMPTE2084) {
+            const AVCodec* dec = avcodec_find_decoder(cp->codec_id);
+            if (dec != nullptr) {
+                AVCodecContext* dctx = avcodec_alloc_context3(dec);
+                if (dctx != nullptr) {
+                    if (avcodec_parameters_to_context(dctx, cp) >= 0 &&
+                        avcodec_open2(dctx, dec, nullptr) >= 0) {
+                        AVPacket* hpkt = av_packet_alloc();
+                        AVFrame* hfrm = av_frame_alloc();
+                        if (hpkt != nullptr && hfrm != nullptr) {
+                            for (int probes = 0; probes < 12; ++probes) {
+                                if (av_read_frame(fmt, hpkt) < 0) {
+                                    break;
+                                }
+                                if (hpkt->stream_index == vi &&
+                                    avcodec_send_packet(dctx, hpkt) >= 0 &&
+                                    avcodec_receive_frame(dctx, hfrm) == 0) {
+                                    if (const AVFrameSideData* md = av_frame_get_side_data(
+                                            hfrm, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA)) {
+                                        const auto* mdm =
+                                            reinterpret_cast<const AVMasteringDisplayMetadata*>(
+                                                md->data);
+                                        if (mdm->has_luminance) {
+                                            mi.has_mastering_display = true;
+                                            mi.hdr_max_luminance = av_q2d(mdm->max_luminance);
+                                            mi.hdr_min_luminance = av_q2d(mdm->min_luminance);
+                                        }
+                                    }
+                                    if (const AVFrameSideData* cl = av_frame_get_side_data(
+                                            hfrm, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL)) {
+                                        const auto* cm =
+                                            reinterpret_cast<const AVContentLightMetadata*>(
+                                                cl->data);
+                                        mi.hdr_max_cll = cm->MaxCLL;
+                                        mi.hdr_max_fall = cm->MaxFALL;
+                                    }
+                                    av_packet_unref(hpkt);
+                                    break;
+                                }
+                                av_packet_unref(hpkt);
+                            }
+                            (void)av_seek_frame(fmt, vi, 0, AVSEEK_FLAG_BACKWARD);
+                        }
+                        if (hfrm != nullptr) {
+                            av_frame_free(&hfrm);
+                        }
+                        if (hpkt != nullptr) {
+                            av_packet_free(&hpkt);
+                        }
+                    }
+                    avcodec_free_context(&dctx);
+                }
+            }
+        }
     }
 
     const int ai = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);

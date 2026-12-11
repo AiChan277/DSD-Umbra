@@ -24,6 +24,9 @@ struct AudioInfo;
 struct DecodedAudioBlock;
 struct ProxyTranscodeOptions;
 struct ProxyTranscodeResult;
+struct FfiEncodeJobSpec;
+struct FfiEncodeStatus;
+struct FfiEncodeSummary;
 struct ColorBackendInfo;
 struct Model3dBackendInfo;
 struct Rgb;
@@ -88,6 +91,28 @@ private:
     mutable umbra::media::ReaderPool pool_;
 };
 
+class MediaWriterHandle {
+public:
+    explicit MediaWriterHandle(std::unique_ptr<umbra::media::MediaWriter> writer)
+        : writer_(std::move(writer)) {}
+
+    [[nodiscard]] FfiEncodeStatus write_video_frame(std::uint32_t width,
+                                                    std::uint32_t height,
+                                                    rust::Str pixel_format,
+                                                    rust::Slice<const FramePlane> planes,
+                                                    rust::Slice<const std::uint8_t> data);
+
+    [[nodiscard]] FfiEncodeStatus write_audio_planar_f32(std::uint32_t sample_rate,
+                                                         std::uint16_t channels,
+                                                         std::uint32_t frames,
+                                                         rust::Slice<const float> planar_data);
+
+    [[nodiscard]] FfiEncodeSummary finish();
+
+private:
+    std::unique_ptr<umbra::media::MediaWriter> writer_;
+};
+
 // Opaque wrapper for Windows DXGI budget notifications.
 class DxgiBudgetWatcherHandle {
 public:
@@ -129,6 +154,9 @@ std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
                                                      std::int32_t& out_status,
                                                      rust::String& out_message);
 ProxyTranscodeResult transcode_proxy(const ProxyTranscodeOptions& options);
+std::unique_ptr<MediaWriterHandle> open_media_writer(const FfiEncodeJobSpec& spec,
+                                                     std::int32_t& out_status,
+                                                     rust::String& out_message);
 ColorBackendInfo color_backend_info();
 Model3dBackendInfo model3d_backend_info();
 // Throws (-> Rust Err) on malformed LUT text.

@@ -56,6 +56,12 @@ UMBRA_TEST(media_reader_and_pool_report_state) {
     } else {
         CHECK(ptx.status == umbra::Status::IoError);
     }
+    umbra::media::EncodeJobSpec wspec;
+    wspec.output_path = "this-encode-test.mov";
+    wspec.forced_encoder_name = "nonexistent_hw_encoder";
+    auto writer = umbra::media::MediaWriter::open(wspec);
+    CHECK(!writer.is_ok());
+    CHECK(writer.status == umbra::Status::Unsupported);
 }
 
 UMBRA_TEST(model_backend_reports_state) {

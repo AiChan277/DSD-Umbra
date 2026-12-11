@@ -33,6 +33,7 @@ struct MediaInfo {
     bool vfr = false;
     std::string codec;
     std::string profile;
+    std::string profile_fourcc;    // container codec_tag FourCC e.g. "apco".."ap4x", "hvc1", "AVdn"
     std::string pixel_format;
     std::uint8_t bit_depth = 0;
     std::uint16_t audio_channels = 0;
@@ -42,6 +43,11 @@ struct MediaInfo {
     std::string color_primaries;   // from container/bitstream VUI (e.g. "bt709")
     std::string color_transfer;    // e.g. "arib-std-b67", "smpte2084"
     std::string color_matrix;
+    bool has_mastering_display = false;
+    double hdr_max_luminance = 0.0;
+    double hdr_min_luminance = 0.0;
+    std::uint32_t hdr_max_cll = 0;
+    std::uint32_t hdr_max_fall = 0;
     std::string start_timecode;    // e.g. "01:00:00:00"
     std::int64_t start_timecode_frame = 0;
 };
@@ -264,5 +270,120 @@ struct ProxyTranscodeResult {
 /// Transcode `options.source_path` atomically into `options.output_path` as a `.mov` proxy
 /// (`prores_proxy_half` default, `EMAD` §8, M2-06).
 [[nodiscard]] Result<ProxyTranscodeResult> transcode_proxy(const ProxyTranscodeOptions& options);
+
+enum class ContainerFormat : std::uint8_t {
+    Mp4 = 0,
+    Mov = 1,
+    Mkv = 2,
+    Mxf = 3,
+};
+
+enum class VideoEncodeCodec : std::uint8_t {
+    H264 = 0,
+    Hevc = 1,
+    Av1 = 2,
+    ProRes = 3,
+    Dnxhr = 4,
+    Ffv1 = 5,
+};
+
+enum class AudioEncodeCodec : std::uint8_t {
+    None = 0,
+    Aac = 1,
+    Pcm16 = 2,
+    Pcm24 = 3,
+    Flac = 4,
+    Opus = 5,
+};
+
+enum class EncoderHwPreference : std::uint8_t {
+    AutoHardwareFirst = 0,
+    RequireHardware = 1,
+    SoftwareOnly = 2,
+};
+
+struct HdrMetadataSpec {
+    bool has_mastering_display = false;
+    std::array<double, 6> display_primaries_xy{};
+    std::array<double, 2> white_point_xy{};
+    double max_luminance = 1000.0;
+    double min_luminance = 0.0001;
+    std::uint32_t max_cll = 0;
+    std::uint32_t max_fall = 0;
+};
+
+struct EncodeJobSpec {
+    std::string output_path;
+    ContainerFormat container = ContainerFormat::Mov;
+    std::uint32_t width = 1920;
+    std::uint32_t height = 1080;
+    std::int64_t fps_num = 24;
+    std::int64_t fps_den = 1;
+    VideoEncodeCodec video_codec = VideoEncodeCodec::ProRes;
+    std::string video_profile;
+    std::string forced_encoder_name;
+    EncoderHwPreference hw_preference = EncoderHwPreference::AutoHardwareFirst;
+    bool allow_sw_fallback = true;
+    std::uint8_t bit_depth = 8;
+    std::uint32_t bitrate_kbps = 0;
+    std::uint32_t quality_crf = 0;
+    std::uint32_t gop_size = 0;
+    std::string color_range = "tv";
+    std::string color_primaries = "bt709";
+    std::string color_transfer = "bt709";
+    std::string color_matrix = "bt709";
+    std::string start_timecode;
+    HdrMetadataSpec hdr;
+    AudioEncodeCodec audio_codec = AudioEncodeCodec::None;
+    std::uint32_t audio_sample_rate = 48000;
+    std::uint16_t audio_channels = 2;
+    std::uint32_t audio_bitrate_kbps = 0;
+};
+
+struct EncodeSummary {
+    std::string output_path;
+    std::int64_t frames_encoded = 0;
+    std::uint64_t audio_samples_encoded = 0;
+    std::string video_encoder;
+    std::string audio_encoder;
+    std::string profile;
+    std::string profile_fourcc;
+    std::string pixel_format;
+    bool used_hardware = false;
+    std::string notice;
+};
+
+/// Streaming multi-codec/container video + audio encoder and muxer (`EMAD` §6.3, §7.5, M2-07).
+class MediaWriter {
+public:
+    ~MediaWriter();
+    MediaWriter(const MediaWriter&) = delete;
+    MediaWriter& operator=(const MediaWriter&) = delete;
+    MediaWriter(MediaWriter&&) noexcept;
+    MediaWriter& operator=(MediaWriter&&) noexcept;
+
+    [[nodiscard]] static Result<std::unique_ptr<MediaWriter>> open(const EncodeJobSpec& spec);
+
+    [[nodiscard]] Result<bool> write_video_frame(std::uint32_t width,
+                                                 std::uint32_t height,
+                                                 std::string_view pixel_format,
+                                                 const PlaneDesc* planes,
+                                                 std::size_t num_planes,
+                                                 const std::uint8_t* data,
+                                                 std::size_t data_len);
+
+    [[nodiscard]] Result<bool> write_audio_planar_f32(std::uint32_t sample_rate,
+                                                      std::uint16_t channels,
+                                                      std::uint32_t frames,
+                                                      const float* planar_data,
+                                                      std::size_t data_len);
+
+    [[nodiscard]] Result<EncodeSummary> finish();
+
+private:
+    struct Impl;
+    explicit MediaWriter(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
 
 }  // namespace umbra::media

@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 13:21 +07:00 |
-| Start commit / last commit | `611a7d0` / `2ee564e` |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 13:40 +07:00 |
+| Start commit / last commit | `611a7d0` / `15a4c1a` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; D: 32.45 GiB free (`vcpkg_installed` resident); NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -60,9 +60,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M2-05 Audio decode and resample (`AudioReader`, `rubato` 256-tap Blackman-Harris sinc, `2 s` cache) - commit `2ee564e`
   - Changed: `Cargo.toml`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER,STATUS}.md`, `docs/dependencies_allowlist.toml`, `TASKS.md`, `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/audio_reader.cpp}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-audio/{Cargo.toml,src/{lib,resample,cache}.rs}`, `crates/umbra-app/{Cargo.toml,tests/media_audio.rs}`, `tests/cpp/test_backends.cpp`, `tools/generate_test_media.ps1`.
   - What I thought: Kept `umbra::media::AudioReader` cleanly in `cpp/media_io/src/audio_reader.cpp` configuring `libswresample` (`swr_alloc_set_opts2` for FFmpeg 9.1 `AVChannelLayout`) strictly as a sample-format converter (`AV_SAMPLE_FMT_FLTP`) at the stream's native sample rate with sample-accurate keyframe backoff + pre-target trimming, reserving sample-rate conversion for pure-Rust `umbra-audio::resample::SincResampler` (`rubato 5.1`, `Async::<f32>::new_sinc`, `256` taps, `BlackmanHarris2`, automatic cutoff, `output_delay()` trimming). Built `umbra-audio::cache::AudioReadAheadCache` around a fixed circular `2 * project_rate` planar ring plus pre-allocated spill and native scratch buffers so steady-state cached reads perform zero heap allocations (`HR-02`), using `gcd(src_rate, dst_rate)` integer-rational seek origins on cache misses so backward seeks align coherently (`< 1e-4` diff vs sequential playback). Caught two subtle issues during verification: (1) `rubato` truncates `output_delay()` to integer output frames (~`0.32`-sample group-delay fraction) so post-seek phase matches sequential playback rather than `phi_0 = 0`, and (2) FFmpeg's `lavfi` `sine=` source generates `-18 dBFS` `16-bit` (`s16`) samples (`-78.81 dB` raw THD+N) even when encoded to `pcm_f32le`, so switching `sine_44k1_f32.wav` in `generate_test_media.ps1` to double-precision `aevalsrc` verified true end-to-end FFmpeg decode + resample at `peak_hz=1000.000000` Hz and `thd_n=-135.47 dB` across both channels alongside WAV `pcm_s16le`, MOV `pcm_s24le`, and MP4 `aac`.
-- [x] M2-06 Proxies and caches (`sha2` fingerprints, T6 ProRes 422 Proxy, relink, thumb/waveform, render cache key)
+- [x] M2-06 Proxies and caches (`sha2` fingerprints, T6 ProRes 422 Proxy, relink, thumb/waveform, render cache key) - commit `15a4c1a`
   - Changed: `Cargo.toml`, `assets/proxies.toml`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER,STATUS}.md`, `docs/dependencies_allowlist.toml`, `TASKS.md`, `crates/umbra-core/{Cargo.toml,src/{lib,project,cache}.rs}`, `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/proxy_writer.cpp}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-app/{src/{lib,cache_jobs}.rs,tests/media_proxies.rs}`, `tests/cpp/test_backends.cpp`, `tools/generate_test_media.ps1`.
   - What I thought: Kept content identity (`MediaFingerprint`: size, optional mtime, SHA-256 of `[size, first <= 1 MiB, last <= 1 MiB]`), `ProxyMode` (`Off` vs `PreferProxies`), `resolve_decode_source`, `relink_moved_originals`, `.uthumb`/`.peak` disk formats + LRU pruning, `RenderCacheKey`, and `MemoryRenderCache` pure-Rust in `umbra-core::cache` (`#[serde(default)]` on new project fields so existing `.umbra` scenes stay 100% compatible). Built `umbra::media::transcode_proxy` cleanly in C++20 (`libswscale` `SWS_AREA` box downscale + `prores_ks` profile `0` `apco` `yuv422p10le`, preserving colour tags, timecode, and `pcm_s24le` audio via atomic `.tmp.mov -> .mov` rename) and fixed an `avcodec_alloc_context3(v_enc)` subtlety (`avcodec_alloc_context3` pre-populates `ctx->codec`, so tracking explicit `opened_during_probe` avoids skipping encoder configuration). Ran proxy transcode, Rec.709 thumbnail rendering, and stereo `pcm_s24le` peak envelope extraction on the dedicated `"T6-io"` thread, verifying moved+renamed originals relink and reuse `<cache>/proxies/<sha256>.mov`, Deliver stays on originals, and decoded 10->8-bit proxy frames match half-res box-downscaled frames within `max_8bit_diff <= 2` (`<= 2` luma and `<= 1` chroma across tested frames, mean `0.16..0.31`).
+- [x] M2-07 Encode and mux (`MediaWriter`, MP4/MOV/MKV/MXF, H.264/HEVC/AV1/ProRes/DNxHR/FFV1, HDR metadata)
+  - Changed: `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER,STATUS}.md`, `TASKS.md`, `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/{media_io,media_writer}.cpp}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-app/{src/main.rs,tests/media_encode.rs}`, `tests/cpp/test_backends.cpp`.
+  - What I thought: Built streaming `umbra::media::MediaWriter` (`cpp/media_io/src/media_writer.cpp`) staging into `<output>.part` with atomic rename on `finish()` (`EMAD` §6.5) and clean `Status::Unsupported`/`InvalidArgument` enforcement (MP4 rejects PCM/FLAC/Opus/ProRes/DNxHR/FFV1; MXF OP1a requires DNxHR + PCM; HEVC refuses software fallback in v1; missing hardware encoders fail explicitly with zero partial files). Extended `MediaInfo`/`ProbeResult`/`--probe` JSON with `profile_fourcc` (`apco`..`ap4x`, `hvc1`) and SMPTE ST 2086 + MaxCLL/MaxFALL HDR probe fields (extracting container side data or PQ frame SEI) without breaking existing `media_probe` contracts. Used `avcodec_get_supported_config` (avoiding FFmpeg 9.1 `pix_fmts`/`sample_fmts` deprecation warnings under `/WX`), `AVAudioFifo` for uniform framing across `aac`, `pcm_s16le`, `pcm_s24le`, `flac`, and `libopus`, and cleared default `bit_rate` for `libsvtav1` CRF `--rc 0` mode. Verified all 6 ProRes profiles (`apco`..`ap4x`), all 5 DNxHR profiles (`DNXHR LB`..`444`), MXF OP1a DNxHR HQX, MP4 H.264 NVENC/OpenH264, MP4 HEVC NVENC 10-bit PQ HDR10 (`1000` nits ST 2086 + `1000/400` CLL), MP4 AV1 NVENC/SVT-AV1, MKV FFV1+FLAC, and MKV H.264+Opus (`48` `testsrc2` frames each) plus compiled-out `Status::Unsupported`.
 
 ## 2. What failed
 
@@ -95,6 +98,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 * M2-04: `shaders/color/yuv_to_rgb.wgsl`, extended `csc.wgsl` (`sRGB`/`BT.1886`/`PQ`/`HLG` decode/encode), `umbra-color::ycbcr` CPU oracle, `umbra-gpu::upload` 256-byte staging + `RenderGraph` `PoolSampledTexture`, `umbra-app::media_color`, `VG-MED-003` goldens (`tests/golden/expected/vg_med_003_*.png`), `bt709_444_10bit.mov` + `bt2020_pq_10bit.mov` test fixtures, and `crates/umbra-app/tests/media_yuv_to_rgb.rs`
 * M2-05: `rubato 5.1.0` (`MIT`) enabled in `umbra-audio`, `umbra::media::AudioReader` (`cpp/media_io/src/audio_reader.cpp`) + `AudioInfo`/`DecodedAudioBlock` FFI, `umbra-audio::{resample::SincResampler, cache::AudioReadAheadCache}`, `sine_44k1_f32.wav` fixture (`aevalsrc -> pcm_f32le`), and `crates/umbra-app/tests/media_audio.rs`
 * M2-06: `sha2 0.10` (`MIT OR Apache-2.0`) enabled in `umbra-core`, `assets/proxies.toml`, `umbra-core::{cache, project::{MediaFingerprint, ProxyMode}}`, `umbra::media::transcode_proxy` (`cpp/media_io/src/proxy_writer.cpp`), `umbra-app::cache_jobs::T6IoWorker`, `proxy_smooth_hd.mov` fixture, and `crates/umbra-app/tests/media_proxies.rs`
+* M2-07: `MediaInfo::{profile_fourcc, has_mastering_display, hdr_*}`, `umbra::media::MediaWriter` (`cpp/media_io/src/media_writer.cpp`) + `umbra_ffi::{MediaWriter, EncodeJobSpec, ContainerFormat, VideoEncodeCodec, AudioEncodeCodec, HdrMetadataSpec}`, and `crates/umbra-app/tests/media_encode.rs`
 
 ## 4. Where the build is
 
@@ -118,7 +122,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
 | `M1` | 13 / 13 | Pass on local matrix (AMD pending hardware) | M1-07, M1-09..M1-13: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
-| `M2` | 6 / 14 | In progress | `M2-04` (`VG-MED-003`): NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
+| `M2` | 7 / 14 | In progress | `M2-04` (`VG-MED-003`): NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
 | M3 | 0 / 16 | Not started | - |
 | M4 | 0 / 14 | Not started | - |
 | M5 | 0 / 9 | Not started | - |
@@ -129,4 +133,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M2-07 Encode and mux through M2-14
+* M2-08 Image sequences (PNG 8/16-bit + OpenEXR half/float) through M2-14

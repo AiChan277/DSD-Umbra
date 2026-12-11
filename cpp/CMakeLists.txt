@@ -14,6 +14,7 @@ endif()
 add_library(umbra_media_io STATIC
   media_io/src/media_io.cpp
   media_io/src/audio_reader.cpp
+  media_io/src/media_writer.cpp
   media_io/src/proxy_writer.cpp
   media_io/src/video_reader.cpp)
 target_include_directories(umbra_media_io PUBLIC

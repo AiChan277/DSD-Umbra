@@ -29,6 +29,7 @@ mod bridge {
         vfr: bool,
         codec: String,
         profile: String,
+        profile_fourcc: String,
         pixel_format: String,
         bit_depth: u8,
         audio_channels: u16,
@@ -38,6 +39,11 @@ mod bridge {
         color_primaries: String,
         color_transfer: String,
         color_matrix: String,
+        has_mastering_display: bool,
+        hdr_max_luminance: f64,
+        hdr_min_luminance: f64,
+        hdr_max_cll: u32,
+        hdr_max_fall: u32,
         start_timecode: String,
         start_timecode_frame: i64,
     }
@@ -155,6 +161,63 @@ mod bridge {
         notice: String,
     }
 
+    #[derive(Debug, Clone, Default)]
+    struct FfiEncodeJobSpec {
+        output_path: String,
+        container: u8,
+        width: u32,
+        height: u32,
+        fps_num: i64,
+        fps_den: i64,
+        video_codec: u8,
+        video_profile: String,
+        forced_encoder_name: String,
+        hw_preference: u8,
+        allow_sw_fallback: bool,
+        bit_depth: u8,
+        bitrate_kbps: u32,
+        quality_crf: u32,
+        gop_size: u32,
+        color_range: String,
+        color_primaries: String,
+        color_transfer: String,
+        color_matrix: String,
+        start_timecode: String,
+        hdr_has_mastering_display: bool,
+        hdr_primaries_xy: [f64; 6],
+        hdr_white_point_xy: [f64; 2],
+        hdr_max_luminance: f64,
+        hdr_min_luminance: f64,
+        hdr_max_cll: u32,
+        hdr_max_fall: u32,
+        audio_codec: u8,
+        audio_sample_rate: u32,
+        audio_channels: u16,
+        audio_bitrate_kbps: u32,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiEncodeStatus {
+        status: i32,
+        message: String,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiEncodeSummary {
+        status: i32,
+        message: String,
+        output_path: String,
+        frames_encoded: i64,
+        audio_samples_encoded: u64,
+        video_encoder: String,
+        audio_encoder: String,
+        profile: String,
+        profile_fourcc: String,
+        pixel_format: String,
+        used_hardware: bool,
+        notice: String,
+    }
+
     #[derive(Debug, Clone)]
     struct ColorBackendInfo {
         ocio_enabled: bool,
@@ -211,6 +274,7 @@ mod bridge {
         type PooledMediaReaderHandle;
         type MediaReaderPoolHandle;
         type AudioReaderHandle;
+        type MediaWriterHandle;
 
         fn media_backend_info() -> MediaBackendInfo;
         fn probe_media(path: &str) -> ProbeResult;
@@ -267,6 +331,27 @@ mod bridge {
         ) -> DecodedAudioBlock;
         fn info(self: &AudioReaderHandle) -> AudioInfo;
         fn transcode_proxy(options: &ProxyTranscodeOptions) -> ProxyTranscodeResult;
+        fn open_media_writer(
+            spec: &FfiEncodeJobSpec,
+            out_status: &mut i32,
+            out_message: &mut String,
+        ) -> UniquePtr<MediaWriterHandle>;
+        fn write_video_frame(
+            self: Pin<&mut MediaWriterHandle>,
+            width: u32,
+            height: u32,
+            pixel_format: &str,
+            planes: &[FramePlane],
+            data: &[u8],
+        ) -> FfiEncodeStatus;
+        fn write_audio_planar_f32(
+            self: Pin<&mut MediaWriterHandle>,
+            sample_rate: u32,
+            channels: u16,
+            frames: u32,
+            planar_data: &[f32],
+        ) -> FfiEncodeStatus;
+        fn finish(self: Pin<&mut MediaWriterHandle>) -> FfiEncodeSummary;
         fn color_backend_info() -> ColorBackendInfo;
         fn model3d_backend_info() -> Model3dBackendInfo;
         fn parse_cube_lut(text: &str) -> Result<UniquePtr<CubeLutHandle>>;
@@ -297,8 +382,9 @@ mod bridge {
 
 pub use bridge::{
     AudioInfo, ColorBackendInfo, DecodedAudioBlock, DecodedVideoFrame, DxgiAdapterMemoryInfo,
-    DxgiMemorySegment, FramePlane, MediaBackendInfo, MediaPoolStats, MediaReaderStats,
-    Model3dBackendInfo, ProbeResult, ProxyTranscodeOptions, ProxyTranscodeResult, Rgb,
+    DxgiMemorySegment, FfiEncodeSummary, FramePlane, MediaBackendInfo, MediaPoolStats,
+    MediaReaderStats, Model3dBackendInfo, ProbeResult, ProxyTranscodeOptions, ProxyTranscodeResult,
+    Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -627,6 +713,7 @@ fn empty_probe_result() -> ProbeResult {
         vfr: false,
         codec: String::new(),
         profile: String::new(),
+        profile_fourcc: String::new(),
         pixel_format: String::new(),
         bit_depth: 0,
         audio_channels: 0,
@@ -636,6 +723,11 @@ fn empty_probe_result() -> ProbeResult {
         color_primaries: String::new(),
         color_transfer: String::new(),
         color_matrix: String::new(),
+        has_mastering_display: false,
+        hdr_max_luminance: 0.0,
+        hdr_min_luminance: 0.0,
+        hdr_max_cll: 0,
+        hdr_max_fall: 0,
         start_timecode: String::new(),
         start_timecode_frame: 0,
     }
@@ -908,5 +1000,253 @@ pub fn transcode_proxy(
     match Status::from_i32(res.status) {
         Status::Ok => Ok(res),
         status => Err(FfiError::Native { status, message: res.message }),
+    }
+}
+
+/// Output container format (`SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §6.3, M2-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ContainerFormat {
+    Mp4 = 0,
+    #[default]
+    Mov = 1,
+    Mkv = 2,
+    Mxf = 3,
+}
+
+/// Output video codec selector (`SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §6.3, M2-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum VideoEncodeCodec {
+    H264 = 0,
+    Hevc = 1,
+    Av1 = 2,
+    #[default]
+    ProRes = 3,
+    Dnxhr = 4,
+    Ffv1 = 5,
+}
+
+/// Output audio codec selector (`SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §6.3, M2-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum AudioEncodeCodec {
+    #[default]
+    None = 0,
+    Aac = 1,
+    Pcm16 = 2,
+    Pcm24 = 3,
+    Flac = 4,
+    Opus = 5,
+}
+
+/// Encoder hardware vs software fallback preference (`HR-13`, `EMAD` §6.3/§7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum EncoderHwPreference {
+    #[default]
+    AutoHardwareFirst = 0,
+    RequireHardware = 1,
+    SoftwareOnly = 2,
+}
+
+/// SMPTE ST 2086 mastering display + CTA-861.3 MaxCLL/MaxFALL HDR metadata (`EMAD` §6.3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HdrMetadataSpec {
+    pub has_mastering_display: bool,
+    pub display_primaries_xy: [f64; 6],
+    pub white_point_xy: [f64; 2],
+    pub max_luminance: f64,
+    pub min_luminance: f64,
+    pub max_cll: u32,
+    pub max_fall: u32,
+}
+
+impl Default for HdrMetadataSpec {
+    fn default() -> Self {
+        Self {
+            has_mastering_display: false,
+            display_primaries_xy: [0.708, 0.292, 0.170, 0.797, 0.131, 0.046],
+            white_point_xy: [0.3127, 0.3290],
+            max_luminance: 1000.0,
+            min_luminance: 0.0001,
+            max_cll: 0,
+            max_fall: 0,
+        }
+    }
+}
+
+/// Specification passed to [`MediaWriter::open`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct EncodeJobSpec {
+    pub output_path: String,
+    pub container: ContainerFormat,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: i64,
+    pub fps_den: i64,
+    pub video_codec: VideoEncodeCodec,
+    pub video_profile: String,
+    pub forced_encoder_name: String,
+    pub hw_preference: EncoderHwPreference,
+    pub allow_sw_fallback: bool,
+    pub bit_depth: u8,
+    pub bitrate_kbps: u32,
+    pub quality_crf: u32,
+    pub gop_size: u32,
+    pub color_range: String,
+    pub color_primaries: String,
+    pub color_transfer: String,
+    pub color_matrix: String,
+    pub start_timecode: String,
+    pub hdr: HdrMetadataSpec,
+    pub audio_codec: AudioEncodeCodec,
+    pub audio_sample_rate: u32,
+    pub audio_channels: u16,
+    pub audio_bitrate_kbps: u32,
+}
+
+impl Default for EncodeJobSpec {
+    fn default() -> Self {
+        Self {
+            output_path: String::new(),
+            container: ContainerFormat::Mov,
+            width: 1920,
+            height: 1080,
+            fps_num: 24,
+            fps_den: 1,
+            video_codec: VideoEncodeCodec::ProRes,
+            video_profile: String::new(),
+            forced_encoder_name: String::new(),
+            hw_preference: EncoderHwPreference::AutoHardwareFirst,
+            allow_sw_fallback: true,
+            bit_depth: 10,
+            bitrate_kbps: 0,
+            quality_crf: 0,
+            gop_size: 24,
+            color_range: "tv".to_owned(),
+            color_primaries: "bt709".to_owned(),
+            color_transfer: "bt709".to_owned(),
+            color_matrix: "bt709".to_owned(),
+            start_timecode: String::new(),
+            hdr: HdrMetadataSpec::default(),
+            audio_codec: AudioEncodeCodec::None,
+            audio_sample_rate: 48_000,
+            audio_channels: 2,
+            audio_bitrate_kbps: 0,
+        }
+    }
+}
+
+/// Safe streaming encoder + muxer handle (`cpp/media_io/src/media_writer.cpp`, M2-07).
+pub struct MediaWriter(cxx::UniquePtr<bridge::MediaWriterHandle>);
+
+impl std::fmt::Debug for MediaWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaWriter").finish_non_exhaustive()
+    }
+}
+
+impl MediaWriter {
+    /// Open an encode & mux session staging writes to `<output>.part`.
+    pub fn open(spec: &EncodeJobSpec) -> Result<Self, FfiError> {
+        let ffi_spec = bridge::FfiEncodeJobSpec {
+            output_path: spec.output_path.clone(),
+            container: spec.container as u8,
+            width: spec.width,
+            height: spec.height,
+            fps_num: spec.fps_num,
+            fps_den: spec.fps_den,
+            video_codec: spec.video_codec as u8,
+            video_profile: spec.video_profile.clone(),
+            forced_encoder_name: spec.forced_encoder_name.clone(),
+            hw_preference: spec.hw_preference as u8,
+            allow_sw_fallback: spec.allow_sw_fallback,
+            bit_depth: spec.bit_depth,
+            bitrate_kbps: spec.bitrate_kbps,
+            quality_crf: spec.quality_crf,
+            gop_size: spec.gop_size,
+            color_range: spec.color_range.clone(),
+            color_primaries: spec.color_primaries.clone(),
+            color_transfer: spec.color_transfer.clone(),
+            color_matrix: spec.color_matrix.clone(),
+            start_timecode: spec.start_timecode.clone(),
+            hdr_has_mastering_display: spec.hdr.has_mastering_display,
+            hdr_primaries_xy: spec.hdr.display_primaries_xy,
+            hdr_white_point_xy: spec.hdr.white_point_xy,
+            hdr_max_luminance: spec.hdr.max_luminance,
+            hdr_min_luminance: spec.hdr.min_luminance,
+            hdr_max_cll: spec.hdr.max_cll,
+            hdr_max_fall: spec.hdr.max_fall,
+            audio_codec: spec.audio_codec as u8,
+            audio_sample_rate: spec.audio_sample_rate,
+            audio_channels: spec.audio_channels,
+            audio_bitrate_kbps: spec.audio_bitrate_kbps,
+        };
+        let mut status = 0i32;
+        let mut message = String::new();
+        let ptr = bridge::open_media_writer(&ffi_spec, &mut status, &mut message);
+        if ptr.is_null() {
+            return Err(FfiError::Native { status: Status::from_i32(status), message });
+        }
+        Ok(Self(ptr))
+    }
+
+    /// Encode one video frame from planar buffers (compatible with [`DecodedVideoFrame`]).
+    pub fn write_video_frame(
+        &mut self,
+        width: u32,
+        height: u32,
+        pixel_format: &str,
+        planes: &[FramePlane],
+        data: &[u8],
+    ) -> Result<(), FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaWriter".to_owned(),
+            });
+        };
+        let r = pin.write_video_frame(width, height, pixel_format, planes, data);
+        match Status::from_i32(r.status) {
+            Status::Ok => Ok(()),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
+    }
+
+    /// Push planar `f32` audio samples (`ch * frames + sample`) into the muxer.
+    pub fn write_audio_planar_f32(
+        &mut self,
+        sample_rate: u32,
+        channels: u16,
+        frames: u32,
+        planar_data: &[f32],
+    ) -> Result<(), FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaWriter".to_owned(),
+            });
+        };
+        let r = pin.write_audio_planar_f32(sample_rate, channels, frames, planar_data);
+        match Status::from_i32(r.status) {
+            Status::Ok => Ok(()),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
+    }
+
+    /// Flush encoders, write container trailer, and rename `.part` -> final destination.
+    pub fn finish(mut self) -> Result<FfiEncodeSummary, FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaWriter".to_owned(),
+            });
+        };
+        let summary = pin.finish();
+        match Status::from_i32(summary.status) {
+            Status::Ok => Ok(summary),
+            status => Err(FfiError::Native { status, message: summary.message }),
+        }
     }
 }
