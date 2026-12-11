@@ -81,7 +81,7 @@ pub mod pq {
     }
     #[must_use]
     pub fn decode(e: f64) -> f64 {
-        let ep = e.max(0.0).powf(1.0 / M2);
+        let ep = e.clamp(0.0, 1.0).powf(1.0 / M2);
         ((ep - C1).max(0.0) / (C2 - C3 * ep)).powf(1.0 / M1)
     }
 }
@@ -99,7 +99,12 @@ pub mod hlg {
     }
     #[must_use]
     pub fn decode(v: f64) -> f64 {
-        if v <= 0.5 { v * v / 3.0 } else { (((v - C) / A).exp() + B) / 12.0 }
+        if v <= 0.5 {
+            let c = v.max(0.0);
+            c * c / 3.0
+        } else {
+            (((v - C) / A).exp() + B) / 12.0
+        }
     }
 }
 

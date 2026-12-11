@@ -514,10 +514,30 @@ records `Decode: hardware (<backend>)` or `Decode: software (<reason>)` in `Read
 
 ### 7.3 Upload and colour (M2-04)
 
-Planes are written into mapped wgpu staging buffers (row pitch 256), uploaded, and converted by
-`yuv_to_rgb.wgsl` to `Rgba32Float` using the matrix (BT.601, BT.709, BT.2020 NCL), range (video
-16..235 / full) and chroma siting from the stream (overridable per clip). 4:2:0 and 4:2:2 chroma is
-upsampled with a 4-tap filter respecting siting.
+Planes are written into mapped wgpu staging buffers (`COPY_BYTES_PER_ROW_ALIGNMENT = 256` bytes
+row pitch), copied to pooled GPU textures (`R8Unorm`, `Rg8Unorm`, `R16Unorm`, `Rg16Unorm`, or
+`Rgba8Unorm`/`Rgba16Unorm` for packed RGB expanded 3->4 into staging), and converted by
+`shaders/color/yuv_to_rgb.wgsl` to signal-encoded `Rgba32Float` in one render graph submit
+before an analytic `shaders/color/csc.wgsl` pass converts signal `R'G'B'` into the project
+working space (`UmbraManaged`: UWG linear; `AcesCct`: ACES AP1 linear; `Unmanaged`:
+display-referred passthrough):
+
+* **Matrices (`YuvMatrix`)**: BT.601 (`Kr = 0.299`, `Kg = 0.587`, `Kb = 0.114` for `smpte170m` /
+  `bt470bg` or unspecified `< 720p`), BT.709 (`Kr = 0.2126`, `Kg = 0.7152`, `Kb = 0.0722`), BT.2020
+  NCL (`Kr = 0.2627`, `Kg = 0.6780`, `Kb = 0.0593`), and Identity RGB (`gbrp` planar or packed
+  RGBA).
+* **Bit depths and ranges (`ColorRange`)**: 8-bit, 10-bit LSB (`yuv420p10le`, `yuv422p10le`,
+  `yuv444p10le`), 10-bit MSB (`p010le`, `p210le`), 12-bit and 16-bit planar/semi-planar. Video range
+  maps luma `[16, 235] << (b - 8)` and chroma `[16, 240] << (b - 8)` (centred at `128 << (b - 8)`);
+  full range maps luma `[0, 2^b - 1]` and chroma `(c - 2^(b - 1)) / (2^b - 1)`.
+* **Chroma siting (`ChromaSiting`) and 4-tap upsampling**: `4:4:4` samples `1:1`; `4:2:2` runs 1D
+  4-tap horizontal Catmull-Rom (`a = -0.5`, midpoint `[-1, 9, 9, -1]/16`, co-sited identity);
+  `4:2:0` runs separable 4x4 Catmull-Rom with chroma coordinate `(cx, cy) = (x * step.x + origin.x,
+  y * step.y + origin.y)` matching `left`, `center`, `topleft`, `top`, `bottomleft`, `bottom`.
+* **Analytic input CSC (`csc.wgsl`)**: decodes `bt709`/`bt1886` (pure `2.4` EOTF per
+  `SPEC_COLOR_PAGE` §3.3), `sRGB` (`iec61966-2-1`), `PQ` (`smpte2084`, `1.0` scene-linear = `100`
+  nits), `HLG` (`arib-std-b67`), Umbra Intermediate, or ACEScct and applies the Bradford-adapted
+  primaries 3x3 to the timeline working space (`VG-MED-003`, relative error `<= 1e-4`).
 
 ### 7.4 Audio (M2-05)
 

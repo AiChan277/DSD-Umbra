@@ -19,6 +19,10 @@ pub const D60_ACES: [f64; 2] = [0.32168, 0.33767];
 
 pub const REC709: Primaries =
     Primaries { r: [0.640, 0.330], g: [0.300, 0.600], b: [0.150, 0.060], w: D65 };
+pub const SMPTE_170M: Primaries =
+    Primaries { r: [0.630, 0.340], g: [0.310, 0.595], b: [0.155, 0.070], w: D65 };
+pub const BT470_BG: Primaries =
+    Primaries { r: [0.640, 0.330], g: [0.290, 0.600], b: [0.150, 0.060], w: D65 };
 pub const P3_D65: Primaries =
     Primaries { r: [0.680, 0.320], g: [0.265, 0.690], b: [0.150, 0.060], w: D65 };
 pub const REC2020: Primaries =

@@ -150,7 +150,8 @@ decode(y) = (y - B) / A               if y <= Y_BRK,   else 2^(y * 17.52 - 9.72)
 **sRGB** (IEC 61966-2-1 piecewise), **BT.1886** (pure 2.4 power, Lw = 1, Lb = 0, as Resolve's
 "Gamma 2.4"), **PQ** (SMPTE ST 2084, m1 = 2610/16384, m2 = 2523/4096 x 128, c1 = 3424/4096,
 c2 = 2413/4096 x 32, c3 = 2392/4096 x 32; 1.0 = 10 000 nits, scene-linear 1.0 maps to 100 nits by
-default), **HLG** (ITU-R BT.2100, a = 0.17883277, b = 0.28466892, c = 0.55991073).
+default; inverse EOTF clamps the signal domain to `[0, 1]` to guard the ST 2084 asymptote against
+chroma upsampling overshoot), **HLG** (ITU-R BT.2100, a = 0.17883277, b = 0.28466892, c = 0.55991073).
 
 Camera log curves (ARRI LogC3/LogC4, Sony S-Log3, Canon Log 2/3, Panasonic V-Log, RED Log3G10,
 Blackmagic Film Gen 5, Fujifilm F-Log/F-Log2, Nikon N-Log, DJI D-Log) come from the OCIO config

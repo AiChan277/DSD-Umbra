@@ -43,8 +43,21 @@ impl ImageDesc {
 #[derive(Debug, Clone)]
 pub enum BindingResourceDesc {
     SampledTexture(VirtualImageId),
+    /// Pooled non-virtual input texture (e.g. staged media plane uploaded prior to passes).
+    PoolSampledTexture(TextureHandle),
     StorageWriteTexture(VirtualImageId),
     Uniform(Vec<u8>),
+}
+
+/// Buffer-to-texture staging copy scheduled before compute passes on the frame's `CommandEncoder`.
+#[derive(Debug)]
+pub struct BufferToTextureUpload {
+    pub buffer: wgpu::Buffer,
+    pub bytes_per_row: u32,
+    pub rows_per_image: u32,
+    pub dst: TextureHandle,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Binding entry inside a compute pass.
@@ -81,6 +94,7 @@ pub struct CompiledGraph {
 pub struct RenderGraph {
     images: Vec<ImageDesc>,
     passes: Vec<ComputePassDesc>,
+    uploads: Vec<BufferToTextureUpload>,
 }
 
 impl RenderGraph {
@@ -108,6 +122,11 @@ impl RenderGraph {
         Ok(id)
     }
 
+    /// Enqueue a 256-byte-aligned staging buffer upload onto the frame's `CommandEncoder`.
+    pub fn add_texture_upload(&mut self, upload: BufferToTextureUpload) {
+        self.uploads.push(upload);
+    }
+
     /// Add a compute pass to the graph.
     pub fn add_compute_pass(&mut self, pass: ComputePassDesc) -> Result<usize, GpuError> {
         if pass.dispatch.contains(&0) {
@@ -127,6 +146,7 @@ impl RenderGraph {
                         )));
                     }
                 }
+                BindingResourceDesc::PoolSampledTexture(_) => {}
                 BindingResourceDesc::Uniform(ref data) => {
                     if data.is_empty() {
                         return Err(GpuError::InvalidGraph(format!(
@@ -175,7 +195,8 @@ impl RenderGraph {
                         writer_of[id.0] = Some(pass_idx);
                         writes.push(id);
                     }
-                    BindingResourceDesc::Uniform(_) => {}
+                    BindingResourceDesc::Uniform(_)
+                    | BindingResourceDesc::PoolSampledTexture(_) => {}
                 }
             }
             for w in writes {
@@ -284,7 +305,8 @@ impl RenderGraph {
                             None => (prod_topo, topo_idx),
                         });
                     }
-                    BindingResourceDesc::Uniform(_) => {}
+                    BindingResourceDesc::Uniform(_)
+                    | BindingResourceDesc::PoolSampledTexture(_) => {}
                 }
             }
         }
@@ -443,6 +465,31 @@ impl RenderGraph {
             label: Some("umbra-render-graph"),
         });
 
+        for u in &self.uploads {
+            let dst_tex = pool.get(u.dst).ok_or_else(|| {
+                GpuError::InvalidGraph(
+                    "missing destination texture handle for staging upload".to_owned(),
+                )
+            })?;
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &u.buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(u.bytes_per_row),
+                        rows_per_image: Some(u.rows_per_image),
+                    },
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &dst_tex.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d { width: u.width, height: u.height, depth_or_array_layers: 1 },
+            );
+        }
+
         for (topo_idx, &pass_idx) in compiled.order.iter().enumerate() {
             let pass = &self.passes[pass_idx];
             let layout_key = build_pipeline_layout_key(&pass.bindings)?;
@@ -474,6 +521,14 @@ impl RenderGraph {
                             let tex = pool.get(h).ok_or_else(|| {
                                 GpuError::InvalidGraph(
                                     "released physical handle in graph".to_owned(),
+                                )
+                            })?;
+                            wgpu::BindingResource::TextureView(&tex.view)
+                        }
+                        BindingResourceDesc::PoolSampledTexture(h) => {
+                            let tex = pool.get(*h).ok_or_else(|| {
+                                GpuError::InvalidGraph(
+                                    "missing or released pooled texture handle in graph".to_owned(),
                                 )
                             })?;
                             wgpu::BindingResource::TextureView(&tex.view)
@@ -671,7 +726,9 @@ fn build_pipeline_layout_key(bindings: &[PassBindingDesc]) -> Result<PipelineLay
     let mut groups: BTreeMap<u32, BindGroupLayoutKey> = BTreeMap::new();
     for b in bindings {
         let kind = match b.resource {
-            BindingResourceDesc::SampledTexture(_) => BindingKind::SampledTexture2d,
+            BindingResourceDesc::SampledTexture(_) | BindingResourceDesc::PoolSampledTexture(_) => {
+                BindingKind::SampledTexture2d
+            }
             BindingResourceDesc::StorageWriteTexture(_) => BindingKind::StorageWriteRgba32f,
             BindingResourceDesc::Uniform(_) => BindingKind::UniformBuffer,
         };

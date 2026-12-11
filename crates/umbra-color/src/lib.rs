@@ -9,11 +9,13 @@
 //! * [`gamut`] — primaries, RGB<->XYZ matrices derived from chromaticities, Bradford CAT.
 //! * [`primaries`] — Lift/Gamma/Gain/Offset, Contrast/Pivot, Saturation, Hue, Temp/Tint.
 //! * [`luma`] — luma coefficients and YCbCr conversions used by qualifiers and scopes.
+//! * [`ycbcr`] — planar Y'CbCr upsampling (4-tap Catmull-Rom + chroma siting) and input CSC.
 
 pub mod gamut;
 pub mod luma;
 pub mod primaries;
 pub mod transfer;
+pub mod ycbcr;
 
 /// Linear-light value of 18% grey — the pivot of every stop-based control.
 pub const MID_GREY: f32 = 0.18;

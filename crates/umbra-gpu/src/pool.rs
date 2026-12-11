@@ -38,6 +38,17 @@ impl TextureKey {
             usages: PIPELINE_TEXTURE_USAGES,
         }
     }
+
+    /// Planar/packed sampled media input texture key (`TEXTURE_BINDING | COPY_DST`, `ARCH §9.1`).
+    #[must_use]
+    pub const fn plane(width: u32, height: u32, format: wgpu::TextureFormat) -> Self {
+        Self {
+            width,
+            height,
+            format,
+            usages: wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST),
+        }
+    }
 }
 
 /// Physical GPU texture plus cached view held in [`TexturePool`].

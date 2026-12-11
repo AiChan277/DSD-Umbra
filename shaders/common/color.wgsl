@@ -36,11 +36,20 @@ fn srgb_encode(l: f32) -> f32 {
     return 1.055 * pow(l, 1.0 / 2.4) - 0.055;
 }
 
+fn srgb_decode(v: f32) -> f32 {
+    if (v <= 0.04045) { return v / 12.92; }
+    return pow((v + 0.055) / 1.055, 2.4);
+}
+
 fn bt1886_encode(l: f32) -> f32 {
     return pow(max(l, 0.0), 1.0 / 2.4);
 }
 
-// SMPTE ST 2084, input = cd/m^2 / 10000
+fn bt1886_decode(v: f32) -> f32 {
+    return pow(max(v, 0.0), 2.4);
+}
+
+// SMPTE ST 2084, input/output normalized 1.0 = 10000 cd/m^2
 fn pq_encode(y: f32) -> f32 {
     let m1 = 2610.0 / 16384.0;
     let m2 = 2523.0 / 4096.0 * 128.0;
@@ -49,6 +58,35 @@ fn pq_encode(y: f32) -> f32 {
     let c3 = 2392.0 / 4096.0 * 32.0;
     let yp = pow(max(y, 0.0), m1);
     return pow((c1 + c2 * yp) / (1.0 + c3 * yp), m2);
+}
+
+fn pq_decode(e: f32) -> f32 {
+    let m1 = 2610.0 / 16384.0;
+    let m2 = 2523.0 / 4096.0 * 128.0;
+    let c1 = 3424.0 / 4096.0;
+    let c2 = 2413.0 / 4096.0 * 32.0;
+    let c3 = 2392.0 / 4096.0 * 32.0;
+    let ep = pow(clamp(e, 0.0, 1.0), 1.0 / m2);
+    return pow(max(ep - c1, 0.0) / max(c2 - c3 * ep, 1e-7), 1.0 / m1);
+}
+
+// ITU-R BT.2100 HLG OETF/inverse OETF
+const HLG_A: f32 = 0.17883277;
+const HLG_B: f32 = 0.28466892;
+const HLG_C: f32 = 0.55991073;
+
+fn hlg_encode(e: f32) -> f32 {
+    let x = max(e, 0.0);
+    if (x <= 1.0 / 12.0) { return sqrt(3.0 * x); }
+    return HLG_A * log(12.0 * x - HLG_B) + HLG_C;
+}
+
+fn hlg_decode(v: f32) -> f32 {
+    if (v <= 0.5) {
+        let c = max(v, 0.0);
+        return c * c / 3.0;
+    }
+    return (exp((v - HLG_C) / HLG_A) + HLG_B) / 12.0;
 }
 
 fn sgn_pow(x: f32, p: f32) -> f32 {

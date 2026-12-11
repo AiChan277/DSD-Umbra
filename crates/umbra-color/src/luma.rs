@@ -8,6 +8,8 @@ pub struct LumaWeights {
     pub kb: f32,
 }
 
+/// ITU-R BT.601.
+pub const BT601: LumaWeights = LumaWeights { kr: 0.299, kg: 0.587, kb: 0.114 };
 /// ITU-R BT.709.
 pub const BT709: LumaWeights = LumaWeights { kr: 0.2126, kg: 0.7152, kb: 0.0722 };
 /// ITU-R BT.2020 / BT.2100 non-constant luminance.

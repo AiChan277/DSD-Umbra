@@ -10,6 +10,7 @@
 //! * [`shader_lib`] — WGSL `//!include` preprocessor and naga validation (gate VG-SHD-001).
 //! * [`user_fx`] — `// @param` annotation parser for hot-reload user effects (§12 of the Edit spec).
 //! * [`budget`] — RGBA32F texture memory accounting for the pool.
+//! * [`upload`] — 256-byte row-pitched staging buffer uploads for planar media (`ARCH §9.1`).
 
 pub mod budget;
 pub mod device;
@@ -18,6 +19,7 @@ pub mod graph;
 pub mod pool;
 pub mod shader_cache;
 pub mod shader_lib;
+pub mod upload;
 pub mod user_fx;
 
 pub use wgpu;

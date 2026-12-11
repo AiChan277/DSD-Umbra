@@ -178,4 +178,32 @@ if ($Force -or -not (Test-Path $av1Out)) {
     }
 }
 
+$prores444Out = Join-Path $OutDir 'bt709_444_10bit.mov'
+if ($Force -or -not (Test-Path $prores444Out)) {
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=1',
+        '-vf', $colorSetparams,
+        '-c:v', 'prores_ks', '-profile:v', '4', '-pix_fmt', 'yuv444p10le',
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+        '-movflags', '+write_colr',
+        '-timecode', '01:00:00:00',
+        $prores444Out
+    )
+}
+
+$bt2020Out = Join-Path $OutDir 'bt2020_pq_10bit.mov'
+if ($Force -or -not (Test-Path $bt2020Out)) {
+    $bt2020Filter = 'setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv'
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=1',
+        '-vf', $bt2020Filter,
+        '-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le',
+        '-chroma_sample_location', 'topleft',
+        '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-color_range', 'tv',
+        '-movflags', '+write_colr',
+        '-timecode', '01:00:00:00',
+        $bt2020Out
+    )
+}
+
 Write-Output "Generated M2 test media cleanly into $OutDir"
