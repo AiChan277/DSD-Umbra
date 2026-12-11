@@ -2,6 +2,7 @@
 //! Renders on the shared `umbra_gpu::device::GpuDevice` and supports native multi-viewport
 //! panel tear-off (`docs/ARCHITECTURE.md` §10, ADR-0002).
 
+use crate::hardware::{self, build_hardware_status_snapshot, collect_adapter_rows};
 use crate::render_gpu::ViewerGpuSession;
 use crate::scenes;
 use anyhow::Context as _;
@@ -16,9 +17,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use umbra_core::project::Project;
-use umbra_gpu::device::{GpuConfig, GpuDevice};
+use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher};
+use umbra_gpu::device::{AdapterSelector, GpuBackend, GpuConfig, GpuDevice};
+use umbra_gpu::error::GpuError;
 use umbra_gpu::wgpu;
 use umbra_ui::commands::{KeymapPresetId, default_user_overlay_path};
+use umbra_ui::hardware::HardwareBackendChoice;
 use umbra_ui::i18n::LocaleStrings;
 use umbra_ui::icons;
 use umbra_ui::pages::{Page, Panel};
@@ -47,6 +51,7 @@ pub struct GuiOptions {
     pub screenshot_dir: Option<PathBuf>,
     pub window_size: [u32; 2],
     pub physical_size: bool,
+    pub lose_device_after: Option<u32>,
 }
 
 impl Default for GuiOptions {
@@ -64,6 +69,7 @@ impl Default for GuiOptions {
             screenshot_dir: None,
             window_size: [1280, 720],
             physical_size: false,
+            lose_device_after: None,
         }
     }
 }
@@ -82,6 +88,9 @@ pub struct GuiSmokeReport {
     pub tear_off_os_windows: usize,
     pub redocked_os_windows: usize,
     pub shortcut_shift_6_page: Option<Page>,
+    pub device_loss_recoveries: u64,
+    pub budget_watcher_registered: bool,
+    pub post_loss_golden_ok: Option<bool>,
     pub idle_frames: usize,
     pub idle_p50_ms: f64,
     pub idle_p95_ms: f64,
@@ -98,6 +107,7 @@ enum SmokePhase {
     WaitTearOff(u32),
     WaitRedock(u32),
     WaitShortcutShift6(u32),
+    VerifyPostLossRecovery(u32),
     Finished,
 }
 
@@ -114,6 +124,8 @@ struct SmokeDriver {
     tear_off_os_windows: usize,
     redocked_os_windows: usize,
     shortcut_shift_6_page: Option<Page>,
+    expect_device_loss_recovery: bool,
+    post_loss_golden_ok: Option<bool>,
     pending_screenshot_page: Option<Page>,
     screenshot_dir: Option<PathBuf>,
     report: Option<GuiSmokeReport>,
@@ -121,7 +133,11 @@ struct SmokeDriver {
 }
 
 impl SmokeDriver {
-    fn new(loaded_preset: WorkspacePreset, screenshot_dir: Option<PathBuf>) -> Self {
+    fn new(
+        loaded_preset: WorkspacePreset,
+        screenshot_dir: Option<PathBuf>,
+        expect_device_loss_recovery: bool,
+    ) -> Self {
         Self {
             phase: SmokePhase::Warmup(0),
             loaded_preset,
@@ -134,6 +150,8 @@ impl SmokeDriver {
             tear_off_os_windows: 0,
             redocked_os_windows: 0,
             shortcut_shift_6_page: None,
+            expect_device_loss_recovery,
+            post_loss_golden_ok: None,
             pending_screenshot_page: None,
             screenshot_dir,
             report: None,
@@ -209,6 +227,10 @@ impl SmokeDriver {
                     io.add_key_event(Key::ModShift, false);
                 }
             }
+            SmokePhase::VerifyPostLossRecovery(_) => {
+                shell.set_page(Page::Color);
+                shell.viewer_mut().pick_center();
+            }
             SmokePhase::Finished => {}
         }
     }
@@ -218,6 +240,7 @@ impl SmokeDriver {
         shell: &mut UiShellState,
         platform: &WinitPlatform,
         gpu: &GpuDevice,
+        recovery_count: u64,
         frame_ms: f64,
     ) {
         let os_windows = platform.window_snapshots().map(|s| s.len()).unwrap_or(1);
@@ -348,11 +371,52 @@ impl SmokeDriver {
                 *f += 1;
                 if *f >= 2 && shell.active_page() == Page::Color {
                     self.shortcut_shift_6_page = Some(shell.active_page());
-                    self.phase = SmokePhase::Finished;
+                    if self.expect_device_loss_recovery {
+                        self.phase = SmokePhase::VerifyPostLossRecovery(0);
+                    } else {
+                        self.phase = SmokePhase::Finished;
+                    }
                 } else if *f >= 15 {
                     self.failure = Some(format!(
                         "Shift+6 shortcut did not switch to Color page (active_page={:?})",
                         shell.active_page()
+                    ));
+                    self.phase = SmokePhase::Finished;
+                }
+            }
+            SmokePhase::VerifyPostLossRecovery(f) => {
+                *f += 1;
+                if recovery_count >= 1
+                    && shell.viewer().notice.is_some()
+                    && let Some(picked) = shell.viewer().picked
+                {
+                    let mut golden_px = [125_u8, 125, 125, 255];
+                    let golden_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../tests/golden/expected/solid_grey_f0.png");
+                    if golden_path.is_file()
+                        && let Ok(img) = image::open(&golden_path)
+                    {
+                        let rgba = img.to_rgba8();
+                        golden_px = rgba.get_pixel(rgba.width() / 2, rgba.height() / 2).0;
+                    }
+                    let lin_ok = picked.scene_linear[..3].iter().all(|&v| (v - 0.18).abs() < 1e-4)
+                        && (picked.scene_linear[3] - 1.0).abs() < 1e-4;
+                    if lin_ok && picked.display_u8 == golden_px {
+                        self.post_loss_golden_ok = Some(true);
+                        self.phase = SmokePhase::Finished;
+                    } else if *f >= 30 {
+                        self.post_loss_golden_ok = Some(false);
+                        self.failure = Some(format!(
+                            "post-recovery viewer pick mismatch: scene={:?} disp={:?} golden={golden_px:?}",
+                            picked.scene_linear, picked.display_u8
+                        ));
+                        self.phase = SmokePhase::Finished;
+                    }
+                } else if *f >= 60 {
+                    self.post_loss_golden_ok = Some(false);
+                    self.failure = Some(format!(
+                        "device-loss recovery did not complete within 60 frames (recoveries={recovery_count}, notice={:?})",
+                        shell.viewer().notice
                     ));
                     self.phase = SmokePhase::Finished;
                 }
@@ -404,10 +468,28 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         scenes::build("solid_grey")?
     };
     let gpu = GpuDevice::new(&options.gpu_config)?;
-    let viewer_gpu = ViewerGpuSession::new(&gpu, shaders_dir);
+    let (dxgi_info, _, budgets) = hardware::query_adapter_memory(gpu.info());
+    let budget_watcher =
+        DxgiBudgetWatcher::open(gpu.info().vendor, gpu.info().device, &gpu.info().name);
+    let viewer_gpu = ViewerGpuSession::new(&gpu, shaders_dir, Some(budgets.render_graph_bytes));
 
     let preset_loaded = preset.clone();
     let mut shell = UiShellState::new(preset, theme.clone(), strings)?;
+    let adapters = collect_adapter_rows(GpuBackend::Auto);
+    shell.set_hardware_selection(
+        backend_to_ui(options.gpu_config.backend),
+        selector_to_ui(&options.gpu_config.selector),
+    );
+    shell.set_hardware_status(build_hardware_status_snapshot(hardware::HardwareStatusArgs {
+        gpu: &gpu,
+        dxgi: &dxgi_info,
+        adapters,
+        graph_budget_bytes: viewer_gpu.budget_bytes(),
+        watcher_registered: budget_watcher.is_registered(),
+        budget_change_events: 0,
+        recovery_count: 0,
+        last_notice: None,
+    }));
     shell
         .viewer_mut()
         .set_source_dimensions(project.settings.timeline_width, project.settings.timeline_height);
@@ -435,6 +517,13 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         options,
         assets_dir,
         gpu,
+        dxgi_info,
+        budget_watcher,
+        budget_change_events: 0,
+        recovery_count: 0,
+        rendered_frames: 0,
+        simulated_loss_done: false,
+        last_hw_notice: None,
         project,
         viewer_gpu,
         viewer_frame: 0,
@@ -446,8 +535,11 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         exit_error: None,
     };
     if app.options.smoke {
-        app.smoke_driver =
-            Some(SmokeDriver::new(preset_loaded, app.options.screenshot_dir.clone()));
+        app.smoke_driver = Some(SmokeDriver::new(
+            preset_loaded,
+            app.options.screenshot_dir.clone(),
+            app.options.lose_device_after.is_some(),
+        ));
     }
 
     event_loop.run_app(&mut app).context("winit event loop failed")?;
@@ -563,6 +655,13 @@ struct GuiRunner {
     options: GuiOptions,
     assets_dir: PathBuf,
     gpu: GpuDevice,
+    dxgi_info: DxgiAdapterMemoryInfo,
+    budget_watcher: DxgiBudgetWatcher,
+    budget_change_events: u64,
+    recovery_count: u64,
+    rendered_frames: u32,
+    simulated_loss_done: bool,
+    last_hw_notice: Option<String>,
     project: Project,
     viewer_gpu: ViewerGpuSession,
     viewer_frame: i64,
@@ -572,6 +671,33 @@ struct GuiRunner {
     smoke_idle_samples: Vec<f64>,
     smoke_driver: Option<SmokeDriver>,
     exit_error: Option<String>,
+}
+
+fn backend_to_ui(b: GpuBackend) -> HardwareBackendChoice {
+    match b {
+        GpuBackend::Auto => HardwareBackendChoice::Auto,
+        GpuBackend::Dx12 => HardwareBackendChoice::Dx12,
+        GpuBackend::Vulkan => HardwareBackendChoice::Vulkan,
+        GpuBackend::Metal => HardwareBackendChoice::Metal,
+    }
+}
+
+fn backend_from_ui(b: HardwareBackendChoice) -> GpuBackend {
+    match b {
+        HardwareBackendChoice::Auto => GpuBackend::Auto,
+        HardwareBackendChoice::Dx12 => GpuBackend::Dx12,
+        HardwareBackendChoice::Vulkan => GpuBackend::Vulkan,
+        HardwareBackendChoice::Metal => GpuBackend::Metal,
+    }
+}
+
+fn selector_to_ui(s: &AdapterSelector) -> String {
+    match s {
+        AdapterSelector::Auto => "auto".to_owned(),
+        AdapterSelector::Warp => "warp".to_owned(),
+        AdapterSelector::Index(i) => i.to_string(),
+        AdapterSelector::Name(n) => n.clone(),
+    }
 }
 
 fn resolve_shaders_near(assets_dir: &Path) -> anyhow::Result<PathBuf> {
@@ -599,50 +725,118 @@ fn resolve_shaders_near(assets_dir: &Path) -> anyhow::Result<PathBuf> {
 }
 
 impl GuiRunner {
-    fn init_runtime(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<LiveRuntime> {
-        let primary_pos = event_loop.primary_monitor().map(|m| m.position());
-        let monitors: Vec<MonitorBounds> = event_loop
-            .available_monitors()
-            .enumerate()
-            .map(|(i, m)| {
-                let scale = m.scale_factor().max(1.0);
-                let p = m.position();
-                let s = m.size();
-                MonitorBounds {
-                    index: i as u32,
-                    origin: [
-                        (f64::from(p.x) / scale).round() as i32,
-                        (f64::from(p.y) / scale).round() as i32,
-                    ],
-                    size: [
-                        (f64::from(s.width) / scale).round() as i32,
-                        (f64::from(s.height) / scale).round() as i32,
-                    ],
-                    is_primary: primary_pos.is_some_and(|pp| pp == p) || i == 0,
-                }
-            })
-            .collect();
-        if !monitors.is_empty() {
-            self.shell.set_monitors(monitors);
-        }
+    fn refresh_shell_hardware_status(&mut self) {
+        let adapters = collect_adapter_rows(GpuBackend::Auto);
+        self.shell.set_hardware_selection(
+            backend_to_ui(self.options.gpu_config.backend),
+            selector_to_ui(&self.options.gpu_config.selector),
+        );
+        self.shell.set_hardware_status(build_hardware_status_snapshot(
+            hardware::HardwareStatusArgs {
+                gpu: &self.gpu,
+                dxgi: &self.dxgi_info,
+                adapters,
+                graph_budget_bytes: self.viewer_gpu.budget_bytes(),
+                watcher_registered: self.budget_watcher.is_registered(),
+                budget_change_events: self.budget_change_events,
+                recovery_count: self.recovery_count,
+                last_notice: self.last_hw_notice.clone(),
+            },
+        ));
+    }
 
-        let mut attrs = WindowAttributes::default()
-            .with_title("DSD Umbra")
-            .with_decorations(!self.options.offscreen)
-            .with_visible(!self.options.offscreen);
-        attrs = if self.options.physical_size {
-            attrs.with_inner_size(PhysicalSize::new(
-                self.options.window_size[0],
-                self.options.window_size[1],
-            ))
+    fn rebuild_gpu_runtime(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        new_cfg: GpuConfig,
+        notice: String,
+        is_recovery: bool,
+    ) -> anyhow::Result<()> {
+        let window = self.runtime.take().map(|rt| {
+            let win = Arc::clone(&rt.window);
+            rt.shutdown();
+            win
+        });
+        let new_gpu = GpuDevice::new(&new_cfg)?;
+        let (dxgi_info, _, budgets) = hardware::query_adapter_memory(new_gpu.info());
+        let watcher = DxgiBudgetWatcher::open(
+            new_gpu.info().vendor,
+            new_gpu.info().device,
+            &new_gpu.info().name,
+        );
+        self.options.gpu_config = new_cfg;
+        self.gpu = new_gpu;
+        self.dxgi_info = dxgi_info;
+        self.budget_watcher = watcher;
+        self.viewer_gpu.rebuild(budgets.render_graph_bytes);
+        self.viewer_dirty = true;
+        if is_recovery {
+            self.recovery_count += 1;
+        }
+        self.last_hw_notice = Some(notice.clone());
+        self.shell.viewer_mut().set_notice(notice);
+        self.refresh_shell_hardware_status();
+        let rt = self.init_runtime_with_window(event_loop, window)?;
+        rt.window.request_redraw();
+        self.runtime = Some(rt);
+        Ok(())
+    }
+
+    fn init_runtime(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<LiveRuntime> {
+        self.init_runtime_with_window(event_loop, None)
+    }
+
+    fn init_runtime_with_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        existing_window: Option<Arc<Window>>,
+    ) -> anyhow::Result<LiveRuntime> {
+        let window = if let Some(win) = existing_window {
+            win
         } else {
-            attrs.with_inner_size(LogicalSize::new(
-                f64::from(self.options.window_size[0]),
-                f64::from(self.options.window_size[1]),
-            ))
+            let primary_pos = event_loop.primary_monitor().map(|m| m.position());
+            let monitors: Vec<MonitorBounds> = event_loop
+                .available_monitors()
+                .enumerate()
+                .map(|(i, m)| {
+                    let scale = m.scale_factor().max(1.0);
+                    let p = m.position();
+                    let s = m.size();
+                    MonitorBounds {
+                        index: i as u32,
+                        origin: [
+                            (f64::from(p.x) / scale).round() as i32,
+                            (f64::from(p.y) / scale).round() as i32,
+                        ],
+                        size: [
+                            (f64::from(s.width) / scale).round() as i32,
+                            (f64::from(s.height) / scale).round() as i32,
+                        ],
+                        is_primary: primary_pos.is_some_and(|pp| pp == p) || i == 0,
+                    }
+                })
+                .collect();
+            if !monitors.is_empty() {
+                self.shell.set_monitors(monitors);
+            }
+
+            let mut attrs = WindowAttributes::default()
+                .with_title("DSD Umbra")
+                .with_decorations(!self.options.offscreen)
+                .with_visible(!self.options.offscreen);
+            attrs = if self.options.physical_size {
+                attrs.with_inner_size(PhysicalSize::new(
+                    self.options.window_size[0],
+                    self.options.window_size[1],
+                ))
+            } else {
+                attrs.with_inner_size(LogicalSize::new(
+                    f64::from(self.options.window_size[0]),
+                    f64::from(self.options.window_size[1]),
+                ))
+            };
+            Arc::new(event_loop.create_window(attrs).context("failed to create main window")?)
         };
-        let window =
-            Arc::new(event_loop.create_window(attrs).context("failed to create main window")?);
         let phys = window.inner_size();
         let width = phys.width.max(1);
         let height = phys.height.max(1);
@@ -746,6 +940,45 @@ impl GuiRunner {
             return;
         }
 
+        if let Some(req) = self.shell.take_hardware_apply_request() {
+            let new_cfg = GpuConfig {
+                backend: backend_from_ui(req.backend),
+                selector: AdapterSelector::parse(&req.adapter_selector),
+            };
+            let msg =
+                format!("Switched GPU hardware ({} / {})", new_cfg.backend, req.adapter_selector);
+            if let Err(e) = self.rebuild_gpu_runtime(event_loop, new_cfg, msg, false) {
+                self.last_hw_notice = Some(format!("Hardware switch failed: {e}"));
+                self.shell.viewer_mut().set_notice(format!("Hardware switch failed: {e}"));
+                self.refresh_shell_hardware_status();
+            } else {
+                return;
+            }
+        }
+
+        if self.gpu.is_lost() {
+            let notice = format!(
+                "GPU device recovered after device loss ({})",
+                self.gpu.lost_reason().unwrap_or_else(|| "driver reset".to_owned())
+            );
+            tracing::warn!("{notice}");
+            let cfg = self.options.gpu_config.clone();
+            if let Err(e) = self.rebuild_gpu_runtime(event_loop, cfg, notice, true) {
+                self.exit_error = Some(format!("device-loss recovery failed: {e:#}"));
+                event_loop.exit();
+            }
+            return;
+        }
+
+        if let Some(updated) = self.budget_watcher.poll_changed() {
+            let os = hardware::dxgi_to_os_snapshot(&updated);
+            let budgets = self.gpu.budgets_with_os(os);
+            self.viewer_gpu.set_budget(budgets.render_graph_bytes);
+            self.dxgi_info = updated;
+            self.budget_change_events += 1;
+            self.refresh_shell_hardware_status();
+        }
+
         let working = self.shell.viewer().working_space;
         let output = self.shell.viewer().output_display;
         if self.viewer_dirty || self.shell.viewer().transform_dirty {
@@ -781,6 +1014,16 @@ impl GuiRunner {
                             }
                         }
                     }
+                }
+                Err(crate::render_ref::RenderError::Gpu(GpuError::DeviceLost(reason))) => {
+                    let notice = format!("GPU device recovered after device loss ({reason})");
+                    tracing::warn!("{notice}");
+                    let cfg = self.options.gpu_config.clone();
+                    if let Err(e) = self.rebuild_gpu_runtime(event_loop, cfg, notice, true) {
+                        self.exit_error = Some(format!("device-loss recovery failed: {e:#}"));
+                        event_loop.exit();
+                    }
+                    return;
                 }
                 Err(e) => {
                     self.exit_error = Some(format!("viewer render failed: {e}"));
@@ -931,7 +1174,19 @@ impl GuiRunner {
             let acquired = match rt.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(tex) => Some((tex, false)),
                 wgpu::CurrentSurfaceTexture::Suboptimal(tex) => Some((tex, true)),
-                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                wgpu::CurrentSurfaceTexture::Lost => {
+                    drop(main);
+                    let notice =
+                        "GPU swapchain/device lost; rebuilt pools, render graph, and viewer"
+                            .to_owned();
+                    let cfg = self.options.gpu_config.clone();
+                    if let Err(e) = self.rebuild_gpu_runtime(event_loop, cfg, notice, true) {
+                        self.exit_error = Some(format!("surface loss recovery failed: {e:#}"));
+                        event_loop.exit();
+                    }
+                    return;
+                }
+                wgpu::CurrentSurfaceTexture::Outdated => {
                     let sz = rt.window.inner_size();
                     if sz.width > 0 && sz.height > 0 {
                         rt.surface_config.width = sz.width;
@@ -1000,6 +1255,15 @@ impl GuiRunner {
         }
 
         let elapsed_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+        self.rendered_frames = self.rendered_frames.saturating_add(1);
+
+        if let Some(after) = self.options.lose_device_after
+            && !self.simulated_loss_done
+            && self.rendered_frames >= after
+        {
+            self.simulated_loss_done = true;
+            self.gpu.mark_lost(format!("simulated device loss after {after} frames"));
+        }
 
         if self.shell.quit_requested() {
             event_loop.exit();
@@ -1007,7 +1271,13 @@ impl GuiRunner {
         }
 
         if let Some(driver) = self.smoke_driver.as_mut() {
-            driver.post_frame(&mut self.shell, &rt.platform, &self.gpu, elapsed_ms);
+            driver.post_frame(
+                &mut self.shell,
+                &rt.platform,
+                &self.gpu,
+                self.recovery_count,
+                elapsed_ms,
+            );
             if let SmokePhase::IdleMeasure(ref samples) = driver.phase {
                 self.smoke_idle_samples = samples.clone();
             }
@@ -1035,6 +1305,9 @@ impl GuiRunner {
                         tear_off_os_windows: driver.tear_off_os_windows,
                         redocked_os_windows: driver.redocked_os_windows,
                         shortcut_shift_6_page: driver.shortcut_shift_6_page,
+                        device_loss_recoveries: self.recovery_count,
+                        budget_watcher_registered: self.budget_watcher.is_registered(),
+                        post_loss_golden_ok: driver.post_loss_golden_ok,
                         idle_frames: sorted.len(),
                         idle_p50_ms: p50,
                         idle_p95_ms: p95,

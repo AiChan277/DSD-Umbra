@@ -12,6 +12,7 @@
 //! `0` success · `1` error · `2` usage error · `3` feature not available yet (see docs/STATUS.md).
 
 mod gui;
+mod hardware;
 mod render_gpu;
 mod render_ref;
 mod scenes;
@@ -19,7 +20,22 @@ mod scenes;
 use clap::{Parser, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use umbra_gpu::device::{AdapterSelector, GpuBackend, GpuConfig};
+use umbra_gpu::device::{AdapterSelector, GpuBackend, GpuConfig, enumerate_adapters};
+use umbra_ui::hardware::format_bytes;
+
+/// Export hybrid-laptop discrete-GPU preference symbols (`GV-7`, M1-13).
+#[cfg(target_os = "windows")]
+#[used]
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static NvOptimusEnablement: u32 = 1;
+
+/// Export AMD Switchable Graphics high-performance preference (`GV-7`, M1-13).
+#[cfg(target_os = "windows")]
+#[used]
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static AmdPowerXpressRequestHighPerformance: i32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Backend {
@@ -93,6 +109,9 @@ struct Cli {
     /// Save PNG captures of each visited page during `--gui-smoke` (layout PAR).
     #[arg(long, value_name = "DIR")]
     screenshot_dir: Option<PathBuf>,
+    /// Simulate GPU device loss after N rendered frames to verify recovery (`GV-9`, M1-13).
+    #[arg(long, value_name = "FRAMES")]
+    debug_lose_device_after: Option<u32>,
 }
 
 const EXIT_UNSUPPORTED: u8 = 3;
@@ -175,7 +194,27 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
                 let gpu_cfg = build_gpu_config(&cli)?;
                 let mut renderer = render_gpu::GpuRenderer::new(&gpu_cfg, shaders_dir)?;
-                renderer.render_frame(&project, cli.frame)
+                tracing::debug!(
+                    adapter = %renderer.gpu().info().name,
+                    pool_budget_bytes = renderer.pool_budget_bytes(),
+                    "initialized headless GPU renderer"
+                );
+                if let Some(after) = cli.debug_lose_device_after {
+                    for _ in 0..after {
+                        let _ = renderer.render_frame(&project, cli.frame)?;
+                    }
+                    renderer
+                        .simulate_device_loss("simulated device loss (--debug-lose-device-after)");
+                }
+                let frame = renderer.render_frame(&project, cli.frame);
+                if frame.is_ok() && renderer.recovery_count() > 0 {
+                    println!(
+                        "device-loss: recovered={} after_frames={:?} next_frame=ok",
+                        renderer.recovery_count(),
+                        cli.debug_lose_device_after.unwrap_or(0)
+                    );
+                }
+                frame
             }
         };
         return match render_result {
@@ -220,6 +259,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         screenshot_dir: cli.screenshot_dir,
         window_size,
         physical_size,
+        lose_device_after: cli.debug_lose_device_after,
         ..Default::default()
     };
     if let Some(report) = gui::run_gui(options)? {
@@ -227,8 +267,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         let shift6 = report.shortcut_shift_6_page.map_or("none", |p| p.title());
         let ws_rt = if report.workspace_roundtrip { "ok" } else { "fail" };
         let v_pick = if report.viewer_pick_ok { "ok" } else { "fail" };
+        let post_loss = match report.post_loss_golden_ok {
+            Some(true) => "ok",
+            Some(false) => "fail",
+            None => "n/a",
+        };
         println!(
-            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) workspace_roundtrip={} viewer_pick={} ({}) monitors={} missing_monitor_fallback={} tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) workspace_roundtrip={} viewer_pick={} ({}) monitors={} missing_monitor_fallback={} tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} recoveries={} dxgi_watcher={} post_loss_golden={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
             report.adapter_name,
             report.backend,
             report.pages_visited.len(),
@@ -241,6 +286,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             report.tear_off_os_windows,
             report.redocked_os_windows,
             shift6,
+            report.device_loss_recoveries,
+            report.budget_watcher_registered,
+            post_loss,
             report.idle_frames,
             report.idle_p50_ms,
             report.idle_p95_ms,
@@ -281,6 +329,53 @@ fn print_info() {
     println!("pipeline format: {}", umbra_gpu::PIPELINE_FORMAT_NAME);
     let pages: Vec<&str> = umbra_ui::pages::Page::ALL.iter().map(|p| p.title()).collect();
     println!("pages: {}", pages.join(" | "));
+    let adapters = enumerate_adapters(GpuBackend::Auto);
+    println!("gpu adapters ({}):", adapters.len());
+    for a in &adapters {
+        let (dxgi, _, budgets) = hardware::query_adapter_memory(a);
+        let budget_str = if dxgi.found {
+            format!(
+                "local_budget={} local_usage={} dedicated={} shared={} non_local_budget={} graph_pool={} policy={}",
+                format_bytes(dxgi.local.budget_bytes),
+                format_bytes(dxgi.local.current_usage_bytes),
+                format_bytes(dxgi.dedicated_vram_bytes),
+                format_bytes(dxgi.shared_sys_bytes),
+                format_bytes(dxgi.non_local.budget_bytes),
+                format_bytes(budgets.render_graph_bytes),
+                if budgets.integrated_shared { "integrated-shared" } else { "discrete-vram" }
+            )
+        } else {
+            format!(
+                "os_budget={} graph_pool={} policy={}",
+                format_bytes(budgets.os_budget_bytes),
+                format_bytes(budgets.render_graph_bytes),
+                if budgets.integrated_shared { "integrated-shared" } else { "discrete-vram" }
+            )
+        };
+        println!(
+            "  [{}] \"{}\" vendor={} (0x{:04X}) device=0x{:04X} backend={:?} type={:?} driver=\"{}\" driver_info=\"{}\" limits={{max_tex_2d={}, max_tex_3d={}, max_buf={}, max_storage_buf={}, max_wg_storage={}, max_wg_invocations={}, max_bind_groups={}}} features={{ts_query={}, f32_filter={}, norm16={}}} memory={{{}}}",
+            a.index,
+            a.name,
+            a.vendor_name,
+            a.vendor,
+            a.device,
+            a.backend,
+            a.device_type,
+            a.driver,
+            a.driver_info,
+            a.limits.max_texture_dimension_2d,
+            a.limits.max_texture_dimension_3d,
+            format_bytes(a.limits.max_buffer_size),
+            format_bytes(a.limits.max_storage_buffer_binding_size),
+            a.limits.max_compute_workgroup_storage_size,
+            a.limits.max_compute_invocations_per_workgroup,
+            a.limits.max_bind_groups,
+            a.supports_timestamp_query,
+            a.supports_float32_filterable,
+            a.supports_16bit_norm,
+            budget_str,
+        );
+    }
 }
 
 fn validate_shaders(dir: &Path) -> anyhow::Result<ExitCode> {

@@ -8,6 +8,7 @@
 
 #include "rust/cxx.h"
 #include "umbra/cube_lut.hpp"
+#include "umbra/dxgi_memory.hpp"
 
 namespace umbra::ffi {
 
@@ -16,6 +17,23 @@ struct ProbeResult;
 struct ColorBackendInfo;
 struct Model3dBackendInfo;
 struct Rgb;
+struct DxgiMemorySegment;
+struct DxgiAdapterMemoryInfo;
+
+// Opaque wrapper for Windows DXGI budget notifications.
+class DxgiBudgetWatcherHandle {
+public:
+    explicit DxgiBudgetWatcherHandle(std::unique_ptr<umbra::gpu_sys::DxgiBudgetWatcher> watcher)
+        : watcher_(std::move(watcher)) {}
+    [[nodiscard]] bool is_registered() const noexcept {
+        return watcher_ != nullptr && watcher_->is_registered();
+    }
+    [[nodiscard]] DxgiAdapterMemoryInfo current() const;
+    [[nodiscard]] bool poll_changed(DxgiAdapterMemoryInfo& out) const;
+
+private:
+    std::unique_ptr<umbra::gpu_sys::DxgiBudgetWatcher> watcher_;
+};
 
 // Opaque wrapper so Rust owns the LUT through UniquePtr<CubeLutHandle>.
 class CubeLutHandle {
@@ -37,5 +55,10 @@ ColorBackendInfo color_backend_info();
 Model3dBackendInfo model3d_backend_info();
 // Throws (-> Rust Err) on malformed LUT text.
 std::unique_ptr<CubeLutHandle> parse_cube_lut(rust::Str text);
+rust::Vec<DxgiAdapterMemoryInfo> dxgi_enumerate_adapters();
+DxgiAdapterMemoryInfo dxgi_query_adapter_memory(
+    std::uint32_t vendor_id, std::uint32_t device_id, rust::Str preferred_name);
+std::unique_ptr<DxgiBudgetWatcherHandle> dxgi_open_budget_watcher(
+    std::uint32_t vendor_id, std::uint32_t device_id, rust::Str preferred_name);
 
 }  // namespace umbra::ffi

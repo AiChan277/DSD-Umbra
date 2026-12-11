@@ -133,6 +133,55 @@ impl GpuConfig {
     }
 }
 
+/// Key adapter limits reported by `--info` and Preferences > Hardware (`GV-6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdapterLimitsSummary {
+    pub max_texture_dimension_2d: u32,
+    pub max_texture_dimension_3d: u32,
+    pub max_texture_array_layers: u32,
+    pub max_buffer_size: u64,
+    pub max_storage_buffer_binding_size: u64,
+    pub max_compute_workgroup_storage_size: u32,
+    pub max_compute_invocations_per_workgroup: u32,
+    pub max_bind_groups: u32,
+    pub max_sampled_textures_per_shader_stage: u32,
+    pub max_storage_textures_per_shader_stage: u32,
+}
+
+impl AdapterLimitsSummary {
+    fn from_limits(l: &wgpu::Limits) -> Self {
+        Self {
+            max_texture_dimension_2d: l.max_texture_dimension_2d,
+            max_texture_dimension_3d: l.max_texture_dimension_3d,
+            max_texture_array_layers: l.max_texture_array_layers,
+            max_buffer_size: l.max_buffer_size,
+            max_storage_buffer_binding_size: l.max_storage_buffer_binding_size,
+            max_compute_workgroup_storage_size: l.max_compute_workgroup_storage_size,
+            max_compute_invocations_per_workgroup: l.max_compute_invocations_per_workgroup,
+            max_bind_groups: l.max_bind_groups,
+            max_sampled_textures_per_shader_stage: l.max_sampled_textures_per_shader_stage,
+            max_storage_textures_per_shader_stage: l.max_storage_textures_per_shader_stage,
+        }
+    }
+
+    /// Reference limits for unit tests without live hardware.
+    #[must_use]
+    pub const fn default_test() -> Self {
+        Self {
+            max_texture_dimension_2d: 16_384,
+            max_texture_dimension_3d: 2_048,
+            max_texture_array_layers: 256,
+            max_buffer_size: 256 << 20,
+            max_storage_buffer_binding_size: 128 << 20,
+            max_compute_workgroup_storage_size: 16_384,
+            max_compute_invocations_per_workgroup: 256,
+            max_bind_groups: 4,
+            max_sampled_textures_per_shader_stage: 16,
+            max_storage_textures_per_shader_stage: 4,
+        }
+    }
+}
+
 /// Plain summary of an enumerated GPU adapter (`--info`, GV-6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterSummary {
@@ -149,12 +198,17 @@ pub struct AdapterSummary {
     pub feature_count: u32,
     pub is_warp: bool,
     pub max_texture_dimension_2d: u32,
+    pub supports_timestamp_query: bool,
+    pub supports_float32_filterable: bool,
+    pub supports_16bit_norm: bool,
+    pub limits: AdapterLimitsSummary,
 }
 
 impl AdapterSummary {
     fn from_adapter(index: usize, adapter: &wgpu::Adapter) -> Self {
         let info = adapter.get_info();
         let features = adapter.features();
+        let limits = AdapterLimitsSummary::from_limits(&adapter.limits());
         let feature_count = features.bits().0.iter().map(|word| word.count_ones()).sum();
         let is_warp =
             info.device_type == wgpu::DeviceType::Cpu || info.vendor == VENDOR_MICROSOFT_WARP;
@@ -171,7 +225,11 @@ impl AdapterSummary {
             driver_info: info.driver_info,
             feature_count,
             is_warp,
-            max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+            max_texture_dimension_2d: limits.max_texture_dimension_2d,
+            supports_timestamp_query: features.contains(wgpu::Features::TIMESTAMP_QUERY),
+            supports_float32_filterable: features.contains(wgpu::Features::FLOAT32_FILTERABLE),
+            supports_16bit_norm: features.contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM),
+            limits,
         }
     }
 }
@@ -581,10 +639,19 @@ impl GpuDevice {
         Ok(())
     }
 
-    /// Default pool budget in bytes (DXGI budget arrives in M1-13).
+    /// Default pool budget in bytes computed without an OS DXGI snapshot.
     #[must_use]
     pub fn default_pool_budget(&self) -> u64 {
-        crate::budget::default_budget(None)
+        self.budgets_with_os(crate::budget::OsMemorySnapshot::default()).render_graph_bytes
+    }
+
+    /// Derive full pool budgets from an OS memory snapshot (`GV-8`, `ARCH §9.3`).
+    #[must_use]
+    pub fn budgets_with_os(
+        &self,
+        os: crate::budget::OsMemorySnapshot,
+    ) -> crate::budget::AdapterMemoryBudgets {
+        crate::budget::compute_adapter_budgets(self.info.device_type, os)
     }
 }
 
@@ -615,6 +682,10 @@ mod tests {
             feature_count,
             is_warp: device_type == wgpu::DeviceType::Cpu || vendor == VENDOR_MICROSOFT_WARP,
             max_texture_dimension_2d: 16_384,
+            supports_timestamp_query: false,
+            supports_float32_filterable: false,
+            supports_16bit_norm: false,
+            limits: AdapterLimitsSummary::default_test(),
         }
     }
 

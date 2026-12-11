@@ -7,6 +7,9 @@ use crate::commands::{
     KeymapOverlay, KeymapPresetId, capture_pressed_chord, command_spec, fuzzy_match_score,
     normalize_chord, page_command_id, poll_triggered_command,
 };
+use crate::hardware::{
+    HardwareApplyRequest, HardwareBackendChoice, HardwareStatusSnapshot, format_bytes,
+};
 use crate::i18n::LocaleStrings;
 use crate::icons;
 use crate::pages::{Page, Panel};
@@ -85,6 +88,11 @@ pub struct UiShellState {
     show_page_labels: bool,
     about_open: bool,
     preferences_open: bool,
+    preferences_tab: usize,
+    hardware_status: HardwareStatusSnapshot,
+    hardware_selected_backend: HardwareBackendChoice,
+    hardware_selected_selector: String,
+    pending_hardware_apply: Option<HardwareApplyRequest>,
     command_palette_open: bool,
     command_palette_focus_input: bool,
     command_palette_query: String,
@@ -199,6 +207,11 @@ impl UiShellState {
             show_page_labels: true,
             about_open: false,
             preferences_open: false,
+            preferences_tab: 0,
+            hardware_status: HardwareStatusSnapshot::default(),
+            hardware_selected_backend: HardwareBackendChoice::Auto,
+            hardware_selected_selector: "auto".to_owned(),
+            pending_hardware_apply: None,
             command_palette_open: false,
             command_palette_focus_input: false,
             command_palette_query: String::new(),
@@ -631,6 +644,39 @@ impl UiShellState {
 
     pub fn viewer_mut(&mut self) -> &mut ViewerState {
         &mut self.viewer
+    }
+
+    /// Update hardware diagnostics shown in Preferences > Hardware (`M1-13`, `GV-6..GV-9`).
+    pub fn set_hardware_status(&mut self, status: HardwareStatusSnapshot) {
+        self.hardware_status = status;
+    }
+
+    /// Synchronise selected backend & adapter selector string (`auto`, `warp`, index, name).
+    pub fn set_hardware_selection(
+        &mut self,
+        backend: HardwareBackendChoice,
+        selector: impl Into<String>,
+    ) {
+        self.hardware_selected_backend = backend;
+        self.hardware_selected_selector = selector.into();
+    }
+
+    /// Open Preferences directly on the Hardware tab.
+    pub fn open_preferences_hardware(&mut self) {
+        self.preferences_open = true;
+        self.preferences_tab = 1;
+    }
+
+    /// Consume a pending hardware switch request submitted from Preferences > Hardware.
+    #[must_use]
+    pub fn take_hardware_apply_request(&mut self) -> Option<HardwareApplyRequest> {
+        self.pending_hardware_apply.take()
+    }
+
+    /// Current active hardware status snapshot.
+    #[must_use]
+    pub fn hardware_status(&self) -> &HardwareStatusSnapshot {
+        &self.hardware_status
     }
 
     #[must_use]
@@ -2503,35 +2549,164 @@ impl UiShellState {
         let mut opened = self.preferences_open;
         let mut switch_preset: Option<KeymapPresetId> = None;
         let mut open_kbd = false;
+        let mut apply_hw: Option<HardwareApplyRequest> = None;
 
         ui.window("Preferences###umbra_preferences")
-            .size([480.0 * metrics.dpi_scale, 300.0 * metrics.dpi_scale], Condition::Appearing)
+            .size([620.0 * metrics.dpi_scale, 440.0 * metrics.dpi_scale], Condition::Appearing)
             .opened(&mut opened)
             .flags(WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
             .build(|| {
-                ui.text(format!(
-                    "Theme: {} (density {:.2})",
-                    self.theme.name, self.theme.metrics.density
-                ));
-                ui.text(format!("Workspace: {}", self.preset.name));
-                ui.separator();
-                ui.text("Keymap Preset:");
-                for id in KeymapPresetId::ALL {
-                    ui.same_line();
-                    let active = self.keymap_preset == id;
-                    let col = if active {
+                let mut tab_idx = self.preferences_tab;
+                for (idx, label) in ["General & Keymap", "Hardware"].into_iter().enumerate() {
+                    if idx > 0 {
+                        ui.same_line();
+                    }
+                    let col = if tab_idx == idx {
                         self.theme.colors.accent.to_rgba_f32()
                     } else {
                         self.theme.colors.tile.to_rgba_f32()
                     };
                     let _c = ui.push_style_color(StyleColor::Button, col);
-                    if ui.button(id.display_name()) {
-                        switch_preset = Some(id);
+                    if ui.button(format!("{label}##pref_tab_{idx}")) {
+                        tab_idx = idx;
                     }
                 }
-                ui.spacing();
-                if ui.button("Open Keyboard Customization...") {
-                    open_kbd = true;
+                self.preferences_tab = tab_idx;
+                ui.separator();
+
+                if tab_idx == 0 {
+                    ui.text(format!(
+                        "Theme: {} (density {:.2})",
+                        self.theme.name, self.theme.metrics.density
+                    ));
+                    ui.text(format!("Workspace: {}", self.preset.name));
+                    ui.separator();
+                    ui.text("Keymap Preset:");
+                    for id in KeymapPresetId::ALL {
+                        ui.same_line();
+                        let active = self.keymap_preset == id;
+                        let col = if active {
+                            self.theme.colors.accent.to_rgba_f32()
+                        } else {
+                            self.theme.colors.tile.to_rgba_f32()
+                        };
+                        let _c = ui.push_style_color(StyleColor::Button, col);
+                        if ui.button(id.display_name()) {
+                            switch_preset = Some(id);
+                        }
+                    }
+                    ui.spacing();
+                    if ui.button("Open Keyboard Customization...") {
+                        open_kbd = true;
+                    }
+                } else {
+                    let st = &self.hardware_status;
+                    ui.text(format!(
+                        "Active GPU: {} ({}, 0x{:04X}:0x{:04X}, {}, {})",
+                        st.active_adapter_name,
+                        st.active_vendor_name,
+                        st.active_vendor_id,
+                        st.active_device_id,
+                        st.active_device_type,
+                        st.active_backend,
+                    ));
+                    ui.text(format!(
+                        "Driver: {} | Recovery Count: {}",
+                        if st.active_driver.is_empty() { "-" } else { &st.active_driver },
+                        st.recovery_count
+                    ));
+                    ui.text(format!(
+                        "OS Video Budget: {} (Usage {}) | Render Graph Pool: {}",
+                        format_bytes(st.os_budget_bytes),
+                        format_bytes(st.os_usage_bytes),
+                        format_bytes(st.render_graph_budget_bytes),
+                    ));
+                    let budget_mode = if st.integrated_shared {
+                        "Integrated Shared Policy (50% shared cap, 30% graph, proxies >1080p ON)"
+                    } else {
+                        "Discrete GPU Policy (50% VRAM graph, 20% cache, 25% neural)"
+                    };
+                    ui.text_colored(self.theme.colors.text_mid.to_rgba_f32(), budget_mode);
+                    ui.text(format!(
+                        "DXGI Budget Notification: {} (events: {})",
+                        if st.budget_watcher_registered { "Registered" } else { "Unavailable" },
+                        st.budget_change_events,
+                    ));
+                    if let Some(ref notice) = st.last_notice {
+                        ui.text_colored(self.theme.colors.warning.to_rgba_f32(), notice);
+                    }
+                    ui.separator();
+
+                    ui.text("Backend:");
+                    for b in HardwareBackendChoice::ALL {
+                        ui.same_line();
+                        let active = self.hardware_selected_backend == b;
+                        let col = if active {
+                            self.theme.colors.accent.to_rgba_f32()
+                        } else {
+                            self.theme.colors.tile.to_rgba_f32()
+                        };
+                        let _c = ui.push_style_color(StyleColor::Button, col);
+                        if ui.button(format!("{}##hw_bk_{}", b.label(), b.cli_value())) {
+                            self.hardware_selected_backend = b;
+                        }
+                    }
+
+                    ui.text("Adapter Selector:");
+                    for (label, sel) in
+                        [("Auto (Prefer Discrete)", "auto"), ("WARP (Software)", "warp")]
+                    {
+                        ui.same_line();
+                        let active = self.hardware_selected_selector.eq_ignore_ascii_case(sel);
+                        let col = if active {
+                            self.theme.colors.accent.to_rgba_f32()
+                        } else {
+                            self.theme.colors.tile.to_rgba_f32()
+                        };
+                        let _c = ui.push_style_color(StyleColor::Button, col);
+                        if ui.button(format!("{label}##hw_sel_{sel}")) {
+                            self.hardware_selected_selector = sel.to_owned();
+                        }
+                    }
+
+                    let list_h = (160.0 * metrics.dpi_scale).max(110.0);
+                    ui.child_window("##hw_adapters_list").size([0.0, list_h]).border(true).build(
+                        || {
+                            for ad in &st.adapters {
+                                let idx_str = ad.index.to_string();
+                                let selected = self.hardware_selected_selector == idx_str
+                                    || self.hardware_selected_selector.eq_ignore_ascii_case(&ad.name);
+                                let row = format!(
+                                    "[{}] {} ({} 0x{:04X}:0x{:04X}, {}, {}) MaxTex={} Budget={} GraphPool={}",
+                                    ad.index,
+                                    ad.name,
+                                    ad.vendor_name,
+                                    ad.vendor_id,
+                                    ad.device_id,
+                                    ad.backend,
+                                    ad.device_type,
+                                    ad.max_tex_2d,
+                                    format_bytes(ad.os_budget_bytes),
+                                    format_bytes(ad.render_graph_budget_bytes),
+                                );
+                                if ui.selectable_config(&row).selected(selected).build() {
+                                    self.hardware_selected_selector = idx_str;
+                                }
+                            }
+                        },
+                    );
+
+                    ui.spacing();
+                    let _c = ui.push_style_color(
+                        StyleColor::Button,
+                        self.theme.colors.accent.to_rgba_f32(),
+                    );
+                    if ui.button("Apply Hardware Selection") {
+                        apply_hw = Some(HardwareApplyRequest {
+                            backend: self.hardware_selected_backend,
+                            adapter_selector: self.hardware_selected_selector.clone(),
+                        });
+                    }
                 }
             });
 
@@ -2542,6 +2717,9 @@ impl UiShellState {
         if open_kbd {
             self.preferences_open = false;
             self.open_keyboard_customization();
+        }
+        if let Some(req) = apply_hw {
+            self.pending_hardware_apply = Some(req);
         }
     }
 
@@ -2811,6 +2989,23 @@ mod tests {
         );
         assert_eq!(shell.theme.name, "Umbra Dark Compact");
         let _ = std::fs::remove_dir_all(&tmp_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn preferences_hardware_state_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
+        let theme = Theme::builtin("umbra-dark")?;
+        let strings = LocaleStrings::builtin_en()?;
+        let default_preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell = UiShellState::new(default_preset, theme, strings)?;
+        shell.open_preferences_hardware();
+        shell.set_hardware_selection(HardwareBackendChoice::Vulkan, "intel");
+        shell.viewer_mut().set_notice("GPU device recovered after device loss");
+        assert!(shell.viewer().notice.is_some());
+        shell.viewer_mut().clear_notice();
+        assert!(shell.viewer().notice.is_none());
+        assert_eq!(shell.hardware_selected_backend, HardwareBackendChoice::Vulkan);
+        assert_eq!(shell.hardware_selected_selector, "intel");
         Ok(())
     }
 }

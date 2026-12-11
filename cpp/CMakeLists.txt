@@ -2,10 +2,13 @@
 # `include/umbra/*.hpp` that does not depend on cxx; the cxx shim lives in
 # cpp/bridge and is compiled by crates/umbra-ffi/build.rs (ARCHITECTURE §4).
 
-add_library(umbra_common INTERFACE)
-target_include_directories(umbra_common INTERFACE
+add_library(umbra_common STATIC common/src/dxgi_memory.cpp)
+target_include_directories(umbra_common PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/common/include>
   $<INSTALL_INTERFACE:include>)
+if(WIN32)
+  target_link_libraries(umbra_common PUBLIC dxgi)
+endif()
 
 # ---------------------------------------------------------------- media_io
 add_library(umbra_media_io STATIC media_io/src/media_io.cpp)
@@ -51,5 +54,5 @@ if(UMBRA_WITH_OZZ)
   target_compile_definitions(umbra_model_3d PRIVATE UMBRA_WITH_OZZ=1)
 endif()
 
-install(TARGETS umbra_media_io umbra_color_ocio umbra_model_3d ARCHIVE DESTINATION lib)
+install(TARGETS umbra_common umbra_media_io umbra_color_ocio umbra_model_3d ARCHIVE DESTINATION lib)
 install(DIRECTORY common/include/ media_io/include/ color_ocio/include/ model_3d/include/ DESTINATION include)

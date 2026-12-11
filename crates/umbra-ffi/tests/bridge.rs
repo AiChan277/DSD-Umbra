@@ -77,3 +77,35 @@ fn backends_report_and_unsupported_maps_cleanly() {
     assert!(color.ocio_enabled || !color.message.is_empty());
     let _ = umbra_ffi::model3d_backend_info();
 }
+
+#[test]
+fn dxgi_memory_budget_and_watcher_roundtrip() {
+    let adapters = umbra_ffi::dxgi_enumerate_adapters();
+    if cfg!(target_os = "windows") {
+        assert!(!adapters.is_empty(), "Windows should report at least one DXGI adapter");
+        let first = &adapters[0];
+        assert!(first.found);
+        let q = umbra_ffi::dxgi_query_adapter_memory(
+            first.vendor_id,
+            first.device_id,
+            &first.description,
+        );
+        assert!(q.found);
+        assert_eq!(q.vendor_id, first.vendor_id);
+        assert_eq!(q.device_id, first.device_id);
+        assert!(q.local.budget_bytes > 0 || q.shared_sys_bytes > 0);
+        let watcher = umbra_ffi::DxgiBudgetWatcher::open(
+            first.vendor_id,
+            first.device_id,
+            &first.description,
+        );
+        let cur = watcher.current();
+        assert!(cur.found);
+        if first.vendor_id != 0x1414 {
+            assert!(watcher.is_registered());
+        }
+        let _ = watcher.poll_changed();
+    } else {
+        assert!(adapters.is_empty());
+    }
+}

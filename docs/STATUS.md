@@ -8,10 +8,10 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
 
 ## Milestone Progress
 
-- **M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)**: In progress.
-  - Done (M1-01 to M1-12): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
+- **M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)**: Code-complete on NVIDIA, Intel and WARP (awaiting AMD RDNA 2+ hardware for final R-15 sign-off).
+  - Done (M1-01 to M1-13): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
     and tetrahedral evaluator; `umbra-core` data model, time and timecode, Bezier keyframes, undo
-    stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 30 WGSL shaders validated
+    stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 31 WGSL shaders validated
     by naga 30; CPU and wgpu RGBA32F renderers (`umbra-app --render-test`); Open Sans + Noto Sans JP
     fonts, build-time SDF icon atlas, themes; Dear ImGui docking + multi-viewport GUI shell with six
     pages, custom panel chrome tear-off and bottom page switcher; unified command dispatcher with
@@ -21,8 +21,12 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     (four built-ins, `<data>/workspaces/` user presets, missing-monitor primary fallback, `VG-UI-003`);
     GPU viewer and ARCH 7 display transform (`color/csc.wgsl` + `color/viewer_blit.wgsl` ->
     `Rgba8UnormSrgb`, zoom/pan/checkerboard/safe-area, `UWG Lin`/`UWG/UI`/`ACEScct` to `Rec.709 2.4`/
-    `sRGB`, scene-linear + display pixel picker verified against `solid_grey`).
-  - Open: M1-13 (GPU vendor matrix support).
+    `sRGB`, scene-linear + display pixel picker verified against `solid_grey`); GPU vendor matrix
+    support (`--gpu-adapter`, `Preferences > Hardware`, rich `--info` adapter/limits/budget listing,
+    `NvOptimusEnablement` & `AmdPowerXpressRequestHighPerformance` exports, native C++20 DXGI
+    `QueryVideoMemoryInfo` & `RegisterVideoMemoryBudgetChangeNotificationEvent` across `cpp/common`
+    + `umbra-ffi`, live device-loss recovery with Viewer notice + `--debug-lose-device-after 30`,
+    and CI WARP job).
 - **M2 — Media I/O**: Not started.
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer

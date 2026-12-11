@@ -55,10 +55,37 @@ mod bridge {
         b: f32,
     }
 
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct DxgiMemorySegment {
+        budget_bytes: u64,
+        current_usage_bytes: u64,
+        available_for_reservation_bytes: u64,
+        current_reservation_bytes: u64,
+    }
+
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    struct DxgiAdapterMemoryInfo {
+        found: bool,
+        adapter_index: u32,
+        vendor_id: u32,
+        device_id: u32,
+        subsys_id: u32,
+        revision: u32,
+        luid: i64,
+        description: String,
+        dedicated_vram_bytes: u64,
+        dedicated_sys_bytes: u64,
+        shared_sys_bytes: u64,
+        dxgi_flags: u32,
+        local: DxgiMemorySegment,
+        non_local: DxgiMemorySegment,
+    }
+
     unsafe extern "C++" {
         include!("umbra_bridge.hpp");
 
         type CubeLutHandle;
+        type DxgiBudgetWatcherHandle;
 
         fn media_backend_info() -> MediaBackendInfo;
         fn probe_media(path: &str) -> ProbeResult;
@@ -71,10 +98,29 @@ mod bridge {
         fn size_3d(self: &CubeLutHandle) -> u32;
         fn size_1d(self: &CubeLutHandle) -> u32;
         fn title(self: &CubeLutHandle) -> String;
+
+        fn dxgi_enumerate_adapters() -> Vec<DxgiAdapterMemoryInfo>;
+        fn dxgi_query_adapter_memory(
+            vendor_id: u32,
+            device_id: u32,
+            preferred_name: &str,
+        ) -> DxgiAdapterMemoryInfo;
+        fn dxgi_open_budget_watcher(
+            vendor_id: u32,
+            device_id: u32,
+            preferred_name: &str,
+        ) -> UniquePtr<DxgiBudgetWatcherHandle>;
+
+        fn is_registered(self: &DxgiBudgetWatcherHandle) -> bool;
+        fn current(self: &DxgiBudgetWatcherHandle) -> DxgiAdapterMemoryInfo;
+        fn poll_changed(self: &DxgiBudgetWatcherHandle, out: &mut DxgiAdapterMemoryInfo) -> bool;
     }
 }
 
-pub use bridge::{ColorBackendInfo, MediaBackendInfo, Model3dBackendInfo, ProbeResult, Rgb};
+pub use bridge::{
+    ColorBackendInfo, DxgiAdapterMemoryInfo, DxgiMemorySegment, MediaBackendInfo,
+    Model3dBackendInfo, ProbeResult, Rgb,
+};
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,5 +235,54 @@ impl CubeLut {
     #[must_use]
     pub fn title(&self) -> String {
         self.handle().map_or_else(String::new, bridge::CubeLutHandle::title)
+    }
+}
+
+/// Enumerate every Windows DXGI adapter with local/shared memory budgets (empty off Windows).
+#[must_use]
+pub fn dxgi_enumerate_adapters() -> Vec<DxgiAdapterMemoryInfo> {
+    bridge::dxgi_enumerate_adapters()
+}
+
+/// Query DXGI `QueryVideoMemoryInfo` for `(vendor_id, device_id)` (ARCHITECTURE GV-8).
+#[must_use]
+pub fn dxgi_query_adapter_memory(
+    vendor_id: u32,
+    device_id: u32,
+    preferred_name: &str,
+) -> DxgiAdapterMemoryInfo {
+    bridge::dxgi_query_adapter_memory(vendor_id, device_id, preferred_name)
+}
+
+/// RAII watcher for Windows `RegisterVideoMemoryBudgetChangeNotificationEvent` (ARCHITECTURE §9.3).
+pub struct DxgiBudgetWatcher(cxx::UniquePtr<bridge::DxgiBudgetWatcherHandle>);
+
+impl std::fmt::Debug for DxgiBudgetWatcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DxgiBudgetWatcher").field("registered", &self.is_registered()).finish()
+    }
+}
+
+impl DxgiBudgetWatcher {
+    /// Open a budget watcher for the adapter matching `(vendor_id, device_id)`.
+    #[must_use]
+    pub fn open(vendor_id: u32, device_id: u32, preferred_name: &str) -> Self {
+        Self(bridge::dxgi_open_budget_watcher(vendor_id, device_id, preferred_name))
+    }
+
+    #[must_use]
+    pub fn is_registered(&self) -> bool {
+        self.0.as_ref().is_some_and(bridge::DxgiBudgetWatcherHandle::is_registered)
+    }
+
+    #[must_use]
+    pub fn current(&self) -> DxgiAdapterMemoryInfo {
+        self.0.as_ref().map_or_else(DxgiAdapterMemoryInfo::default, |h| h.current())
+    }
+
+    #[must_use]
+    pub fn poll_changed(&self) -> Option<DxgiAdapterMemoryInfo> {
+        let mut out = DxgiAdapterMemoryInfo::default();
+        if self.0.as_ref().is_some_and(|h| h.poll_changed(&mut out)) { Some(out) } else { None }
     }
 }

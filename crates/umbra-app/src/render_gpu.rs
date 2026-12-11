@@ -4,6 +4,7 @@
 //! of `Rgba32Float` compute passes (`generator.wgsl`, `blend_modes.wgsl`, `csc.wgsl`),
 //! executes in one submit, and converts the display-referred readback to 8-bit PNG.
 
+use crate::hardware;
 use crate::render_ref::{FramePlan, Image, OutputTransfer, RenderError, prepare_frame_plan};
 use bytemuck::{Pod, Zeroable};
 use image::Rgba;
@@ -13,6 +14,7 @@ use umbra_color::luma::BT709;
 use umbra_color::transfer::{acescct, bt1886, srgb, umbra_intermediate};
 use umbra_core::project::Project;
 use umbra_core::timeline::{ClipSource, Generator};
+use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher};
 use umbra_gpu::device::{GpuConfig, GpuDevice};
 use umbra_gpu::graph::{
     BindingResourceDesc, ComputePassDesc, ImageDesc, PassBindingDesc, RenderGraph, VirtualImageId,
@@ -46,22 +48,98 @@ struct CscParams {
     tf: [f32; 4],
 }
 
-/// Stateful GPU renderer holding the wgpu device, texture pool, and shader cache.
+/// Stateful GPU renderer holding the wgpu device, texture pool, shader cache, and DXGI budget watcher.
 pub struct GpuRenderer {
+    config: GpuConfig,
+    shaders_root: PathBuf,
     gpu: GpuDevice,
     pool: TexturePool,
     shaders: ShaderCache,
+    budget_watcher: DxgiBudgetWatcher,
+    dxgi_info: DxgiAdapterMemoryInfo,
+    recovery_count: u64,
 }
 
 impl GpuRenderer {
     pub fn new(config: &GpuConfig, shaders_root: PathBuf) -> Result<Self, RenderError> {
         let gpu = GpuDevice::new(config)?;
-        let pool = TexturePool::new(gpu.default_pool_budget());
-        let shaders = ShaderCache::new(shaders_root);
-        Ok(Self { gpu, pool, shaders })
+        let (dxgi_info, _, budgets) = hardware::query_adapter_memory(gpu.info());
+        let budget_watcher =
+            DxgiBudgetWatcher::open(gpu.info().vendor, gpu.info().device, &gpu.info().name);
+        let pool = TexturePool::new(budgets.render_graph_bytes);
+        let shaders = ShaderCache::new(shaders_root.clone());
+        Ok(Self {
+            config: config.clone(),
+            shaders_root,
+            gpu,
+            pool,
+            shaders,
+            budget_watcher,
+            dxgi_info,
+            recovery_count: 0,
+        })
+    }
+
+    #[must_use]
+    pub const fn gpu(&self) -> &GpuDevice {
+        &self.gpu
+    }
+
+    #[must_use]
+    pub const fn recovery_count(&self) -> u64 {
+        self.recovery_count
+    }
+
+    #[must_use]
+    pub fn pool_budget_bytes(&self) -> u64 {
+        self.pool.stats().budget_bytes
+    }
+
+    /// Simulate a device loss (used by `--debug-lose-device-after` and unit tests).
+    pub fn simulate_device_loss(&self, reason: &str) {
+        self.gpu.mark_lost(reason);
+    }
+
+    /// Rebuild `GpuDevice`, `TexturePool`, `ShaderCache`, and DXGI watcher after device loss (`GV-9`).
+    pub fn recover(&mut self) -> Result<(), RenderError> {
+        tracing::warn!(
+            adapter = %self.gpu.info().name,
+            reason = ?self.gpu.lost_reason(),
+            "recovering headless GpuRenderer after device loss"
+        );
+        let new_gpu = GpuDevice::new(&self.config)?;
+        let (dxgi_info, _, budgets) = hardware::query_adapter_memory(new_gpu.info());
+        let watcher = DxgiBudgetWatcher::open(
+            new_gpu.info().vendor,
+            new_gpu.info().device,
+            &new_gpu.info().name,
+        );
+        self.gpu = new_gpu;
+        self.dxgi_info = dxgi_info;
+        self.budget_watcher = watcher;
+        self.pool = TexturePool::new(budgets.render_graph_bytes);
+        self.shaders = ShaderCache::new(self.shaders_root.clone());
+        self.recovery_count += 1;
+        Ok(())
+    }
+
+    /// Check OS DXGI budget changes and recover automatically if the GPU device was lost.
+    pub fn poll_budget_and_recover(&mut self) -> Result<bool, RenderError> {
+        if let Some(updated) = self.budget_watcher.poll_changed() {
+            let os = hardware::dxgi_to_os_snapshot(&updated);
+            let budgets = self.gpu.budgets_with_os(os);
+            self.pool.set_budget(budgets.render_graph_bytes);
+            self.dxgi_info = updated;
+        }
+        if self.gpu.is_lost() {
+            self.recover()?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub fn render_frame(&mut self, project: &Project, frame: i64) -> Result<Image, RenderError> {
+        let _ = self.poll_budget_and_recover()?;
         let plan = prepare_frame_plan(project, frame)?;
         let (w, h) = (plan.width, plan.height);
 
@@ -319,6 +397,7 @@ pub fn cpu_transform_pixel(
 /// GPU viewer session rendering scene-linear + display transform onto a Dear ImGui-compatible
 /// `Rgba8UnormSrgb` GPU texture (`M1-12`, `ARCH 7`).
 pub struct ViewerGpuSession {
+    shaders_root: PathBuf,
     pool: TexturePool,
     shaders: ShaderCache,
     width: u32,
@@ -332,10 +411,12 @@ pub struct ViewerGpuSession {
 
 impl ViewerGpuSession {
     #[must_use]
-    pub fn new(gpu: &GpuDevice, shaders_root: PathBuf) -> Self {
+    pub fn new(gpu: &GpuDevice, shaders_root: PathBuf, budget_bytes: Option<u64>) -> Self {
+        let cap = budget_bytes.unwrap_or_else(|| gpu.default_pool_budget());
         Self {
-            pool: TexturePool::new(gpu.default_pool_budget()),
-            shaders: ShaderCache::new(shaders_root),
+            pool: TexturePool::new(cap),
+            shaders: ShaderCache::new(shaders_root.clone()),
+            shaders_root,
             width: 0,
             height: 0,
             scene_pixels: Vec::new(),
@@ -344,6 +425,29 @@ impl ViewerGpuSession {
             viewer_storage_view: None,
             viewer_srgb_view: None,
         }
+    }
+
+    /// Update the render-graph pool budget dynamically (e.g. on DXGI budget change).
+    pub fn set_budget(&mut self, budget_bytes: u64) {
+        self.pool.set_budget(budget_bytes);
+    }
+
+    #[must_use]
+    pub fn budget_bytes(&self) -> u64 {
+        self.pool.stats().budget_bytes
+    }
+
+    /// Rebuild pools, shader cache, and viewer output texture on a recovered/new GPU device (`GV-9`).
+    pub fn rebuild(&mut self, budget_bytes: u64) {
+        self.pool = TexturePool::new(budget_bytes);
+        self.shaders = ShaderCache::new(self.shaders_root.clone());
+        self.width = 0;
+        self.height = 0;
+        self.scene_pixels.clear();
+        self.display_pixels.clear();
+        self.viewer_tex = None;
+        self.viewer_storage_view = None;
+        self.viewer_srgb_view = None;
     }
 
     #[must_use]
@@ -530,7 +634,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let gpu = GpuDevice::new(&GpuConfig::default())?;
         let shaders_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
-        let mut session = ViewerGpuSession::new(&gpu, shaders_root);
+        let mut session = ViewerGpuSession::new(&gpu, shaders_root, None);
 
         let project = scenes::build("solid_grey")?;
         let golden_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -603,6 +707,36 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn simulated_device_loss_recovers_and_matches_golden() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let shaders_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+        let mut renderer = GpuRenderer::new(&GpuConfig::default(), shaders_root)?;
+        assert!(renderer.pool_budget_bytes() > 0);
+        let project = scenes::build("solid_grey")?;
+        let golden_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/golden/expected/solid_grey_f0.png");
+        let expected = image::open(&golden_path)?.to_rgba8();
+
+        for _ in 0..30 {
+            let _ = renderer.render_frame(&project, 0)?;
+        }
+        renderer.simulate_device_loss("simulated device loss after 30 frames");
+        assert!(renderer.gpu().is_lost());
+        let next = renderer.render_frame(&project, 0)?;
+        assert_eq!(renderer.recovery_count(), 1);
+        assert!(!renderer.gpu().is_lost());
+        assert_eq!(next.dimensions(), expected.dimensions());
+        let max_diff = next
+            .pixels()
+            .zip(expected.pixels())
+            .flat_map(|(a, b)| a.0.iter().zip(b.0.iter()).map(|(x, y)| x.abs_diff(*y)))
+            .max()
+            .unwrap_or(0);
+        assert_eq!(max_diff, 0, "recovered frame must equal solid_grey golden");
         Ok(())
     }
 }

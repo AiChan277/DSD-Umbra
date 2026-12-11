@@ -20,6 +20,95 @@ pub fn default_budget(vram_bytes: Option<u64>) -> u64 {
     vram_bytes.map_or(FALLBACK, |v| v / 10 * 6)
 }
 
+/// OS-reported adapter video/shared memory snapshot (populated from DXGI on Windows, `GV-8`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OsMemorySnapshot {
+    pub local_budget_bytes: u64,
+    pub non_local_budget_bytes: u64,
+    pub dedicated_vram_bytes: u64,
+    pub shared_sys_bytes: u64,
+}
+
+/// Derived Umbra pool budgets (`ARCH §9.3`, `GV-8`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdapterMemoryBudgets {
+    pub os_budget_bytes: u64,
+    pub usable_budget_bytes: u64,
+    pub render_graph_bytes: u64,
+    pub gpu_cache_bytes: u64,
+    pub neural_bytes: u64,
+    pub integrated_shared: bool,
+    pub proxies_default_above_1080p: bool,
+    pub cache_rgba16f_only: bool,
+}
+
+fn pct(bytes: u64, percent: u64) -> u64 {
+    ((u128::from(bytes) * u128::from(percent)) / 100) as u64
+}
+
+/// Compute per-pool budgets from adapter type and OS memory limits (`ARCH §9.3`, `GV-8`).
+#[must_use]
+pub fn compute_adapter_budgets(
+    device_type: wgpu::DeviceType,
+    os: OsMemorySnapshot,
+) -> AdapterMemoryBudgets {
+    const FALLBACK_4GIB: u64 = 4 << 30;
+    const FALLBACK_2GIB: u64 = 2 << 30;
+
+    match device_type {
+        wgpu::DeviceType::IntegratedGpu => {
+            let shared =
+                os.shared_sys_bytes.max(os.non_local_budget_bytes).max(os.local_budget_bytes);
+            let effective = if shared > 0 { shared } else { FALLBACK_4GIB };
+            // GV-8: 50% of shared budget usable; ARCH §9.3: 30% render graph, 10% GPU cache, 15% neural.
+            AdapterMemoryBudgets {
+                os_budget_bytes: effective,
+                usable_budget_bytes: pct(effective, 50),
+                render_graph_bytes: pct(effective, 30),
+                gpu_cache_bytes: pct(effective, 10),
+                neural_bytes: pct(effective, 15),
+                integrated_shared: true,
+                proxies_default_above_1080p: true,
+                cache_rgba16f_only: true,
+            }
+        }
+        wgpu::DeviceType::Cpu => {
+            let raw = os.shared_sys_bytes.max(os.local_budget_bytes);
+            let effective = if raw > 0 { raw.min(FALLBACK_4GIB) } else { FALLBACK_2GIB };
+            let usable = pct(effective, 50);
+            AdapterMemoryBudgets {
+                os_budget_bytes: effective,
+                usable_budget_bytes: usable,
+                render_graph_bytes: pct(usable, 50),
+                gpu_cache_bytes: pct(usable, 20),
+                neural_bytes: pct(usable, 25),
+                integrated_shared: true,
+                proxies_default_above_1080p: true,
+                cache_rgba16f_only: true,
+            }
+        }
+        _ => {
+            let raw = if os.local_budget_bytes > 0 {
+                os.local_budget_bytes
+            } else {
+                os.dedicated_vram_bytes
+            };
+            let effective = if raw > 0 { raw } else { FALLBACK_4GIB };
+            // ARCH §9.3 discrete GPU: 50% render graph, 20% GPU caches, 25% Neural Engine.
+            AdapterMemoryBudgets {
+                os_budget_bytes: effective,
+                usable_budget_bytes: effective,
+                render_graph_bytes: pct(effective, 50),
+                gpu_cache_bytes: pct(effective, 20),
+                neural_bytes: pct(effective, 25),
+                integrated_shared: false,
+                proxies_default_above_1080p: false,
+                cache_rgba16f_only: true,
+            }
+        }
+    }
+}
+
 /// A transient resource lifetime in pass indices `[first, last]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lifetime {
@@ -70,5 +159,36 @@ mod tests {
             Lifetime { first: 2, last: 3, bytes: f },
         ];
         assert_eq!(peak_aliased_bytes(&l), 2 * f);
+    }
+
+    #[test]
+    fn discrete_and_integrated_budgets_follow_arch_9_3_and_gv_8() {
+        let discrete = compute_adapter_budgets(
+            wgpu::DeviceType::DiscreteGpu,
+            OsMemorySnapshot {
+                local_budget_bytes: 8 << 30,
+                non_local_budget_bytes: 16 << 30,
+                dedicated_vram_bytes: 8 << 30,
+                shared_sys_bytes: 16 << 30,
+            },
+        );
+        assert_eq!(discrete.render_graph_bytes, 4 << 30);
+        assert!(!discrete.integrated_shared);
+        assert!(!discrete.proxies_default_above_1080p);
+
+        let igpu = compute_adapter_budgets(
+            wgpu::DeviceType::IntegratedGpu,
+            OsMemorySnapshot {
+                local_budget_bytes: 512 << 20,
+                non_local_budget_bytes: 10 << 30,
+                dedicated_vram_bytes: 128 << 20,
+                shared_sys_bytes: 10 << 30,
+            },
+        );
+        assert!(igpu.integrated_shared);
+        assert!(igpu.proxies_default_above_1080p);
+        assert!(igpu.cache_rgba16f_only);
+        assert_eq!(igpu.usable_budget_bytes, 5 << 30);
+        assert_eq!(igpu.render_graph_bytes, 3 << 30);
     }
 }

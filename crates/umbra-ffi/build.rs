@@ -28,8 +28,11 @@ fn main() {
         .define("UMBRA_WITH_OZZ", on_off("ozz"))
         .build();
     println!("cargo:rustc-link-search=native={}", dst.join("lib").display());
-    for lib in ["umbra_media_io", "umbra_color_ocio", "umbra_model_3d"] {
+    for lib in ["umbra_media_io", "umbra_color_ocio", "umbra_model_3d", "umbra_common"] {
         println!("cargo:rustc-link-lib=static={lib}");
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rustc-link-lib=dxgi");
     }
 
     // 2. cxx bridge shim.

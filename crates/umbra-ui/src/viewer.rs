@@ -112,6 +112,7 @@ pub struct ViewerState {
     pub picked_pinned: bool,
     pub picked: Option<PickedPixel>,
     pub transform_dirty: bool,
+    pub notice: Option<String>,
 }
 
 impl Default for ViewerState {
@@ -130,6 +131,7 @@ impl Default for ViewerState {
             picked_pinned: false,
             picked: None,
             transform_dirty: true,
+            notice: None,
         }
     }
 }
@@ -170,6 +172,16 @@ impl ViewerState {
     pub fn reset_view(&mut self) {
         self.zoom_mode = ViewerZoomMode::Fit;
         self.pan = [0.0, 0.0];
+    }
+
+    /// Set a viewer banner notice (e.g. device-loss recovery or memory downgrade, `GV-9`).
+    pub fn set_notice(&mut self, msg: impl Into<String>) {
+        self.notice = Some(msg.into());
+    }
+
+    /// Clear any active viewer notice.
+    pub fn clear_notice(&mut self) {
+        self.notice = None;
     }
 }
 
@@ -281,6 +293,19 @@ pub fn render_viewer_panel(
         if ui.small_button(format!("{}##vod_{title}", disp.label())) && !active {
             state.output_display = disp;
             state.transform_dirty = true;
+        }
+    }
+
+    // Optional viewer notice strip (e.g. GV-9 device-loss recovery or ME-6 memory notice).
+    if let Some(notice_text) = state.notice.clone() {
+        let mut dismiss = false;
+        ui.text_colored(theme.colors.warning.to_rgba_f32(), notice_text);
+        ui.same_line();
+        if ui.small_button(format!("Dismiss##vn_{title}")) {
+            dismiss = true;
+        }
+        if dismiss {
+            state.clear_notice();
         }
     }
 

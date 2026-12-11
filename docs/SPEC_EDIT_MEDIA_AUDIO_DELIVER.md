@@ -718,6 +718,24 @@ base theme named by `extends`).
 * Macros: record a sequence of commands with their arguments into a Rhai script; assign macros to
   shortcuts or toolbar buttons. Script console panel (`Panel::ScriptConsole`).
 
+### 12.6 Hardware preferences, vendor matrix and device-loss recovery
+
+* `Preferences > Hardware` (`UiShellState` Hardware tab) displays the active adapter (`GpuDevice`),
+  backend (`Auto`, `DX12`, `Vulkan`, `Metal`), driver version, live Windows DXGI OS video memory
+  budget/usage (`QueryVideoMemoryInfo` + `RegisterVideoMemoryBudgetChangeNotificationEvent` through
+  `cpp/common` + `umbra-ffi`), render-graph pool policy (`ARCH §9.3`, `GV-8`: 50% VRAM discrete,
+  50% shared usable / 30% graph integrated), and all enumerated adapters (`enumerate_adapters`).
+  Selecting an adapter (`auto`, `warp`, index, or name) and clicking `Apply Hardware Selection`
+  rebuilds `GpuDevice`, `TexturePool`, `ShaderCache`, `ViewerGpuSession`, and ImGui wgpu surfaces cleanly
+  while preserving the loaded `Project` and shell state.
+* `umbra-app --info` prints every enumerated adapter with vendor/device ID, backend, device type,
+  driver details, adapter limits, optional features, and live DXGI memory budget/usage.
+* `umbra-app.exe` exports `NvOptimusEnablement = 1` and `AmdPowerXpressRequestHighPerformance = 1`
+  on Windows via linker `/EXPORT` directives in `crates/umbra-app/build.rs` (`GV-7`).
+* Device-loss recovery (`GV-9`): when `GpuDevice` reports device loss or surface `Lost`, the GUI
+  rebuilds the device, texture pool, shader cache, viewer texture, and swapchain in place, keeps the
+  open project untouched, and displays a dismissible warning notice in the Viewer panel. `--debug-lose-device-after <N>` simulates a device loss after `N` frames in both `--render-test --backend gpu` and `--gui-smoke`.
+
 ---
 
 ## 13. Verification
