@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <string>
+#include <vector>
 
 #if defined(UMBRA_WITH_FFMPEG)
 #if defined(_MSC_VER)
@@ -270,6 +272,67 @@ Result<MediaInfo> probe(std::string_view path) {
     mi.start_timecode = find_start_timecode(fmt, vs);
     if (!mi.start_timecode.empty()) {
         mi.start_timecode_frame = parse_smpte_timecode_frames(mi.start_timecode, video_rate);
+    }
+
+    if (vi >= 0 && vs != nullptr) {
+        const bool is_image2 =
+            fmt->iformat != nullptr && fmt->iformat->name != nullptr &&
+            std::string_view(fmt->iformat->name).find("image2") != std::string_view::npos;
+        if (!is_image2) {
+            if (vs->r_frame_rate.num > 0 && vs->r_frame_rate.den > 0 &&
+                vs->avg_frame_rate.num > 0 && vs->avg_frame_rate.den > 0) {
+                const double r_fps = av_q2d(vs->r_frame_rate);
+                const double avg_fps = av_q2d(vs->avg_frame_rate);
+                if (avg_fps > 0.0 && std::abs(r_fps - avg_fps) / avg_fps > 0.05) {
+                    mi.vfr = true;
+                }
+            }
+            if (!mi.vfr) {
+                std::vector<std::int64_t> pts_samples;
+                pts_samples.reserve(48);
+                bool hit_eof = false;
+                AVPacket* pkt = av_packet_alloc();
+                if (pkt != nullptr) {
+                    while (pts_samples.size() < 48) {
+                        const int rr = av_read_frame(fmt, pkt);
+                        if (rr < 0) {
+                            hit_eof = true;
+                            break;
+                        }
+                        if (pkt->stream_index == vi) {
+                            const std::int64_t ts =
+                                (pkt->pts != AV_NOPTS_VALUE) ? pkt->pts : pkt->dts;
+                            if (ts != AV_NOPTS_VALUE) {
+                                pts_samples.push_back(ts);
+                            }
+                        }
+                        av_packet_unref(pkt);
+                    }
+                    av_packet_free(&pkt);
+                }
+                std::sort(pts_samples.begin(), pts_samples.end());
+                const std::size_t usable =
+                    (!hit_eof && pts_samples.size() > 16) ? (pts_samples.size() - 6)
+                                                          : pts_samples.size();
+                if (usable >= 5) {
+                    std::int64_t min_dt = 0;
+                    std::int64_t max_dt = 0;
+                    std::size_t count = 0;
+                    for (std::size_t i = 1; i < usable; ++i) {
+                        const std::int64_t dt = pts_samples[i] - pts_samples[i - 1];
+                        if (dt > 0) {
+                            min_dt = (count == 0) ? dt : std::min(min_dt, dt);
+                            max_dt = (count == 0) ? dt : std::max(max_dt, dt);
+                            ++count;
+                        }
+                    }
+                    if (count >= 4 &&
+                        (max_dt - min_dt) > std::max<std::int64_t>(2, min_dt / 10)) {
+                        mi.vfr = true;
+                    }
+                }
+            }
+        }
     }
 
     return Result<MediaInfo>::ok(std::move(mi));

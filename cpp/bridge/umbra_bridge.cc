@@ -45,6 +45,70 @@ DxgiAdapterMemoryInfo to_dxgi_info(const umbra::gpu_sys::DxgiAdapterMemoryInfo& 
         to_seg(i.non_local),
     };
 }
+ProbeResult to_probe_result(std::int32_t status,
+                            const std::string& message,
+                            const umbra::media::MediaInfo& m) {
+    return ProbeResult{status,
+                       rust::String(message),
+                       m.width,
+                       m.height,
+                       m.fps_num,
+                       m.fps_den,
+                       m.duration_frames,
+                       m.vfr,
+                       rust::String(m.codec),
+                       rust::String(m.profile),
+                       rust::String(m.pixel_format),
+                       m.bit_depth,
+                       m.audio_channels,
+                       m.audio_sample_rate,
+                       m.audio_duration_samples,
+                       rust::String(m.color_range),
+                       rust::String(m.color_primaries),
+                       rust::String(m.color_transfer),
+                       rust::String(m.color_matrix),
+                       rust::String(m.start_timecode),
+                       m.start_timecode_frame};
+}
+DecodedVideoFrame to_decoded_frame(const umbra::Result<umbra::media::DecodedFrame>& r) {
+    DecodedVideoFrame out{};
+    out.status = static_cast<std::int32_t>(r.status);
+    out.message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return out;
+    }
+    const auto& f = r.value;
+    out.timeline_frame = f.timeline_frame;
+    out.source_pts = f.source_pts;
+    out.pts_num = f.pts_num;
+    out.pts_den = f.pts_den;
+    out.width = f.width;
+    out.height = f.height;
+    out.bit_depth = f.bit_depth;
+    out.num_planes = f.num_planes;
+    out.is_keyframe = f.is_keyframe;
+    out.pixel_format = rust::String(f.pixel_format);
+    out.color_range = rust::String(f.color_range);
+    out.color_primaries = rust::String(f.color_primaries);
+    out.color_transfer = rust::String(f.color_transfer);
+    out.color_matrix = rust::String(f.color_matrix);
+    out.chroma_location = rust::String(f.chroma_location);
+    out.planes.reserve(f.num_planes);
+    for (std::uint8_t p = 0; p < f.num_planes && p < 4; ++p) {
+        const auto& pd = f.planes[p];
+        out.planes.push_back(FramePlane{pd.offset, pd.row_bytes, pd.width, pd.height});
+    }
+    out.data.reserve(f.data.size());
+    for (std::uint8_t b : f.data) {
+        out.data.push_back(b);
+    }
+    return out;
+}
+MediaReaderStats to_reader_stats(const umbra::media::ReaderStats& s) {
+    return MediaReaderStats{
+        s.cache_hits,      s.cache_misses, s.seeks,      s.decoded_frames, s.cache_len,
+        s.cache_capacity,  s.vfr,          s.duration_frames, s.last_frame};
+}
 }  // namespace
 
 DxgiAdapterMemoryInfo DxgiBudgetWatcherHandle::current() const {
@@ -83,27 +147,108 @@ MediaBackendInfo media_backend_info() {
 
 ProbeResult probe_media(rust::Str path) {
     const auto r = umbra::media::probe(std::string_view(path.data(), path.size()));
-    const auto& m = r.value;
-    return ProbeResult{static_cast<std::int32_t>(r.status),
-                       rust::String(r.message),
-                       m.width,
-                       m.height,
-                       m.fps_num,
-                       m.fps_den,
-                       m.duration_frames,
-                       rust::String(m.codec),
-                       rust::String(m.profile),
-                       rust::String(m.pixel_format),
-                       m.bit_depth,
-                       m.audio_channels,
-                       m.audio_sample_rate,
-                       m.audio_duration_samples,
-                       rust::String(m.color_range),
-                       rust::String(m.color_primaries),
-                       rust::String(m.color_transfer),
-                       rust::String(m.color_matrix),
-                       rust::String(m.start_timecode),
-                       m.start_timecode_frame};
+    return to_probe_result(static_cast<std::int32_t>(r.status), r.message, r.value);
+}
+
+DecodedVideoFrame MediaReaderHandle::read_frame(std::int64_t timeline_frame) {
+    if (reader_ == nullptr) {
+        return DecodedVideoFrame{};
+    }
+    return to_decoded_frame(reader_->read_frame(timeline_frame));
+}
+
+std::int32_t MediaReaderHandle::prefetch(std::int64_t start_timeline_frame, std::uint32_t count) {
+    if (reader_ == nullptr) {
+        return static_cast<std::int32_t>(umbra::Status::Internal);
+    }
+    return static_cast<std::int32_t>(reader_->prefetch(start_timeline_frame, count));
+}
+
+MediaReaderStats MediaReaderHandle::stats() const {
+    if (reader_ == nullptr) {
+        return MediaReaderStats{};
+    }
+    return to_reader_stats(reader_->stats());
+}
+
+ProbeResult MediaReaderHandle::info() const {
+    if (reader_ == nullptr) {
+        return ProbeResult{};
+    }
+    return to_probe_result(static_cast<std::int32_t>(umbra::Status::Ok), "", reader_->info());
+}
+
+DecodedVideoFrame PooledMediaReaderHandle::read_frame(std::int64_t timeline_frame) {
+    if (lease_.reader() == nullptr) {
+        return DecodedVideoFrame{};
+    }
+    return to_decoded_frame(lease_.reader()->read_frame(timeline_frame));
+}
+
+std::int32_t PooledMediaReaderHandle::prefetch(std::int64_t start_timeline_frame,
+                                               std::uint32_t count) {
+    if (lease_.reader() == nullptr) {
+        return static_cast<std::int32_t>(umbra::Status::Internal);
+    }
+    return static_cast<std::int32_t>(lease_.reader()->prefetch(start_timeline_frame, count));
+}
+
+MediaReaderStats PooledMediaReaderHandle::stats() const {
+    if (lease_.reader() == nullptr) {
+        return MediaReaderStats{};
+    }
+    return to_reader_stats(lease_.reader()->stats());
+}
+
+ProbeResult PooledMediaReaderHandle::info() const {
+    if (lease_.reader() == nullptr) {
+        return ProbeResult{};
+    }
+    return to_probe_result(static_cast<std::int32_t>(umbra::Status::Ok), "",
+                           lease_.reader()->info());
+}
+
+std::unique_ptr<PooledMediaReaderHandle> MediaReaderPoolHandle::acquire(
+    rust::Str path,
+    std::int64_t target_fps_num,
+    std::int64_t target_fps_den,
+    std::int64_t hint_frame,
+    std::int32_t& out_status,
+    rust::String& out_message) const {
+    auto r = pool_.try_acquire(std::string_view(path.data(), path.size()), target_fps_num,
+                               target_fps_den, hint_frame);
+    out_status = static_cast<std::int32_t>(r.status);
+    out_message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return nullptr;
+    }
+    return std::make_unique<PooledMediaReaderHandle>(std::move(r.value));
+}
+
+MediaPoolStats MediaReaderPoolHandle::stats() const {
+    const auto s = pool_.stats();
+    return MediaPoolStats{s.max_per_item, s.max_total_idle, s.active_leases,
+                          s.idle_readers, s.total_opens,    s.reused_leases};
+}
+
+std::unique_ptr<MediaReaderHandle> open_media_reader(rust::Str path,
+                                                     std::int64_t target_fps_num,
+                                                     std::int64_t target_fps_den,
+                                                     std::int32_t& out_status,
+                                                     rust::String& out_message) {
+    auto r = umbra::media::VideoReader::open(std::string_view(path.data(), path.size()),
+                                             target_fps_num, target_fps_den);
+    out_status = static_cast<std::int32_t>(r.status);
+    out_message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return nullptr;
+    }
+    return std::make_unique<MediaReaderHandle>(std::move(r.value));
+}
+
+std::unique_ptr<MediaReaderPoolHandle> new_media_reader_pool(std::uint32_t max_per_item,
+                                                             std::uint32_t max_total_idle) {
+    return std::make_unique<MediaReaderPoolHandle>(max_per_item, max_total_idle);
 }
 
 ColorBackendInfo color_backend_info() {

@@ -21,6 +21,19 @@ UMBRA_TEST(media_backend_reports_state) {
     }
 }
 
+UMBRA_TEST(media_reader_and_pool_report_state) {
+    const auto info = umbra::media::backend_info();
+    umbra::media::ReaderPool pool(4, 8);
+    CHECK(pool.stats().max_per_item == 4);
+    auto lease = pool.try_acquire("this-file-does-not-exist.mov");
+    CHECK(!lease.is_ok());
+    if (!info.ffmpeg_enabled) {
+        CHECK(lease.status == umbra::Status::Unsupported);
+    } else {
+        CHECK(lease.status == umbra::Status::IoError);
+    }
+}
+
 UMBRA_TEST(model_backend_reports_state) {
     const auto info = umbra::model3d::backend_info();
     const auto r = umbra::model3d::import_model("this-file-does-not-exist.glb");

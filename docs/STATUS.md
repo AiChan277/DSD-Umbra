@@ -56,10 +56,12 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | CPU reference: composite modes other than Normal | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("composite mode ... (M3-09)")` | M3-09 |
 | CPU reference: media, compound, Stage, adjustment sources | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("non-generator clip source (M2/M3)")` | M2-09, M3-07, M6-09 |
 | `umbra::media::probe` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/media_io.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds enable FFmpeg 9.1 (`M2-01` done) | M2-01 |
+| `umbra::media::VideoReader` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/video_reader.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds decode cleanly (`M2-02` done) | M2-02 |
 | `umbra::ocio::ocio_load` (without `UMBRA_WITH_OCIO`) | `cpp/color_ocio/src/ocio_backend.cpp` | `Status::Unsupported` naming the CMake option | M4-01 |
 | `umbra::model3d::import_model` | `cpp/model_3d/src/model_3d.cpp` | always `Status::Unsupported` (import not implemented even when Assimp is enabled) | M7-10 |
 | Bridge mapping of `Status::Unsupported` | `crates/umbra-ffi/src/lib.rs` | maps native status `1` to `Status::Unsupported` in `FfiError::Native` (behaviour, not a stub; listed because it carries the status) | n/a |
 | Bridge test of compiled-out backends | `crates/umbra-ffi/tests/bridge.rs` | asserts that `probe_media` reports `Unsupported` when FFmpeg is off | n/a (test) |
+| Seek/pool test when FFmpeg is compiled out | `crates/umbra-app/tests/media_seek.rs` | asserts `MediaReader::open` and `MediaReaderPool::try_acquire` report `Unsupported` when FFmpeg is off | n/a (test) |
 | Native test of compiled-out backends | `tests/cpp/test_backends.cpp` | asserts `Unsupported` for compiled-out backends | n/a (test) |
 | Status enum | `cpp/common/include/umbra/status.hpp` | defines `Status::Unsupported` | n/a |
 

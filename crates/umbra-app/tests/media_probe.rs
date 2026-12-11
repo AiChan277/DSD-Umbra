@@ -173,4 +173,10 @@ fn vg_med_001_probe_test_media_and_cli_json() {
     assert_eq!(json["audio_channels"], 2);
     assert_eq!(json["audio_sample_rate"], 44100);
     assert!(json["audio_duration_samples"].as_u64().unwrap_or(0) >= 88_000, "{json}");
+
+    // 7. VFR H.264 MP4
+    let vfr = media_dir.join("vfr_h264.mp4");
+    let json = run_cli_probe(&vfr.to_string_lossy());
+    assert_eq!(json["codec"], "h264", "{json}");
+    assert_eq!(json["vfr"], true, "{json}");
 }

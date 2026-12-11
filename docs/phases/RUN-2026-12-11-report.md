@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 08:30 +07:00 |
-| Start commit / last commit | `611a7d0` / `61e6015` (plus local G0 gate fix & M2-01) |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 08:47 +07:00 |
+| Start commit / last commit | `611a7d0` / `a614f25` (plus local M2-02) |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -36,9 +36,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
   - What I thought: Kept DXGI `QueryVideoMemoryInfo` and `RegisterVideoMemoryBudgetChangeNotificationEvent` inside C++20 `umbra_common` behind the `cxx` bridge (`GV-8`, zero `unsafe` in Rust), paired with `compute_adapter_budgets` in `umbra-gpu` using `u128` percentage math so WDDM integrated GPUs (`Intel(R) Graphics`, 17.92 GiB shared) automatically use the 50% shared cap / 30% graph pool / `proxies >1080p ON` policy while discrete GPUs (`RTX 5060`, 6.96 GiB local) use the 50% VRAM graph pool (`ARCH 9.3`). Exported `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance` via `crates/umbra-app/build.rs` (`/EXPORT:...,DATA`), extended `--info` with full limits and live DXGI budgets, added tabbed `Preferences > Hardware` live GPU switching and dismissible Viewer device-loss notices (`GV-9`), implemented full GUI + headless recovery (`--debug-lose-device-after 30`) reusing the `winit` OS window cleanly, and added the CI WARP GPU job.
 - [x] M1 Verification Gate (`docs/phases/M1-report.md` + `dist\latest\`)
   - Verified all 8 Gate commands (`.\tools\ci.ps1` `ALL GATES PASSED`, `pool_reuses_textures` + `gpu_matches_cpu_reference`, `gradient_over_solid` `max_diff=0 mean=0.0`, visible `--gui-smoke` `p95=3.956ms` & `dual-monitor-grading` `p95=3.993ms`, `check_gates` 0 violations, `dumpbin` exports, `--info`) and the full NVIDIA/Intel/WARP vendor matrix (`docs/phases/M1-report.md`); AMD row marked "pending hardware".
-- [x] M2-01 FFmpeg backend and probe
-  - Changed: `tools/vcpkg-overlays/ozz-animation/{vcpkg.json,portfile.cmake,ozz-animation-config.cmake}`, `vcpkg.json`, `CMakeLists.txt`, `CMakePresets.json`, `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/media_io.cpp}`, `cpp/bridge/umbra_bridge.cc`, `Cargo.toml`, `docs/dependencies_allowlist.toml`, `crates/umbra-ffi/{build.rs,src/lib.rs}`, `crates/umbra-app/{Cargo.toml,src/main.rs,tests/media_probe.rs}`, `tests/cpp/test_backends.cpp`, `tools/{ci.ps1,generate_test_media.ps1}`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER.md,STATUS.md}`, `TASKS.md` (plus `tools/check_gates.py` in its own R-13 commit ignoring `vcpkg_installed`, `dist`, and `_upstream`).
+- [x] M2-01 FFmpeg backend and probe - commit `a614f25` (with G0 gate commit `b69a716`)
+  - Changed: `tools/vcpkg-overlays/ozz-animation/{vcpkg.json,portfile.cmake,ozz-animation-config.cmake}`, `vcpkg.json`, `CMakeLists.txt`, `CMakePresets.json`, `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/media_io.cpp}`, `cpp/bridge/umbra_bridge.cc`, `Cargo.toml`, `docs/dependencies_allowlist.toml`, `crates/umbra-ffi/{build.rs,src/lib.rs}`, `crates/umbra-app/{Cargo.toml,src/main.rs,tests/media_probe.rs}`, `tests/cpp/test_backends.cpp`, `tools/{ci.ps1,generate_test_media.ps1}`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER.md,STATUS.md}`, `TASKS.md` (plus `tools/check_gates.py` in its own R-13 commit `b69a716` ignoring `vcpkg_installed`, `dist`, and `_upstream`).
   - What I thought: VS 2022 Build Tools ships only the `vcpkg` tool without `ports/`, and upstream `microsoft/vcpkg` lacks `ozz-animation`, so I cloned full `vcpkg` outside the repo (`D:\Project\_ext\vcpkg`) with a local binary cache (`D:\vcpkg-cache`) and added a clean MIT `ozz-animation` v0.16.0 overlay in `tools/vcpkg-overlays/` so `windows-full` builds all 46 native ports without weakening `vcpkg.json`. Verified `FFmpeg 9.1` builds with zero `--enable-gpl` / `--enable-nonfree` flags (OpenH264, SVT-AV1, dav1d, libvpl/QSV, nvcodec, amf, vulkan, opus, vpx, zlib) and reports hardware decoders `[cuda, dxva2, qsv, d3d11va, vulkan, d3d12va, amf]`. Used `setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv` + `-movflags +write_colr` in `tools/generate_test_media.ps1` so generated MOV/MP4 fixtures carry complete Rec.709 VUI/colr tags instead of `unknown`, parsed SMPTE timecode via `std::from_chars` without C4996 warnings under `/WX`, fixed `crates/umbra-ffi/build.rs` to strip `\\?\` UNC prefixes and map `RelWithDebInfo` -> `RELEASE` targets cleanly when `vcpkg_installed/` is present while honoring `UMBRA_FORCE_NO_NATIVE=1` for CI, and preserved caller `VCPKG_ROOT` in `tools/ci.ps1` (since `vcvars64.bat` overwrites it) with all 13 gates (`G0`..`G12`) green.
+- [x] M2-02 Decode and frame-accurate seek
+  - Changed: `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/{media_io.cpp,video_reader.cpp}}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-app/{src/main.rs,tests/{media_probe.rs,media_seek.rs}}`, `tests/cpp/test_backends.cpp`, `tools/generate_test_media.ps1`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER.md,STATUS.md}`, `TASKS.md`.
+  - What I thought: Kept packet demux, FFmpeg decode, keyframe-backoff seek (`AVSEEK_FLAG_BACKWARD`), B-frame `AV_FRAME_FLAG_DISCARD` filtering, 8-frame look-ahead window, and mutex-guarded LRU `ReaderPool` (`max 4 concurrent leases per (path, target_fps)` with `std::shared_ptr<State>` in RAII `Lease` so drop order is always memory-safe) in `cpp/media_io/src/video_reader.cpp`, exposing packed padding-free planes over `cxx` (`crates/umbra-ffi`) with zero `unsafe` in Rust. Anchored `base_pts` to the first presented decoded frame on `open()` so container `elst` offsets never drift PTS-to-frame mapping, trimmed B-frame pyramid tail slots during `probe()` packet-delta VFR detection so `hevc_nvenc` Main10 B-frames never false-trigger `vfr`, and generated true variable-frame-rate H.264 (`vfr_h264.mp4` via `settb=1/1000` + `setpts` + `-enc_time_base 1/1000` + `-fps_mode passthrough`) alongside CFR fixtures. Verified 1,400 bit-exact random seeks across ProRes HQ 10-bit, DNxHR HQX 10-bit, H.264, HEVC 10-bit, PNG image sequence, and VFR H.264 conformed to 24 fps and 30 fps (`VG-MED-002` passed in 94.92s), 8/8 look-ahead prefetch hits, and `ReaderPool` 4-reader limit + reuse.
 
 ## 2. What failed
 
@@ -66,6 +69,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 * M1-13: Native Windows DXGI `QueryVideoMemoryInfo` + `RegisterVideoMemoryBudgetChangeNotificationEvent` (`cpp/common`, `umbra-ffi`), `NvOptimusEnablement` & `AmdPowerXpressRequestHighPerformance` `/EXPORT` (`umbra-app/build.rs`), full adapter/limits/budget `--info`, `Preferences > Hardware` live GPU switching, device-loss recovery + Viewer notice (`--debug-lose-device-after <N>`), and CI WARP job (`.github/workflows/ci.yml`)
 * M1 milestone verification report (`docs/phases/M1-report.md`) and staged release build in `D:\Project\DSD-Umbra\dist\latest\` (`BUILD-INFO.txt`, `umbra-app.exe`, `shaders/`, `assets/`)
 * M2-01: Local `vcpkg` + `ozz-animation` overlay (`vcpkg.json` + 46 native ports including LGPL FFmpeg 9.1, OCIO 2.6.0, Assimp 6.0.6, OpenEXR 3.5.5, ozz 0.16.0), `cmake --preset windows-full` + `-Full` gates `G9`..`G12` in `tools/ci.ps1`, `MediaInfo` full colour/profile/audio/timecode fields, `umbra-app --probe <file>` JSON output, `tools/generate_test_media.ps1`, and `VG-MED-001` (`crates/umbra-app/tests/media_probe.rs`)
+* M2-02: `VideoReader` and `ReaderPool` (`cpp/media_io/src/video_reader.cpp`), safe `MediaReader`/`MediaReaderPool`/`DecodedVideoFrame` `cxx` bridge (`umbra-ffi`), `MediaInfo::vfr` packet-delta detection + CLI JSON `vfr` field, 8-frame look-ahead (`prefetch`), VFR nearest-frame PTS conform, `vfr_h264.mp4` fixture, and `VG-MED-002` (`crates/umbra-app/tests/media_seek.rs`)
 
 ## 4. Where the build is
 
@@ -89,7 +93,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
 | `M1` | 13 / 13 | Pass on local matrix (AMD pending hardware) | M1-07, M1-09..M1-13: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
-| `M2` | 1 / 14 | In progress | - (media probe CPU/CLI verified; GPU M2-03+ next) |
+| `M2` | 2 / 14 | In progress | - (software decode/seek verified; hardware decode M2-03 next) |
 | M3 | 0 / 16 | Not started | - |
 | M4 | 0 / 14 | Not started | - |
 | M5 | 0 / 9 | Not started | - |
@@ -100,4 +104,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M2-02 Decode and frame-accurate seek (`VG-MED-002`) through M2-14
+* M2-03 Hardware decode (D3D12VA, D3D11VA, NVDEC, QSV, Vulkan Video, dav1d; fallback parity) through M2-14

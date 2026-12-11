@@ -9,16 +9,66 @@
 #include "rust/cxx.h"
 #include "umbra/cube_lut.hpp"
 #include "umbra/dxgi_memory.hpp"
+#include "umbra/media_io.hpp"
 
 namespace umbra::ffi {
 
 struct MediaBackendInfo;
 struct ProbeResult;
+struct FramePlane;
+struct DecodedVideoFrame;
+struct MediaReaderStats;
+struct MediaPoolStats;
 struct ColorBackendInfo;
 struct Model3dBackendInfo;
 struct Rgb;
 struct DxgiMemorySegment;
 struct DxgiAdapterMemoryInfo;
+
+class MediaReaderHandle {
+public:
+    explicit MediaReaderHandle(std::unique_ptr<umbra::media::VideoReader> reader)
+        : reader_(std::move(reader)) {}
+
+    [[nodiscard]] DecodedVideoFrame read_frame(std::int64_t timeline_frame);
+    [[nodiscard]] std::int32_t prefetch(std::int64_t start_timeline_frame, std::uint32_t count);
+    [[nodiscard]] MediaReaderStats stats() const;
+    [[nodiscard]] ProbeResult info() const;
+
+private:
+    std::unique_ptr<umbra::media::VideoReader> reader_;
+};
+
+class PooledMediaReaderHandle {
+public:
+    explicit PooledMediaReaderHandle(umbra::media::ReaderPool::Lease lease)
+        : lease_(std::move(lease)) {}
+
+    [[nodiscard]] DecodedVideoFrame read_frame(std::int64_t timeline_frame);
+    [[nodiscard]] std::int32_t prefetch(std::int64_t start_timeline_frame, std::uint32_t count);
+    [[nodiscard]] MediaReaderStats stats() const;
+    [[nodiscard]] ProbeResult info() const;
+
+private:
+    umbra::media::ReaderPool::Lease lease_;
+};
+
+class MediaReaderPoolHandle {
+public:
+    MediaReaderPoolHandle(std::uint32_t max_per_item, std::uint32_t max_total_idle)
+        : pool_(max_per_item, max_total_idle) {}
+
+    [[nodiscard]] std::unique_ptr<PooledMediaReaderHandle> acquire(rust::Str path,
+                                                                   std::int64_t target_fps_num,
+                                                                   std::int64_t target_fps_den,
+                                                                   std::int64_t hint_frame,
+                                                                   std::int32_t& out_status,
+                                                                   rust::String& out_message) const;
+    [[nodiscard]] MediaPoolStats stats() const;
+
+private:
+    mutable umbra::media::ReaderPool pool_;
+};
 
 // Opaque wrapper for Windows DXGI budget notifications.
 class DxgiBudgetWatcherHandle {
@@ -51,6 +101,13 @@ private:
 
 MediaBackendInfo media_backend_info();
 ProbeResult probe_media(rust::Str path);
+std::unique_ptr<MediaReaderHandle> open_media_reader(rust::Str path,
+                                                     std::int64_t target_fps_num,
+                                                     std::int64_t target_fps_den,
+                                                     std::int32_t& out_status,
+                                                     rust::String& out_message);
+std::unique_ptr<MediaReaderPoolHandle> new_media_reader_pool(std::uint32_t max_per_item,
+                                                             std::uint32_t max_total_idle);
 ColorBackendInfo color_backend_info();
 Model3dBackendInfo model3d_backend_info();
 // Throws (-> Rust Err) on malformed LUT text.

@@ -11,7 +11,9 @@ if(WIN32)
 endif()
 
 # ---------------------------------------------------------------- media_io
-add_library(umbra_media_io STATIC media_io/src/media_io.cpp)
+add_library(umbra_media_io STATIC
+  media_io/src/media_io.cpp
+  media_io/src/video_reader.cpp)
 target_include_directories(umbra_media_io PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/media_io/include>
   $<INSTALL_INTERFACE:include>)

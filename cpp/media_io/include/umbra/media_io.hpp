@@ -2,7 +2,9 @@
 // docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md §3 (Media) / §6 (Deliver).
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +12,9 @@
 #include "umbra/status.hpp"
 
 namespace umbra::media {
+
+inline constexpr std::uint32_t kDefaultLookAheadFrames = 8;
+inline constexpr std::uint32_t kDefaultMaxReadersPerItem = 4;
 
 struct BackendInfo {
     bool ffmpeg_enabled = false;
@@ -25,6 +30,7 @@ struct MediaInfo {
     std::int64_t fps_num = 0;
     std::int64_t fps_den = 1;
     std::int64_t duration_frames = 0;
+    bool vfr = false;
     std::string codec;
     std::string profile;
     std::string pixel_format;
@@ -38,6 +44,123 @@ struct MediaInfo {
     std::string color_matrix;
     std::string start_timecode;    // e.g. "01:00:00:00"
     std::int64_t start_timecode_frame = 0;
+};
+
+struct PlaneDesc {
+    std::uint32_t offset = 0;
+    std::uint32_t row_bytes = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+struct DecodedFrame {
+    std::int64_t timeline_frame = 0;
+    std::int64_t source_pts = 0;
+    std::int64_t pts_num = 0;
+    std::int64_t pts_den = 1;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint8_t bit_depth = 0;
+    std::uint8_t num_planes = 0;
+    bool is_keyframe = false;
+    std::string pixel_format;
+    std::string color_range;
+    std::string color_primaries;
+    std::string color_transfer;
+    std::string color_matrix;
+    std::string chroma_location;
+    std::array<PlaneDesc, 4> planes{};
+    std::vector<std::uint8_t> data;
+};
+
+struct ReaderStats {
+    std::uint64_t cache_hits = 0;
+    std::uint64_t cache_misses = 0;
+    std::uint64_t seeks = 0;
+    std::uint64_t decoded_frames = 0;
+    std::uint32_t cache_len = 0;
+    std::uint32_t cache_capacity = kDefaultLookAheadFrames;
+    bool vfr = false;
+    std::int64_t duration_frames = 0;
+    std::int64_t last_frame = 0;
+};
+
+struct PoolStats {
+    std::uint32_t max_per_item = kDefaultMaxReadersPerItem;
+    std::uint32_t max_total_idle = 16;
+    std::uint32_t active_leases = 0;
+    std::uint32_t idle_readers = 0;
+    std::uint64_t total_opens = 0;
+    std::uint64_t reused_leases = 0;
+};
+
+class VideoReader {
+public:
+    ~VideoReader();
+    VideoReader(const VideoReader&) = delete;
+    VideoReader& operator=(const VideoReader&) = delete;
+    VideoReader(VideoReader&&) noexcept;
+    VideoReader& operator=(VideoReader&&) noexcept;
+
+    // Open a media file or printf image sequence for frame-accurate decode.
+    // Pass target_fps_num <= 0 to keep the source's native rate; otherwise VFR/CFR
+    // timestamps are conformed to the nearest timeline frame at target_fps.
+    [[nodiscard]] static Result<std::unique_ptr<VideoReader>> open(
+        std::string_view path, std::int64_t target_fps_num = 0, std::int64_t target_fps_den = 1);
+
+    [[nodiscard]] Result<DecodedFrame> read_frame(std::int64_t timeline_frame);
+    [[nodiscard]] Status prefetch(std::int64_t start_timeline_frame,
+                                  std::uint32_t count = kDefaultLookAheadFrames);
+    [[nodiscard]] ReaderStats stats() const;
+    [[nodiscard]] const MediaInfo& info() const;
+
+private:
+    struct Impl;
+    explicit VideoReader(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+
+class ReaderPool {
+public:
+    struct State;
+
+    class Lease {
+    public:
+        Lease() = default;
+        ~Lease();
+        Lease(const Lease&) = delete;
+        Lease& operator=(const Lease&) = delete;
+        Lease(Lease&&) noexcept;
+        Lease& operator=(Lease&&) noexcept;
+
+        [[nodiscard]] VideoReader* reader() noexcept { return reader_.get(); }
+        [[nodiscard]] const VideoReader* reader() const noexcept { return reader_.get(); }
+        [[nodiscard]] explicit operator bool() const noexcept { return reader_ != nullptr; }
+
+    private:
+        friend class ReaderPool;
+        Lease(std::shared_ptr<State> state, std::string key, std::unique_ptr<VideoReader> reader);
+        std::shared_ptr<State> state_;
+        std::string key_;
+        std::unique_ptr<VideoReader> reader_;
+    };
+
+    explicit ReaderPool(std::uint32_t max_per_item = kDefaultMaxReadersPerItem,
+                        std::uint32_t max_total_idle = 16);
+    ~ReaderPool();
+    ReaderPool(const ReaderPool&) = delete;
+    ReaderPool& operator=(const ReaderPool&) = delete;
+    ReaderPool(ReaderPool&&) noexcept;
+    ReaderPool& operator=(ReaderPool&&) noexcept;
+
+    [[nodiscard]] Result<Lease> try_acquire(std::string_view path,
+                                            std::int64_t target_fps_num = 0,
+                                            std::int64_t target_fps_den = 1,
+                                            std::int64_t hint_frame = 0);
+    [[nodiscard]] PoolStats stats() const;
+
+private:
+    std::shared_ptr<State> state_;
 };
 
 [[nodiscard]] BackendInfo backend_info();

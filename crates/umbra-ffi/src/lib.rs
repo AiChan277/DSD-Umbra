@@ -26,6 +26,7 @@ mod bridge {
         fps_num: i64,
         fps_den: i64,
         duration_frames: i64,
+        vfr: bool,
         codec: String,
         profile: String,
         pixel_format: String,
@@ -39,6 +40,60 @@ mod bridge {
         color_matrix: String,
         start_timecode: String,
         start_timecode_frame: i64,
+    }
+
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct FramePlane {
+        offset: u32,
+        row_bytes: u32,
+        width: u32,
+        height: u32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct DecodedVideoFrame {
+        status: i32,
+        message: String,
+        timeline_frame: i64,
+        source_pts: i64,
+        pts_num: i64,
+        pts_den: i64,
+        width: u32,
+        height: u32,
+        bit_depth: u8,
+        num_planes: u8,
+        is_keyframe: bool,
+        pixel_format: String,
+        color_range: String,
+        color_primaries: String,
+        color_transfer: String,
+        color_matrix: String,
+        chroma_location: String,
+        planes: Vec<FramePlane>,
+        data: Vec<u8>,
+    }
+
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct MediaReaderStats {
+        cache_hits: u64,
+        cache_misses: u64,
+        seeks: u64,
+        decoded_frames: u64,
+        cache_len: u32,
+        cache_capacity: u32,
+        vfr: bool,
+        duration_frames: i64,
+        last_frame: i64,
+    }
+
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct MediaPoolStats {
+        max_per_item: u32,
+        max_total_idle: u32,
+        active_leases: u32,
+        idle_readers: u32,
+        total_opens: u64,
+        reused_leases: u64,
     }
 
     #[derive(Debug, Clone)]
@@ -92,9 +147,54 @@ mod bridge {
 
         type CubeLutHandle;
         type DxgiBudgetWatcherHandle;
+        type MediaReaderHandle;
+        type PooledMediaReaderHandle;
+        type MediaReaderPoolHandle;
 
         fn media_backend_info() -> MediaBackendInfo;
         fn probe_media(path: &str) -> ProbeResult;
+        fn open_media_reader(
+            path: &str,
+            target_fps_num: i64,
+            target_fps_den: i64,
+            out_status: &mut i32,
+            out_message: &mut String,
+        ) -> UniquePtr<MediaReaderHandle>;
+        fn read_frame(self: Pin<&mut MediaReaderHandle>, timeline_frame: i64) -> DecodedVideoFrame;
+        fn prefetch(
+            self: Pin<&mut MediaReaderHandle>,
+            start_timeline_frame: i64,
+            count: u32,
+        ) -> i32;
+        fn stats(self: &MediaReaderHandle) -> MediaReaderStats;
+        fn info(self: &MediaReaderHandle) -> ProbeResult;
+
+        fn new_media_reader_pool(
+            max_per_item: u32,
+            max_total_idle: u32,
+        ) -> UniquePtr<MediaReaderPoolHandle>;
+        fn acquire(
+            self: &MediaReaderPoolHandle,
+            path: &str,
+            target_fps_num: i64,
+            target_fps_den: i64,
+            hint_frame: i64,
+            out_status: &mut i32,
+            out_message: &mut String,
+        ) -> UniquePtr<PooledMediaReaderHandle>;
+        fn stats(self: &MediaReaderPoolHandle) -> MediaPoolStats;
+
+        fn read_frame(
+            self: Pin<&mut PooledMediaReaderHandle>,
+            timeline_frame: i64,
+        ) -> DecodedVideoFrame;
+        fn prefetch(
+            self: Pin<&mut PooledMediaReaderHandle>,
+            start_timeline_frame: i64,
+            count: u32,
+        ) -> i32;
+        fn stats(self: &PooledMediaReaderHandle) -> MediaReaderStats;
+        fn info(self: &PooledMediaReaderHandle) -> ProbeResult;
         fn color_backend_info() -> ColorBackendInfo;
         fn model3d_backend_info() -> Model3dBackendInfo;
         fn parse_cube_lut(text: &str) -> Result<UniquePtr<CubeLutHandle>>;
@@ -124,8 +224,8 @@ mod bridge {
 }
 
 pub use bridge::{
-    ColorBackendInfo, DxgiAdapterMemoryInfo, DxgiMemorySegment, MediaBackendInfo,
-    Model3dBackendInfo, ProbeResult, Rgb,
+    ColorBackendInfo, DecodedVideoFrame, DxgiAdapterMemoryInfo, DxgiMemorySegment, FramePlane,
+    MediaBackendInfo, MediaPoolStats, MediaReaderStats, Model3dBackendInfo, ProbeResult, Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -290,5 +390,208 @@ impl DxgiBudgetWatcher {
     pub fn poll_changed(&self) -> Option<DxgiAdapterMemoryInfo> {
         let mut out = DxgiAdapterMemoryInfo::default();
         if self.0.as_ref().is_some_and(|h| h.poll_changed(&mut out)) { Some(out) } else { None }
+    }
+}
+
+impl DecodedVideoFrame {
+    /// Tightly packed byte slice for decoded plane `index`.
+    #[must_use]
+    pub fn plane_bytes(&self, index: usize) -> Option<&[u8]> {
+        let pd = self.planes.get(index)?;
+        let start = usize::try_from(pd.offset).ok()?;
+        let len =
+            usize::try_from(pd.row_bytes).ok()?.checked_mul(usize::try_from(pd.height).ok()?)?;
+        self.data.get(start..start.checked_add(len)?)
+    }
+}
+
+fn check_decoded(mut frame: DecodedVideoFrame) -> Result<DecodedVideoFrame, FfiError> {
+    match Status::from_i32(frame.status) {
+        Status::Ok => Ok(frame),
+        status => Err(FfiError::Native { status, message: std::mem::take(&mut frame.message) }),
+    }
+}
+
+fn check_status_code(code: i32, op: &str) -> Result<(), FfiError> {
+    match Status::from_i32(code) {
+        Status::Ok => Ok(()),
+        status => Err(FfiError::Native { status, message: format!("{op} failed") }),
+    }
+}
+
+/// Stateful FFmpeg video decoder with 8-frame look-ahead and frame-accurate seeking (EMAD §7.1).
+pub struct MediaReader(cxx::UniquePtr<bridge::MediaReaderHandle>);
+
+impl std::fmt::Debug for MediaReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaReader").field("stats", &self.stats()).finish()
+    }
+}
+
+fn empty_probe_result() -> ProbeResult {
+    ProbeResult {
+        status: Status::Internal as i32,
+        message: "null MediaReader".to_owned(),
+        width: 0,
+        height: 0,
+        fps_num: 0,
+        fps_den: 1,
+        duration_frames: 0,
+        vfr: false,
+        codec: String::new(),
+        profile: String::new(),
+        pixel_format: String::new(),
+        bit_depth: 0,
+        audio_channels: 0,
+        audio_sample_rate: 0,
+        audio_duration_samples: 0,
+        color_range: String::new(),
+        color_primaries: String::new(),
+        color_transfer: String::new(),
+        color_matrix: String::new(),
+        start_timecode: String::new(),
+        start_timecode_frame: 0,
+    }
+}
+
+impl MediaReader {
+    /// Open `path` at native rate (`target_fps_num <= 0`) or conformed to `target_fps`.
+    pub fn open(path: &str, target_fps_num: i64, target_fps_den: i64) -> Result<Self, FfiError> {
+        let mut status = 0i32;
+        let mut message = String::new();
+        let ptr = bridge::open_media_reader(
+            path,
+            target_fps_num,
+            target_fps_den,
+            &mut status,
+            &mut message,
+        );
+        if ptr.is_null() {
+            return Err(FfiError::Native { status: Status::from_i32(status), message });
+        }
+        Ok(Self(ptr))
+    }
+
+    pub fn read_frame(&mut self, timeline_frame: i64) -> Result<DecodedVideoFrame, FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaReader".to_owned(),
+            });
+        };
+        check_decoded(pin.read_frame(timeline_frame))
+    }
+
+    pub fn prefetch(&mut self, start_timeline_frame: i64, count: u32) -> Result<(), FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaReader".to_owned(),
+            });
+        };
+        check_status_code(pin.prefetch(start_timeline_frame, count), "prefetch")
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> MediaReaderStats {
+        self.0.as_ref().map_or_else(MediaReaderStats::default, bridge::MediaReaderHandle::stats)
+    }
+
+    #[must_use]
+    pub fn info(&self) -> ProbeResult {
+        self.0.as_ref().map_or_else(empty_probe_result, bridge::MediaReaderHandle::info)
+    }
+}
+
+/// Checked-out reader lease returned to [`MediaReaderPool`] on drop.
+pub struct PooledMediaReader(cxx::UniquePtr<bridge::PooledMediaReaderHandle>);
+
+impl std::fmt::Debug for PooledMediaReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PooledMediaReader").field("stats", &self.stats()).finish()
+    }
+}
+
+impl PooledMediaReader {
+    pub fn read_frame(&mut self, timeline_frame: i64) -> Result<DecodedVideoFrame, FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null PooledMediaReader".to_owned(),
+            });
+        };
+        check_decoded(pin.read_frame(timeline_frame))
+    }
+
+    pub fn prefetch(&mut self, start_timeline_frame: i64, count: u32) -> Result<(), FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null PooledMediaReader".to_owned(),
+            });
+        };
+        check_status_code(pin.prefetch(start_timeline_frame, count), "prefetch")
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> MediaReaderStats {
+        self.0
+            .as_ref()
+            .map_or_else(MediaReaderStats::default, bridge::PooledMediaReaderHandle::stats)
+    }
+
+    #[must_use]
+    pub fn info(&self) -> ProbeResult {
+        self.0.as_ref().map_or_else(empty_probe_result, bridge::PooledMediaReaderHandle::info)
+    }
+}
+
+/// Thread-safe reader pool bounded to `max_per_item` concurrent readers (EMAD §7.1: max 4).
+pub struct MediaReaderPool(cxx::UniquePtr<bridge::MediaReaderPoolHandle>);
+
+impl std::fmt::Debug for MediaReaderPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaReaderPool").field("stats", &self.stats()).finish()
+    }
+}
+
+impl MediaReaderPool {
+    #[must_use]
+    pub fn new(max_per_item: u32, max_total_idle: u32) -> Self {
+        Self(bridge::new_media_reader_pool(max_per_item, max_total_idle))
+    }
+
+    pub fn try_acquire(
+        &self,
+        path: &str,
+        target_fps_num: i64,
+        target_fps_den: i64,
+        hint_frame: i64,
+    ) -> Result<PooledMediaReader, FfiError> {
+        let Some(pool) = self.0.as_ref() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaReaderPool".to_owned(),
+            });
+        };
+        let mut status = 0i32;
+        let mut message = String::new();
+        let ptr = pool.acquire(
+            path,
+            target_fps_num,
+            target_fps_den,
+            hint_frame,
+            &mut status,
+            &mut message,
+        );
+        if ptr.is_null() {
+            return Err(FfiError::Native { status: Status::from_i32(status), message });
+        }
+        Ok(PooledMediaReader(ptr))
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> MediaPoolStats {
+        self.0.as_ref().map_or_else(MediaPoolStats::default, bridge::MediaReaderPoolHandle::stats)
     }
 }

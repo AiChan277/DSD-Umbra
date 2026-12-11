@@ -148,4 +148,20 @@ if ($Force -or -not (Test-Path $wav44)) {
     )
 }
 
+$vfrOut = Join-Path $OutDir 'vfr_h264.mp4'
+if ($Force -or -not (Test-Path $vfrOut)) {
+    $h264Enc = if ($encoders -match 'libopenh264') { 'libopenh264' } else { 'h264_mf' }
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=2',
+        '-vf', "settb=expr=1/1000,setpts='(N*0.04+0.015*sin(N*1.1))/TB',$colorSetparams",
+        '-fps_mode', 'passthrough',
+        '-enc_time_base', '1/1000',
+        '-video_track_timescale', '1000',
+        '-c:v', $h264Enc, '-pix_fmt', 'yuv420p',
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+        '-movflags', '+write_colr',
+        $vfrOut
+    )
+}
+
 Write-Output "Generated M2 test media cleanly into $OutDir"

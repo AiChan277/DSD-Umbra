@@ -483,13 +483,20 @@ are generated into `target/test-media/` by `tools/generate_test_media.ps1` using
 ### 7.1 Decode (M2-02)
 
 * Frame-accurate seek: seek to the keyframe at or before the target PTS (`av_seek_frame` with
-  `AVSEEK_FLAG_BACKWARD`), decode forward to the exact frame; PTS to frame mapping uses the stream
-  time base and start time, never wall clock. Variable frame rate files are conformed by PTS to the
-  nearest timeline frame (reported in the Media page).
-* Per open reader: one decoder context and a small decoded-frame look-ahead (8 frames). Readers are
-  pooled per media item (max 4 concurrent readers per item for multicam / timeline reuse).
-* Test: for each test file, decoding frame N directly after a seek equals frame N obtained by
-  sequential decode (bit-exact planes) for N in a random set of 200 frames.
+  `AVSEEK_FLAG_BACKWARD`), decode forward (skipping `AV_FRAME_FLAG_DISCARD` pre-roll frames) to
+  the exact frame; PTS to frame mapping uses the stream time base and decoded frame-0 anchor
+  `base_pts`, never wall clock. Variable frame rate files are detected by `probe()` (`MediaInfo::vfr`
+  from rate mismatch or sorted packet PTS delta spread) and conformed by PTS to the nearest
+  timeline frame (reported in the Media page and CLI `--probe` JSON `vfr` field).
+* Per open reader (`VideoReader` in `cpp/media_io/src/video_reader.cpp`, `umbra_ffi::MediaReader`):
+  one decoder context and an 8-frame decoded-frame look-ahead window (`DecodedFrame` packed
+  plane bytes + `PlaneDesc[4]` metadata; pre-populated via `prefetch(start, count)`). Readers are
+  pooled per `(path, target_fps)` media item (`ReaderPool` / `umbra_ffi::MediaReaderPool`, max 4
+  concurrent leases per item for multicam / timeline reuse; 5th concurrent acquire returns
+  `Status::OutOfMemory`, while released readers return to idle LRU keeping cursor/cache warm).
+* Test: for each test file (including synthetic VFR `target/test-media/vfr_h264.mp4` conformed to
+  24 fps and 30 fps), decoding frame N directly after a seek equals frame N obtained by
+  sequential decode (bit-exact planes) for N in a random set of 200 frames (`VG-MED-002`).
 
 ### 7.2 Hardware decode (M2-03, M2-12)
 
