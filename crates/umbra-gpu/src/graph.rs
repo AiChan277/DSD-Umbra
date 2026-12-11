@@ -337,6 +337,20 @@ impl RenderGraph {
         maybe_pixels.ok_or_else(|| GpuError::Readback("missing readback buffer".to_owned()))
     }
 
+    /// Execute the graph, keep `output` leased in `pool`, and return its pixels too.
+    pub fn execute_keep_and_readback_rgba32f(
+        &self,
+        gpu: &GpuDevice,
+        pool: &mut TexturePool,
+        shaders: &mut ShaderCache,
+        output: VirtualImageId,
+    ) -> Result<(TextureHandle, Vec<[f32; 4]>), GpuError> {
+        let (handle, maybe_pixels) = self.execute_inner(gpu, pool, shaders, output, true)?;
+        let pixels =
+            maybe_pixels.ok_or_else(|| GpuError::Readback("missing readback buffer".to_owned()))?;
+        Ok((handle, pixels))
+    }
+
     fn execute_inner(
         &self,
         gpu: &GpuDevice,
@@ -591,6 +605,65 @@ impl RenderGraph {
 
         gpu.check_health()?;
         Ok((output_handle, pixels))
+    }
+
+    /// Blit a pooled `Rgba32Float` display image onto a caller-owned `Rgba8Unorm` storage view
+    /// using `color/viewer_blit.wgsl` (`ARCH 7`, `GV-5`).
+    pub fn blit_handle_to_rgba8_storage(
+        gpu: &GpuDevice,
+        pool: &TexturePool,
+        shaders: &mut ShaderCache,
+        src_handle: TextureHandle,
+        dst_view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        gpu.check_health()?;
+        if width == 0 || height == 0 {
+            return Err(GpuError::InvalidGraph("zero-size viewer blit target".to_owned()));
+        }
+        let src_tex = pool.get(src_handle).ok_or_else(|| {
+            GpuError::InvalidGraph("missing source handle for viewer blit".to_owned())
+        })?;
+        let layout_key = vec![vec![
+            LayoutEntryKey { binding: 0, kind: BindingKind::SampledTexture2d },
+            LayoutEntryKey { binding: 1, kind: BindingKind::StorageWriteRgba8Unorm },
+        ]];
+        let (pipeline, bg_layouts) = shaders.get_or_create_compute_pipeline(
+            gpu.device(),
+            "color/viewer_blit.wgsl",
+            "cs_main",
+            &layout_key,
+        )?;
+        let bg = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("umbra-viewer-blit-bg"),
+            layout: &bg_layouts[0],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&src_tex.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(dst_view),
+                },
+            ],
+        });
+        let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("umbra-viewer-blit-encoder"),
+        });
+        {
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("umbra-viewer-blit-pass"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&pipeline);
+            cpass.set_bind_group(0, &bg, &[]);
+            cpass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+        }
+        gpu.queue().submit(std::iter::once(encoder.finish()));
+        gpu.check_health()?;
+        Ok(())
     }
 }
 

@@ -210,6 +210,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     };
     let options = gui::GuiOptions {
         gpu_config: gpu_cfg,
+        project_path: cli.project,
         theme_id: cli.theme,
         workspace_id: cli.workspace,
         keymap_id: cli.keymap,
@@ -225,13 +226,16 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         let pages: Vec<&str> = report.pages_visited.iter().map(|p| p.title()).collect();
         let shift6 = report.shortcut_shift_6_page.map_or("none", |p| p.title());
         let ws_rt = if report.workspace_roundtrip { "ok" } else { "fail" };
+        let v_pick = if report.viewer_pick_ok { "ok" } else { "fail" };
         println!(
-            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) workspace_roundtrip={} monitors={} missing_monitor_fallback={} tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) workspace_roundtrip={} viewer_pick={} ({}) monitors={} missing_monitor_fallback={} tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
             report.adapter_name,
             report.backend,
             report.pages_visited.len(),
             pages.join(", "),
             ws_rt,
+            v_pick,
+            report.viewer_pick_summary,
             report.monitors,
             report.missing_monitor_fallback,
             report.tear_off_os_windows,

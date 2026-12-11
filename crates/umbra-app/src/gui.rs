@@ -2,16 +2,20 @@
 //! Renders on the shared `umbra_gpu::device::GpuDevice` and supports native multi-viewport
 //! panel tear-off (`docs/ARCHITECTURE.md` §10, ADR-0002).
 
+use crate::render_gpu::ViewerGpuSession;
+use crate::scenes;
 use anyhow::Context as _;
 use dear_imgui_rs::{ConfigFlags, Context, Key, TextureId};
 use dear_imgui_wgpu::multi_viewport::WinitViewportRoute;
 use dear_imgui_wgpu::{
-    FramebufferExtent, GammaMode, WgpuInitInfo, WgpuRenderer, WgpuViewportSurfaceConfig,
+    ExternalTextureId, FramebufferExtent, GammaMode, WgpuInitInfo, WgpuRenderer,
+    WgpuViewportSurfaceConfig,
 };
 use dear_imgui_winit::{HiDpiMode, WinitPlatform};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+use umbra_core::project::Project;
 use umbra_gpu::device::{GpuConfig, GpuDevice};
 use umbra_gpu::wgpu;
 use umbra_ui::commands::{KeymapPresetId, default_user_overlay_path};
@@ -32,6 +36,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 #[derive(Debug, Clone)]
 pub struct GuiOptions {
     pub gpu_config: GpuConfig,
+    pub project_path: Option<PathBuf>,
     pub theme_id: Option<String>,
     pub workspace_id: String,
     pub keymap_id: Option<String>,
@@ -48,6 +53,7 @@ impl Default for GuiOptions {
     fn default() -> Self {
         Self {
             gpu_config: GpuConfig::default(),
+            project_path: None,
             theme_id: None,
             workspace_id: "umbra-default".to_owned(),
             keymap_id: None,
@@ -69,6 +75,8 @@ pub struct GuiSmokeReport {
     pub backend: String,
     pub pages_visited: Vec<Page>,
     pub workspace_roundtrip: bool,
+    pub viewer_pick_ok: bool,
+    pub viewer_pick_summary: String,
     pub monitors: usize,
     pub missing_monitor_fallback: bool,
     pub tear_off_os_windows: usize,
@@ -85,6 +93,7 @@ enum SmokePhase {
     Warmup(u32),
     WalkPages(usize, u32),
     VerifyWorkspaceRoundTrip,
+    VerifyViewerPick,
     IdleMeasure(Vec<f64>),
     WaitTearOff(u32),
     WaitRedock(u32),
@@ -99,6 +108,8 @@ struct SmokeDriver {
     tear_off_target: Option<Panel>,
     baseline_os_windows: usize,
     workspace_roundtrip: bool,
+    viewer_pick_ok: bool,
+    viewer_pick_summary: String,
     pages_visited: Vec<Page>,
     tear_off_os_windows: usize,
     redocked_os_windows: usize,
@@ -117,6 +128,8 @@ impl SmokeDriver {
             tear_off_target: None,
             baseline_os_windows: 1,
             workspace_roundtrip: false,
+            viewer_pick_ok: false,
+            viewer_pick_summary: String::new(),
             pages_visited: Vec::new(),
             tear_off_os_windows: 0,
             redocked_os_windows: 0,
@@ -151,6 +164,10 @@ impl SmokeDriver {
             }
             SmokePhase::VerifyWorkspaceRoundTrip => {
                 shell.set_page(Page::Color);
+            }
+            SmokePhase::VerifyViewerPick => {
+                shell.set_page(Page::Color);
+                shell.viewer_mut().pick_center();
             }
             SmokePhase::IdleMeasure(_) => {
                 shell.set_page(Page::Color);
@@ -241,13 +258,51 @@ impl SmokeDriver {
                     Ok(()) => {
                         self.workspace_roundtrip = true;
                         self.baseline_os_windows = os_windows;
-                        self.phase = SmokePhase::IdleMeasure(Vec::with_capacity(32));
+                        self.phase = SmokePhase::VerifyViewerPick;
                     }
                     Err(e) => {
                         self.failure = Some(e);
                         self.phase = SmokePhase::Finished;
                     }
                 }
+            }
+            SmokePhase::VerifyViewerPick => {
+                let Some(picked) = shell.viewer().picked else {
+                    self.failure = Some("viewer pixel picker has no sample".to_owned());
+                    self.phase = SmokePhase::Finished;
+                    return;
+                };
+                // Verify solid_grey scene-linear (0.18) and display value equal to golden (125).
+                let mut golden_px = [125_u8, 125, 125, 255];
+                let golden_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/golden/expected/solid_grey_f0.png");
+                if golden_path.is_file()
+                    && let Ok(img) = image::open(&golden_path)
+                {
+                    let rgba = img.to_rgba8();
+                    golden_px = rgba.get_pixel(rgba.width() / 2, rgba.height() / 2).0;
+                }
+                let lin_ok = picked.scene_linear[..3].iter().all(|&v| (v - 0.18).abs() < 1e-4)
+                    && (picked.scene_linear[3] - 1.0).abs() < 1e-4;
+                if !lin_ok || picked.display_u8 != golden_px {
+                    self.failure = Some(format!(
+                        "viewer center pick mismatch: scene_linear={:?} display_u8={:?} expected_golden={golden_px:?}",
+                        picked.scene_linear, picked.display_u8
+                    ));
+                    self.phase = SmokePhase::Finished;
+                    return;
+                }
+                self.viewer_pick_ok = true;
+                self.viewer_pick_summary = format!(
+                    "scene=[{:.3},{:.3},{:.3}] disp=[{},{},{}]",
+                    picked.scene_linear[0],
+                    picked.scene_linear[1],
+                    picked.scene_linear[2],
+                    picked.display_u8[0],
+                    picked.display_u8[1],
+                    picked.display_u8[2],
+                );
+                self.phase = SmokePhase::IdleMeasure(Vec::with_capacity(32));
             }
             SmokePhase::IdleMeasure(samples) => {
                 samples.push(frame_ms);
@@ -338,14 +393,24 @@ pub fn resolve_assets_dir() -> anyhow::Result<PathBuf> {
 /// Launch the interactive GUI window or run the scripted `--gui-smoke` verification.
 pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
     let assets_dir = resolve_assets_dir()?;
+    let shaders_dir = resolve_shaders_near(&assets_dir)?;
     let strings = LocaleStrings::load(&assets_dir.join("i18n"), "en")?;
     let preset = load_preset(&assets_dir.join("workspaces"), &options.workspace_id)?;
     let effective_theme_id = options.theme_id.as_deref().unwrap_or(&preset.theme);
     let theme = Theme::load(&assets_dir.join("themes"), effective_theme_id)?;
+    let project = if let Some(ref ppath) = options.project_path {
+        umbra_core::io::load(ppath)?
+    } else {
+        scenes::build("solid_grey")?
+    };
     let gpu = GpuDevice::new(&options.gpu_config)?;
+    let viewer_gpu = ViewerGpuSession::new(&gpu, shaders_dir);
 
     let preset_loaded = preset.clone();
     let mut shell = UiShellState::new(preset, theme.clone(), strings)?;
+    shell
+        .viewer_mut()
+        .set_source_dimensions(project.settings.timeline_width, project.settings.timeline_height);
     shell.configure_workspaces(
         Some(assets_dir.join("workspaces")),
         if options.smoke { None } else { Some(default_user_workspaces_dir()) },
@@ -370,6 +435,10 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         options,
         assets_dir,
         gpu,
+        project,
+        viewer_gpu,
+        viewer_frame: 0,
+        viewer_dirty: true,
         shell,
         runtime: None,
         smoke_idle_samples: Vec::new(),
@@ -475,8 +544,10 @@ struct LiveRuntime {
     offscreen_tex: Option<wgpu::Texture>,
     _icon_texture: wgpu::Texture,
     _icon_view: wgpu::TextureView,
-    _icon_ext_id: dear_imgui_wgpu::ExternalTextureId,
+    _icon_ext_id: ExternalTextureId,
     icon_tex_id: TextureId,
+    viewer_ext_id: Option<ExternalTextureId>,
+    viewer_tex_id: Option<TextureId>,
     font_regular: dear_imgui_rs::FontId,
     font_semibold: dear_imgui_rs::FontId,
 }
@@ -492,11 +563,39 @@ struct GuiRunner {
     options: GuiOptions,
     assets_dir: PathBuf,
     gpu: GpuDevice,
+    project: Project,
+    viewer_gpu: ViewerGpuSession,
+    viewer_frame: i64,
+    viewer_dirty: bool,
     shell: UiShellState,
     runtime: Option<LiveRuntime>,
     smoke_idle_samples: Vec<f64>,
     smoke_driver: Option<SmokeDriver>,
     exit_error: Option<String>,
+}
+
+fn resolve_shaders_near(assets_dir: &Path) -> anyhow::Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(parent) = assets_dir.parent() {
+        candidates.push(parent.join("shaders"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().skip(1) {
+            candidates.push(anc.join("shaders"));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for anc in cwd.ancestors().skip(1) {
+            candidates.push(anc.join("shaders"));
+        }
+    }
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders"));
+    for c in candidates {
+        if c.join("common/bindings.wgsl").is_file() {
+            return Ok(c);
+        }
+    }
+    anyhow::bail!("shaders directory not found")
 }
 
 impl GuiRunner {
@@ -635,12 +734,66 @@ impl GuiRunner {
             _icon_view: icon_view,
             _icon_ext_id: icon_ext_id,
             icon_tex_id,
+            viewer_ext_id: None,
+            viewer_tex_id: None,
             font_regular,
             font_semibold,
         })
     }
 
     fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
+        if self.runtime.is_none() {
+            return;
+        }
+
+        let working = self.shell.viewer().working_space;
+        let output = self.shell.viewer().output_display;
+        if self.viewer_dirty || self.shell.viewer().transform_dirty {
+            match self.viewer_gpu.render_frame(
+                &self.gpu,
+                &self.project,
+                self.viewer_frame,
+                working,
+                output,
+            ) {
+                Ok(recreated) => {
+                    self.viewer_dirty = false;
+                    self.shell.viewer_mut().transform_dirty = false;
+                    let (vw, vh) = self.viewer_gpu.dimensions();
+                    self.shell.viewer_mut().set_source_dimensions(vw, vh);
+                    if let Some(rt) = self.runtime.as_mut()
+                        && (recreated || rt.viewer_tex_id.is_none())
+                        && let Some(view) = self.viewer_gpu.srgb_view()
+                    {
+                        if let Some(old_id) = rt.viewer_ext_id.take() {
+                            let _ = rt.route.unregister_external_texture(old_id);
+                        }
+                        match rt.route.register_external_texture(view) {
+                            Ok(ext_id) => {
+                                rt.viewer_tex_id = Some(ext_id.texture_id());
+                                rt.viewer_ext_id = Some(ext_id);
+                            }
+                            Err(e) => {
+                                self.exit_error =
+                                    Some(format!("register viewer external texture failed: {e}"));
+                                event_loop.exit();
+                                return;
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.exit_error = Some(format!("viewer render failed: {e}"));
+                    event_loop.exit();
+                    return;
+                }
+            }
+        }
+
+        let coords = self.shell.viewer().picked_coords;
+        let picked = self.viewer_gpu.pick_pixel(coords[0], coords[1], working, output);
+        self.shell.viewer_mut().picked = picked;
+
         let Some(rt) = self.runtime.as_mut() else {
             return;
         };
@@ -650,7 +803,7 @@ impl GuiRunner {
         self.shell.set_dpi_scale(dpi);
         self.shell.set_handles(ShellRenderHandles {
             icon_atlas_tex: Some(rt.icon_tex_id),
-            viewer_tex: None,
+            viewer_tex: rt.viewer_tex_id,
             font_regular: Some(rt.font_regular),
             font_semibold: Some(rt.font_semibold),
         });
@@ -875,6 +1028,8 @@ impl GuiRunner {
                         backend: format!("{:?}", self.gpu.info().backend),
                         pages_visited: driver.pages_visited.clone(),
                         workspace_roundtrip: driver.workspace_roundtrip,
+                        viewer_pick_ok: driver.viewer_pick_ok,
+                        viewer_pick_summary: driver.viewer_pick_summary.clone(),
                         monitors: self.shell.monitors().len(),
                         missing_monitor_fallback: self.shell.used_missing_monitor_fallback(),
                         tear_off_os_windows: driver.tear_off_os_windows,

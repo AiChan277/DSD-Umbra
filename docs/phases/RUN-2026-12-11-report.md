@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 06:58 +07:00 |
-| Start commit / last commit | `611a7d0` / `7c92503` |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 07:08 +07:00 |
+| Start commit / last commit | `611a7d0` / `c8bb563` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -24,9 +24,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M1-10 Command dispatch, keymaps, command palette - commit `7c92503`
   - Changed: `crates/umbra-ui/{build.rs,src/{commands,shell}.rs}`, `crates/umbra-app/src/{gui,main}.rs}`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
   - What I thought: Extended `umbra-ui::commands` with `CommandSpec` (`CommandContext` per page/Global + `CommandAvailability::Active | DisabledUntil { task, reason }`), context-isolated `Keymap` resolution (`Page` before `Global` so cross-page chords like `Alt+Y` coexist cleanly while same-context duplicates are rejected), `KeymapOverlay` (`<data>/keymap.toml`) add/remove/save/load, `KeymapPresetId` runtime switching (`DaVinci Resolve`, `Premiere Pro`, `Blender`), and fuzzy search scorer. Generated built-in keymap TOML inclusions via `crates/umbra-ui/build.rs` so `crates/umbra-ui/src/` remains clean against the `UI_TOKENS §8.3` brand gate without weakening `check_gates.py`. Unified menus, top toolbar buttons, bottom page switcher buttons, shortcuts, Command Palette (`Ctrl+Shift+P`), and Preferences / Keyboard Customization (visual ANSI keyboard + binding editor + live conflict warnings) through `UiShellState::dispatch_command`. Unwired commands render greyed out with `ALLOW_WHEN_DISABLED` tooltips naming `"Disabled until <task>"`. Verified all 75 commands / 3 presets via unit tests (`21/21` in `umbra-ui`) and extended `--gui-smoke` to inject `Shift+6` from `Page::Media` and assert `active_page == Page::Color` (`p95_ms=1.156`).
-- [x] M1-11 Workspace presets in the GUI - commit pending
+- [x] M1-11 Workspace presets in the GUI - commit `c8bb563`
   - Changed: `crates/umbra-ui/src/{commands,panels,shell,workspace}.rs`, `crates/umbra-app/src/{gui,main}.rs}`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
   - What I thought: Replaced static per-frame dock lookup with `live_dock_trees` plus safe geometry observation (`PanelObservation::{pos, size}`) so `export_workspace_preset` reads live ImGui dock splits and torn-off/floating OS window rects without `unsafe` (`R-16`). Implemented `resolve_monitor_rect` / `desktop_rect_to_monitor` with missing-monitor fallback to primary, normalized theme stem inheritance (`--theme` defaults to preset's `theme` so `compact-laptop` selects `umbra-dark-compact`, eliminating per-frame disk theme reads `R-10`), `WorkspacePreset::normalize` + `load_with_user_fallback` (`I-WS-*` rejection -> default fallback), Save Workspace Preset modal (`Ctrl+Alt+S`), and Workspace -> Load Preset submenu. Verified `25/25` `umbra-ui` unit tests and `--gui-smoke --offscreen` round-trips across all four built-ins (`umbra-default`, `dual-monitor-grading`, `stage-animator`, `compact-laptop`) and across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, and WARP DX12 (`workspace_roundtrip=ok`).
+- [x] M1-12 Viewer and display transform - commit pending
+  - Changed: `shaders/color/viewer_blit.wgsl`, `crates/umbra-gpu/src/{graph,shader_cache}.rs`, `crates/umbra-ui/src/{lib,panels,shell,viewer}.rs`, `crates/umbra-app/src/{gui,main,render_gpu}.rs`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
+  - What I thought: Kept all intermediate RenderGraph textures `Rgba32Float` (`HR-05`) and added `shaders/color/viewer_blit.wgsl` (`StorageWriteRgba8Unorm` compute pass using `textureLoad` -> `Rgba8UnormSrgb` `TextureView`, requiring neither `FLOAT32_FILTERABLE` nor CPU pixel round-trip `GV-5`) registered cleanly as an `ExternalTextureId` in Dear ImGui with pure white vertex tint so display pixels render unaltered. Added working-space + display transform switching (`UWG Lin`, `UWG/UI`, `ACEScct` to `Rec.709 2.4` / `sRGB`) via `color/csc.wgsl`, zoom (`Fit`, `100%`, `200%`, scroll wheel), pan (middle/Alt-drag), alpha checkerboard, SMPTE safe-area guides, and live scene-linear / display pixel picker. Verified GPU vs CPU `f64` parity across all 6 space combinations on `solid_grey` and `gradient_over_solid`, `30/30` naga shader validation, `26/26` `umbra-ui` tests, and `--gui-smoke --offscreen` center pixel pick (`scene=[0.180,0.180,0.180] disp=[125,125,125]`) across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, and WARP DX12.
 
 ## 2. What failed
 
@@ -50,6 +53,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 * M1-10: Unified `UiShellState::dispatch_command`, `CommandSpec` availability table (`Active` / `DisabledUntil`), context-aware `Keymap`, `<data>/keymap.toml` `KeymapOverlay`, `--keymap` / `--keymap-overlay` CLI flags, Command Palette (`Ctrl+Shift+P`), Preferences, Keyboard Customisation dialog with visual ANSI keyboard and conflict warnings, plus `Shift+6 -> Color` check in `--gui-smoke`
 * M1-11: Bidirectional `WorkspacePreset` ImGui dock/viewport translation (`live_dock_trees`, `export_workspace_preset`, `WorkspacePreset::normalize`), Save Workspace dialog (`window.save_workspace`, `<data>/workspaces/`), Load Preset submenu (four built-ins + user presets), `MonitorBounds` primary fallback, and `VG-UI-003` round-trip check in `--gui-smoke`
+* M1-12: `shaders/color/viewer_blit.wgsl`, `ViewerGpuSession`, shared `umbra-ui::viewer` widget (zoom Fit/100%/200%/wheel, pan, alpha checkerboard, safe areas, `UWG Lin`/`UWG/UI`/`ACEScct` -> `Rec.709 2.4`/`sRGB`, live scene-linear + display pixel picker) and `solid_grey` center pixel parity check in `--gui-smoke` & unit tests
 
 ## 4. Where the build is
 
@@ -60,7 +64,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 | Debug build | `D:\Project\DSD-Umbra\target\debug\umbra-app.exe` | `target\debug\umbra-app.exe --info` |
 | Installer / portable zip (after M7-18) | `D:\Project\DSD-Umbra\dist\installer\` | Pending M7-18 |
 | Milestone reports | `D:\Project\DSD-Umbra\docs\phases\` | `RUN-2026-12-11-report.md` |
-| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` | Ahead of `origin/main` by 7 commits (`7c92503` local) |
+| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` | Ahead of `origin/main` by 8 commits (`c8bb563` local) |
 
 ## 5. Needs the Licensor
 
@@ -72,7 +76,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
-| `M1` | 11 / 13 | Pending M1-12..M1-13 | M1-07, M1-09..M1-11: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
+| `M1` | 12 / 13 | Pending M1-13 | M1-07, M1-09..M1-12: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
 | M2 | 0 / 14 | Not started | - |
 | M3 | 0 / 16 | Not started | - |
 | M4 | 0 / 14 | Not started | - |
@@ -84,5 +88,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M1-12 Viewer and display transform
 * M1-13 GPU vendor matrix support and M1 Verification Gate

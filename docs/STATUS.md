@@ -9,17 +9,20 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
 ## Milestone Progress
 
 - **M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)**: In progress.
-  - Done (M1-01 to M1-11): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
+  - Done (M1-01 to M1-12): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
     and tetrahedral evaluator; `umbra-core` data model, time and timecode, Bezier keyframes, undo
-    stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 28 WGSL shaders validated
+    stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 30 WGSL shaders validated
     by naga 30; CPU and wgpu RGBA32F renderers (`umbra-app --render-test`); Open Sans + Noto Sans JP
     fonts, build-time SDF icon atlas, themes; Dear ImGui docking + multi-viewport GUI shell with six
     pages, custom panel chrome tear-off and bottom page switcher; unified command dispatcher with
     page context (`EMAD 12.4`), runtime keymap preset switching, `<data>/keymap.toml` overlay,
     fuzzy Command Palette (`Ctrl+Shift+P`), Keyboard Customisation dialog with visual keyboard and
     conflict highlighting; live bidirectional `WorkspacePreset` docking/viewport export and load
-    (four built-ins, `<data>/workspaces/` user presets, missing-monitor primary fallback, `VG-UI-003`).
-  - Open: M1-12 (Viewer and display transform) and M1-13 (GPU vendor matrix support).
+    (four built-ins, `<data>/workspaces/` user presets, missing-monitor primary fallback, `VG-UI-003`);
+    GPU viewer and ARCH 7 display transform (`color/csc.wgsl` + `color/viewer_blit.wgsl` ->
+    `Rgba8UnormSrgb`, zoom/pan/checkerboard/safe-area, `UWG Lin`/`UWG/UI`/`ACEScct` to `Rec.709 2.4`/
+    `sRGB`, scene-linear + display pixel picker verified against `solid_grey`).
+  - Open: M1-13 (GPU vendor matrix support).
 - **M2 — Media I/O**: Not started.
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer

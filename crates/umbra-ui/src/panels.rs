@@ -8,6 +8,7 @@ use crate::i18n::LocaleStrings;
 use crate::icons::{self, IconEntry};
 use crate::pages::{Page, Panel};
 use crate::theme::{Hex, ScaledMetrics, Theme};
+use crate::viewer::{ViewerState, render_viewer_panel};
 use dear_imgui_rs::{Color, StyleColor, TextureId, Ui};
 
 /// Action emitted from a panel's custom header bar (`UI-M4`).
@@ -85,7 +86,11 @@ pub(crate) struct PanelRenderCtx<'a> {
 
 /// Render a panel header (`panel_lo`, 2 px amber focus bar on left when active, SDF icon,
 /// title, and right-aligned tear-off / re-dock button) plus empty placeholder body (`M1-09`).
-pub(crate) fn render_panel_body(ui: &Ui, ctx: &PanelRenderCtx<'_>) -> PanelObservation {
+pub(crate) fn render_panel_body(
+    ui: &Ui,
+    ctx: &PanelRenderCtx<'_>,
+    viewer: &mut ViewerState,
+) -> PanelObservation {
     let page = ctx.page;
     let panel = ctx.panel;
     let is_torn_off = ctx.is_torn_off;
@@ -231,7 +236,7 @@ pub(crate) fn render_panel_body(ui: &Ui, ctx: &PanelRenderCtx<'_>) -> PanelObser
     let is_viewer =
         matches!(panel, Panel::SourceViewer | Panel::TimelineViewer | Panel::ColorViewer);
     if is_viewer {
-        render_viewer_placeholder(ui, theme, metrics, title, handles.viewer_tex);
+        render_viewer_panel(ui, theme, metrics, title, handles.viewer_tex, viewer);
     } else {
         let status = if is_torn_off || in_separate_os_window {
             strings.panel_chrome.floating_badge.as_str()
@@ -252,50 +257,4 @@ pub(crate) fn render_panel_body(ui: &Ui, ctx: &PanelRenderCtx<'_>) -> PanelObser
         size: win_size,
         action,
     }
-}
-
-fn render_viewer_placeholder(
-    ui: &Ui,
-    theme: &Theme,
-    metrics: &ScaledMetrics,
-    title: &str,
-    viewer_tex: Option<TextureId>,
-) {
-    let avail = ui.content_region_avail();
-    let w = (avail[0] - metrics.padding_px).max(32.0);
-    let h = (avail[1] - metrics.padding_px).max(32.0);
-    let well_pos = ui.cursor_screen_pos();
-    let well_max = [well_pos[0] + w, well_pos[1] + h];
-    ui.with_window_draw_list(|dl| {
-        dl.add_rect(well_pos, well_max, hex_color(theme.colors.well))
-            .rounding(metrics.rounding_px)
-            .filled(true)
-            .build();
-        dl.add_rect(well_pos, well_max, hex_color(theme.colors.well_edge))
-            .rounding(metrics.rounding_px)
-            .thickness(metrics.splitter_px)
-            .build();
-    });
-    if let Some(tex) = viewer_tex {
-        // Fit 16:9 image cleanly inside viewer well (UI_TOKENS well surround).
-        let aspect = 16.0 / 9.0;
-        let (img_w, img_h) = if w / h > aspect { (h * aspect, h) } else { (w, w / aspect) };
-        let ox = well_pos[0] + (w - img_w) * 0.5;
-        let oy = well_pos[1] + (h - img_h) * 0.5;
-        ui.with_window_draw_list(|dl| {
-            dl.add_image(
-                tex,
-                [ox, oy],
-                [ox + img_w, oy + img_h],
-                [0.0, 0.0],
-                [1.0, 1.0],
-                hex_color(theme.colors.text_hi),
-            );
-        });
-    } else {
-        let _text_col = ui.push_style_color(StyleColor::Text, theme.colors.text_mid.to_rgba_f32());
-        ui.text(format!("  {title} (1920x1080)"));
-    }
-    ui.set_cursor_screen_pos(well_pos);
-    ui.dummy([w, h]);
 }

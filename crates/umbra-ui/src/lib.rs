@@ -17,4 +17,5 @@ pub mod pages;
 pub mod panels;
 pub mod shell;
 pub mod theme;
+pub mod viewer;
 pub mod workspace;

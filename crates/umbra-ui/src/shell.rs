@@ -15,6 +15,7 @@ use crate::panels::{
     render_panel_body,
 };
 use crate::theme::{Theme, ThemeError};
+use crate::viewer::ViewerState;
 use crate::workspace::{
     DockNode, MonitorBounds, OsWindow, PageLayout, Split, WorkspacePreset, desktop_rect_to_monitor,
     list_available_presets, resolve_monitor_rect, slugify_preset_name,
@@ -117,6 +118,7 @@ pub struct UiShellState {
     last_command_status: Option<(String, bool)>,
     project_title: String,
     timeline_title: String,
+    viewer: ViewerState,
     window_keys: HashMap<(Page, Panel), WindowKey>,
     floating_keys: HashMap<Panel, WindowKey>,
     live_dock_trees: [DockNode; 6],
@@ -230,6 +232,7 @@ impl UiShellState {
             last_command_status: None,
             project_title: "Untitled Project".to_owned(),
             timeline_title: "Timeline 1".to_owned(),
+            viewer: ViewerState::default(),
             window_keys,
             floating_keys,
             live_dock_trees,
@@ -619,6 +622,15 @@ impl UiShellState {
     #[must_use]
     pub const fn theme(&self) -> &Theme {
         &self.theme
+    }
+
+    #[must_use]
+    pub const fn viewer(&self) -> &ViewerState {
+        &self.viewer
+    }
+
+    pub fn viewer_mut(&mut self) -> &mut ViewerState {
+        &mut self.viewer
     }
 
     #[must_use]
@@ -1731,7 +1743,7 @@ impl UiShellState {
                     strings: &self.strings,
                     handles: &self.handles,
                 };
-                render_panel_body(ui, &pctx)
+                render_panel_body(ui, &pctx, &mut self.viewer)
             });
             if let Some(obs) = obs {
                 if obs.is_docked && obs.dock_id.raw() != 0 {
@@ -1790,7 +1802,7 @@ impl UiShellState {
                     strings: &self.strings,
                     handles: &self.handles,
                 };
-                render_panel_body(ui, &pctx)
+                render_panel_body(ui, &pctx, &mut self.viewer)
             });
             if let Some(obs) = obs {
                 if obs.is_focused {

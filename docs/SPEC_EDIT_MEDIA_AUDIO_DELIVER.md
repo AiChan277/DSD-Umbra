@@ -85,9 +85,13 @@ while another page is active, floating windows that belong to no page stay visib
 
 ### 1.3 Shared panels
 
-Every page uses the same viewer widget (transport, timecode field, zoom, safe areas overlay, colour
-picker readout in scene-linear and display values), the same timeline widget (configurations differ
-per page) and the same Inspector. Panels are identified by `umbra-ui::pages::Panel`.
+Every page uses the same viewer widget (`umbra-ui::viewer::render_viewer_panel` backed on GPU by
+`umbra-app::render_gpu::ViewerGpuSession`, shaders `color/csc.wgsl` + `color/viewer_blit.wgsl` into
+an `Rgba8UnormSrgb` view): zoom (`Fit`, `100%`, `200%`, scroll-wheel, `Ctrl+0`), pan (middle-drag /
+Alt+drag), alpha checkerboard (`checkerboard`), SMPTE action/title safe-area guides (`safe_area`),
+working/display transform selectors (`UWG Lin`, `UWG/UI`, `ACEScct` to `Rec.709 2.4` or `sRGB` per
+ARCHITECTURE §7), and live pixel picker reporting both scene-linear `Rgba32Float` and 8-bit display
+code values. Timeline and Inspector panels are identified by `umbra-ui::pages::Panel`.
 
 ---
 
