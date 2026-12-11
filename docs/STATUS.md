@@ -27,7 +27,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     `QueryVideoMemoryInfo` & `RegisterVideoMemoryBudgetChangeNotificationEvent` across `cpp/common`
     + `umbra-ffi`, live device-loss recovery with Viewer notice + `--debug-lose-device-after 30`,
     and CI WARP job).
-- **M2 — Media I/O**: In progress (`M2-01`..`M2-07` done; `M2-08`..`M2-14` remaining).
+- **M2 — Media I/O**: In progress (`M2-01`..`M2-08` done; `M2-09`..`M2-14` remaining).
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
   functions, gamuts and Primaries already exists).

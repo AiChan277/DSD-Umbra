@@ -117,7 +117,7 @@ count (10). Settings that change pixels (resolution, colour science) invalidate 
 `MediaItem`: id, absolute path and project-relative path, fingerprint (size, mtime, SHA-256 of the
 first and last MiB), probed `MediaInfo` (7.1), clip colour, user metadata (name, scene, shot, take,
 camera, comments, keywords, flags, rating 0..5), proxy path, input colour space override, and audio
-channel mapping. Image sequences are one media item (`name_####.ext` pattern, gaps reported).
+channel mapping. Image sequences are one media item (`name_%0Nd.ext` or `name_####.ext` pattern, trailing digits before extension grouped by prefix/suffix, sorted numerically by frame index, with missing-frame `gap_ranges` and human-readable gap report).
 
 ### 2.4 Project file
 
@@ -434,7 +434,7 @@ All encoders are LGPL-compatible FFmpeg encoders, hardware encoders, or permissi
 | MOV | ProRes 422 Proxy / LT / 422 / HQ / 4444 / 4444 XQ (GPU-accelerated, 7.6; software twin FFmpeg `prores_ks`, FourCC apco / apcs / apcn / apch / ap4h / ap4x), DNxHR LB / SQ / HQ / HQX / 444 (FFmpeg `dnxhd`), H.264/HEVC (hardware) | PCM 16/24-bit, AAC |
 | MKV | H.264/HEVC/AV1 (as MP4), FFV1 (lossless archival) | PCM, FLAC, Opus, AAC |
 | MXF OP1a | DNxHR | PCM 24-bit (M2-07 optional) |
-| Image sequence | PNG 8/16-bit RGB(A) (`png` crate), OpenEXR half/float RGBA with PIZ, ZIP or DWAA compression (`exr` crate or OpenEXR through C++) | sidecar WAV/BWF |
+| Image sequence | PNG 8/16-bit RGB(A) (`png` crate; big-endian 16-bit samples normalized to host `u16`), OpenEXR half (`f16`) / float (`f32`) RGBA with `Uncompressed`, `PIZ`, `ZIP16` or `DWAA` compression (`exr` crate or OpenEXR through C++), atomic temp rename | sidecar WAV/BWF |
 
 Encoded files carry colour tags (primaries, transfer, matrix, range) matching the output space; HDR
 PQ outputs carry mastering display metadata (SMPTE ST 2086) and MaxCLL/MaxFALL when the user provides

@@ -1,4 +1,5 @@
 //! Library exports shared by `umbra-app` and its verification gates (`VG-MED-003`, etc.).
 
 pub mod cache_jobs;
+pub mod image_seq;
 pub mod media_color;

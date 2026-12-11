@@ -13,6 +13,7 @@
 //! * [`command`] — undoable command stack.
 //! * [`io`] — `.umbra` project file read/write.
 //! * [`cache`] — media fingerprints (`sha2`), proxy paths/relinking, thumb/waveform caches, and render cache keys.
+//! * [`sequence`] — image sequence pattern parsing (`%0Nd`, `####`) and gap detection.
 
 pub mod cache;
 pub mod color_graph;
@@ -23,6 +24,7 @@ pub mod io;
 pub mod keyframe;
 pub mod project;
 pub mod scene;
+pub mod sequence;
 pub mod time;
 pub mod timeline;
 

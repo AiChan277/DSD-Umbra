@@ -27,12 +27,12 @@ dear-imgui-wgpu  = { version = "0.24.0",  license = "MIT OR Apache-2.0", status 
 dear-imgui-winit = { version = "0.24.0",  license = "MIT OR Apache-2.0", status = "active", first_use = "M1-09" }
 pollster         = { version = "1.0.3",   license = "Apache-2.0 OR MIT", status = "active",   first_use = "M1-07" }
 bytemuck         = { version = "1.25.2",  license = "Zlib OR Apache-2.0 OR MIT", status = "active", first_use = "M1-07" }
-half             = { version = "2.7.1",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-04" }
+half             = { version = "2.7.1",   license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-08" }
 slotmap          = { version = "1.1.1",   license = "Zlib",              status = "active",   first_use = "M1-07" }
 indexmap         = { version = "2.14.2",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M3-01" }
 serde_json       = { version = "1.0",     license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-01" }
 sha2             = { version = "0.10",    license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-06" }
-exr              = { version = "1.74.3",  license = "BSD-3-Clause",      status = "reserved", first_use = "M2-08" }
+exr              = { version = "1.74.3",  license = "BSD-3-Clause",      status = "active",   first_use = "M2-08" }
 spade            = { version = "2.15.1",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-01" }
 lyon             = { version = "1.0.19",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M6-03" }
 kurbo            = { version = "0.13.1",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M6-03" }
@@ -50,7 +50,7 @@ rustybuzz        = { version = "pin-at-first-use", license = "MIT",             
 swash            = { version = "pin-at-first-use", license = "Apache-2.0 OR MIT", status = "reserved", first_use = "M3-12", purpose = "glyph rasterisation / SDF atlas" }
 quick-xml        = { version = "pin-at-first-use", license = "MIT",               status = "reserved", first_use = "M3-14", purpose = "FCPXML" }
 assert_no_alloc  = { version = "pin-at-first-use", license = "BSD-2-Clause",      status = "reserved", first_use = "M3-10", purpose = "test-only: audio callback allocation check (HR-02)" }
-png              = { version = "pin-at-first-use", license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-08", purpose = "16-bit PNG sequences (also via image)" }
+png              = { version = "0.18.1",          license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-08", purpose = "16-bit PNG sequences (also via image)" }
 wgpu-hal         = { version = "same-as-wgpu",    license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-12", purpose = "zero-copy interop with hardware video surfaces (ADR-0007), unsafe confined to umbra-gpu/src/interop" }
 windows          = { version = "pin-at-first-use", license = "MIT OR Apache-2.0", status = "reserved", first_use = "M1-13", purpose = "DXGI adapter budget and notifications, D3D12 shared handles" }
 resvg            = { version = "0.51.0",          license = "Apache-2.0 OR MIT", status = "active",   first_use = "M1-08", purpose = "SVG icon rasterisation into SDF atlas at build time" }

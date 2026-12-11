@@ -230,7 +230,7 @@ pub fn compute_media_fingerprint(path: &Path) -> CoreResult<MediaFingerprint> {
         return compute_file_fingerprint(path);
     }
 
-    if let Some(seq_files) = resolve_sequence_files(path)?
+    if let Some(seq_files) = crate::sequence::resolve_sequence_files(path)?
         && let (Some(first), Some(last)) = (seq_files.first(), seq_files.last())
     {
         let mut total_bytes = 0u64;
@@ -401,7 +401,7 @@ fn media_source_exists(path: &Path) -> bool {
     if path.exists() {
         return true;
     }
-    resolve_sequence_files(path).ok().flatten().is_some_and(|v| !v.is_empty())
+    crate::sequence::resolve_sequence_files(path).ok().flatten().is_some_and(|v| !v.is_empty())
 }
 
 fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> CoreResult<()> {
@@ -803,49 +803,6 @@ fn encode_hex(bytes: &[u8]) -> String {
 
 fn system_time_unix_ns(t: SystemTime) -> Option<i128> {
     t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_nanos() as i128)
-}
-
-fn resolve_sequence_files(pattern: &Path) -> CoreResult<Option<Vec<PathBuf>>> {
-    let Some(file_name) = pattern.file_name().and_then(|s| s.to_str()) else {
-        return Ok(None);
-    };
-    let Some(pct) = file_name.find('%') else {
-        return Ok(None);
-    };
-    let rest = &file_name[pct + 1..];
-    let Some(d_pos) = rest.find('d') else {
-        return Ok(None);
-    };
-    let width_str = &rest[..d_pos];
-    if width_str.is_empty() || !width_str.bytes().all(|b| b.is_ascii_digit()) {
-        return Ok(None);
-    }
-    let prefix = &file_name[..pct];
-    let suffix = &rest[d_pos + 1..];
-    let parent = pattern.parent().unwrap_or_else(|| Path::new("."));
-    if !parent.is_dir() {
-        return Ok(Some(Vec::new()));
-    }
-
-    let mut matches = Vec::new();
-    for entry in fs::read_dir(parent)? {
-        let entry = entry?;
-        let p = entry.path();
-        if !p.is_file() {
-            continue;
-        }
-        if let Some(name) = p.file_name().and_then(|s| s.to_str())
-            && name.starts_with(prefix)
-            && name.ends_with(suffix)
-        {
-            let mid = &name[prefix.len()..name.len() - suffix.len()];
-            if !mid.is_empty() && mid.bytes().all(|b| b.is_ascii_digit()) {
-                matches.push(p);
-            }
-        }
-    }
-    matches.sort();
-    Ok(Some(matches))
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> CoreResult<()> {
