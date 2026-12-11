@@ -129,3 +129,54 @@ pub fn build_hardware_status_snapshot(args: HardwareStatusArgs<'_>) -> HardwareS
         adapters: args.adapters,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use umbra_gpu::device::{AdapterSelector, GpuConfig};
+    use umbra_gpu::wgpu;
+    use umbra_ui::hardware::format_usage_bytes;
+
+    #[test]
+    fn info_dxgi_local_usage_is_queried_and_tracks_live_gpu_allocations() {
+        let Ok(gpu) = GpuDevice::new(&GpuConfig {
+            backend: GpuBackend::Auto,
+            selector: AdapterSelector::Auto,
+        }) else {
+            return;
+        };
+        let (dxgi_before, _, _) = query_adapter_memory(gpu.info());
+        if cfg!(target_os = "windows") {
+            assert!(dxgi_before.found);
+            assert!(dxgi_before.local.queried);
+            assert_ne!(
+                format_usage_bytes(
+                    dxgi_before.local.current_usage_bytes,
+                    dxgi_before.local.queried
+                ),
+                "n/a"
+            );
+        }
+
+        // Allocate a real GPU texture and confirm DXGI CurrentUsage reflects it.
+        let tex = gpu.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("dxgi-local-usage-probe"),
+            size: wgpu::Extent3d { width: 2048, height: 2048, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let (dxgi_after, _, _) = query_adapter_memory(gpu.info());
+        drop(tex);
+        if cfg!(target_os = "windows") {
+            assert!(dxgi_after.local.queried);
+            assert!(
+                dxgi_after.local.current_usage_bytes > 0,
+                "DXGI QueryVideoMemoryInfo CurrentUsage must report active VRAM usage after texture allocation"
+            );
+        }
+    }
+}

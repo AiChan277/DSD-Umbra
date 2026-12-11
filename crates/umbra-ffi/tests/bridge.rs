@@ -93,6 +93,7 @@ fn dxgi_memory_budget_and_watcher_roundtrip() {
         assert!(q.found);
         assert_eq!(q.vendor_id, first.vendor_id);
         assert_eq!(q.device_id, first.device_id);
+        assert!(q.local.queried, "QueryVideoMemoryInfo(LOCAL) must populate queried=true");
         assert!(q.local.budget_bytes > 0 || q.shared_sys_bytes > 0);
         let watcher = umbra_ffi::DxgiBudgetWatcher::open(
             first.vendor_id,

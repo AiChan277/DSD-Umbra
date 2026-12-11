@@ -10,6 +10,7 @@
 namespace umbra::gpu_sys {
 
 struct DxgiMemorySegment {
+    bool queried{false};
     std::uint64_t budget_bytes{0};
     std::uint64_t current_usage_bytes{0};
     std::uint64_t available_for_reservation_bytes{0};

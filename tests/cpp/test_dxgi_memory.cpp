@@ -15,6 +15,7 @@ UMBRA_TEST(dxgi_enumerates_and_watches_budget) {
     CHECK(queried.found);
     CHECK(queried.vendor_id == first.vendor_id);
     CHECK(queried.device_id == first.device_id);
+    CHECK(queried.local.queried);
     CHECK(queried.local.budget_bytes > 0 || queried.shared_sys_bytes > 0);
 
     auto watcher = umbra::gpu_sys::DxgiBudgetWatcher::open(

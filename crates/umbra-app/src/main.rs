@@ -21,7 +21,7 @@ use clap::{Parser, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use umbra_gpu::device::{AdapterSelector, GpuBackend, GpuConfig, enumerate_adapters};
-use umbra_ui::hardware::format_bytes;
+use umbra_ui::hardware::{format_bytes, format_usage_bytes};
 
 /// Export hybrid-laptop discrete-GPU preference symbols (`GV-7`, M1-13).
 #[cfg(target_os = "windows")]
@@ -350,7 +350,7 @@ fn print_info() {
             format!(
                 "local_budget={} local_usage={} dedicated={} shared={} non_local_budget={} graph_pool={} policy={}",
                 format_bytes(dxgi.local.budget_bytes),
-                format_bytes(dxgi.local.current_usage_bytes),
+                format_usage_bytes(dxgi.local.current_usage_bytes, dxgi.local.queried),
                 format_bytes(dxgi.dedicated_vram_bytes),
                 format_bytes(dxgi.shared_sys_bytes),
                 format_bytes(dxgi.non_local.budget_bytes),

@@ -93,6 +93,7 @@ DxgiMemorySegment query_segment(IDXGIAdapter3* adapter3, DXGI_MEMORY_SEGMENT_GRO
     }
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
     if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, group, &info))) {
+        seg.queried = true;
         seg.budget_bytes = info.Budget;
         seg.current_usage_bytes = info.CurrentUsage;
         seg.available_for_reservation_bytes = info.AvailableForReservation;

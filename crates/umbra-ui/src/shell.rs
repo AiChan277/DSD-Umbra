@@ -9,6 +9,7 @@ use crate::commands::{
 };
 use crate::hardware::{
     HardwareApplyRequest, HardwareBackendChoice, HardwareStatusSnapshot, format_bytes,
+    format_usage_bytes,
 };
 use crate::i18n::LocaleStrings;
 use crate::icons;
@@ -2623,7 +2624,7 @@ impl UiShellState {
                     ui.text(format!(
                         "OS Video Budget: {} (Usage {}) | Render Graph Pool: {}",
                         format_bytes(st.os_budget_bytes),
-                        format_bytes(st.os_usage_bytes),
+                        format_usage_bytes(st.os_usage_bytes, st.os_budget_bytes > 0),
                         format_bytes(st.render_graph_budget_bytes),
                     ));
                     let budget_mode = if st.integrated_shared {

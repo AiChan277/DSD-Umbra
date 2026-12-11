@@ -133,6 +133,7 @@ mod bridge {
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     struct DxgiMemorySegment {
+        queried: bool,
         budget_bytes: u64,
         current_usage_bytes: u64,
         available_for_reservation_bytes: u64,

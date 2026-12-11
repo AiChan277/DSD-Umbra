@@ -111,3 +111,37 @@ pub fn format_bytes(bytes: u64) -> String {
         "n/a".to_owned()
     }
 }
+
+/// Format a queried OS memory usage byte count (`"0 B"` when validly queried at zero,
+/// `"n/a"` only when `queried` is false).
+#[must_use]
+pub fn format_usage_bytes(bytes: u64, queried: bool) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    const KIB: f64 = 1024.0;
+    if !queried {
+        return "n/a".to_owned();
+    }
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.2} GiB", bytes as f64 / GIB)
+    } else if bytes >= 1024 * 1024 {
+        format!("{:.1} MiB", bytes as f64 / MIB)
+    } else if bytes >= 1024 {
+        format!("{:.1} KiB", bytes as f64 / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_usage_distinguishes_zero_from_unqueried() {
+        assert_eq!(format_usage_bytes(0, false), "n/a");
+        assert_eq!(format_usage_bytes(0, true), "0 B");
+        assert_eq!(format_usage_bytes(512 * 1024, true), "512.0 KiB");
+        assert_eq!(format_usage_bytes(32 * 1024 * 1024, true), "32.0 MiB");
+    }
+}

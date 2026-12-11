@@ -24,8 +24,8 @@ rust::Vec<rust::String> to_rust(const std::vector<std::string>& v) {
 Rgb to_rgb(const umbra::color::Rgb& c) { return Rgb{c[0], c[1], c[2]}; }
 umbra::color::Rgb from_rgb(const Rgb& c) { return {c.r, c.g, c.b}; }
 DxgiMemorySegment to_seg(const umbra::gpu_sys::DxgiMemorySegment& s) {
-    return DxgiMemorySegment{s.budget_bytes, s.current_usage_bytes, s.available_for_reservation_bytes,
-                             s.current_reservation_bytes};
+    return DxgiMemorySegment{s.queried, s.budget_bytes, s.current_usage_bytes,
+                             s.available_for_reservation_bytes, s.current_reservation_bytes};
 }
 DxgiAdapterMemoryInfo to_dxgi_info(const umbra::gpu_sys::DxgiAdapterMemoryInfo& i) {
     return DxgiAdapterMemoryInfo{

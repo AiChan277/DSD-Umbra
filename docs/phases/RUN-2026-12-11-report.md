@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 12:06 +07:00 |
-| Start commit / last commit | `611a7d0` / `66fb4d5` |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 12:12 +07:00 |
+| Start commit / last commit | `611a7d0` / `01dae1e` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; D: 32.45 GiB free (`vcpkg_installed` resident); NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -48,9 +48,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M1-09 follow-up: GPU completion timing & non-zero idle p95 enforcement - commit `66fb4d5`
   - Changed: `crates/umbra-app/src/{gui,main}.rs`, `docs/phases/M1-report.md`.
   - What I thought: Added `wait_for_gpu_completion` (`queue.on_submitted_work_done` + `device.poll(PollType::wait_indefinitely())` + channel receive) right after `queue.submit` during `--gui-smoke` so idle timing reflects real GPU execution instead of CPU command encoding alone, paired with `idle_p95_target_ms` (`8.0 ms` discrete, `16.6 ms` integrated, `None` for CPU WARP software rasteriser since WARP DX12 takes ~139-155 ms CPU rasterisation time) and `evaluate_idle_smoke_budget` causing non-zero exit when exceeded. Re-verified visible (`p95=4.386 ms` / dual-monitor `p95=5.736 ms` <= 8 ms), offscreen, and device-loss recovery across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, and WARP DX12.
-- [x] M1-10 follow-up: explicit unhandled-active variant & Active command coverage test
+- [x] M1-10 follow-up: explicit unhandled-active variant & Active command coverage test - commit `01dae1e`
   - Changed: `crates/umbra-ui/src/shell.rs`, `docs/phases/M1-report.md`.
   - What I thought: Replaced the silent `_ => {}` fallback in `UiShellState::dispatch_command` with `CommandOutcome::UnhandledActive(&'static str)` so an unwired `Active` command cannot masquerade as `Executed`, and added `every_active_command_has_real_handler_arm` verifying every `Active` entry in `COMMAND_SPECS` executes cleanly with observable shell state changes (`28/28` `umbra-ui` tests pass).
+- [x] M1-13 follow-up: distinguish queried DXGI `CurrentUsage` (`0 B` / KiB / MiB / GiB) from unqueried `"n/a"`
+  - Changed: `cpp/common/{include/umbra/dxgi_memory.hpp,src/dxgi_memory.cpp}`, `cpp/bridge/umbra_bridge.cc`, `crates/umbra-ffi/{src/lib.rs,tests/bridge.rs}`, `tests/cpp/test_dxgi_memory.cpp`, `crates/umbra-ui/src/{hardware,shell}.rs`, `crates/umbra-app/src/{hardware,main}.rs`, `docs/phases/M1-report.md`.
+  - What I thought: `IDXGIAdapter3::QueryVideoMemoryInfo` already populated `CurrentUsage`, which is `0` bytes before opening a GPU device in `--info`, causing `format_bytes(0)` to print `"n/a"`. Added `DxgiMemorySegment::queried` and `format_usage_bytes` so `--info` and `Preferences > Hardware` print `"0 B"` when validly queried at zero and KiB/MiB/GiB when non-zero, reserving `"n/a"` for unqueried segments. Added `info_dxgi_local_usage_is_queried_and_tracks_live_gpu_allocations` verifying `QueryVideoMemoryInfo` tracks live VRAM allocations (`> 0` after creating a 2048x2048 `Rgba32Float` texture).
 
 ## 2. What failed
 
@@ -114,4 +117,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M1-13 follow-up, then M2-04 Planes to RGBA32F on the GPU (`yuv_to_rgb.wgsl`, `VG-MED-003`) through M2-14
+* M2-04 Planes to RGBA32F on the GPU (`yuv_to_rgb.wgsl`, `VG-MED-003`) through M2-14

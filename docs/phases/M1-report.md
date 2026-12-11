@@ -33,7 +33,7 @@
 | 5 | `target\release\umbra-app.exe --gui-smoke --workspace dual-monitor-grading` (visible) | Pass | `workspace_roundtrip=ok`, `tear_off_os_windows=3`, `redocked_os_windows=2`, GPU-completed `p50_ms=1.681`, `p95_ms=5.736`, `max_ms=5.794` (`<= 8.0 ms` target) |
 | 6 | `python tools/check_gates.py` | Pass | `0 violation(s)`; M1-07 GPU backend stub and M1-09 GUI entry-point stub removed from `docs/STATUS.md` |
 | 7 | `dumpbin /exports target\release\umbra-app.exe` | Pass | Exports `AmdPowerXpressRequestHighPerformance` (ordinal `1`, RVA `00BCFA30`) and `NvOptimusEnablement` (ordinal `531`, RVA `00BCFA34`) |
-| 8 | `target\release\umbra-app.exe --info` | Pass | Lists all 5 enumerated adapter paths (NVIDIA Vulkan/DX12, Intel Vulkan/DX12, Microsoft WARP DX12) with vendor/device IDs, driver strings, limits, optional features, and DXGI memory budgets |
+| 8 | `target\release\umbra-app.exe --info` | Pass | Lists all 5 enumerated adapter paths (NVIDIA Vulkan/DX12, Intel Vulkan/DX12, Microsoft WARP DX12) with vendor/device IDs, driver strings, limits, optional features, and DXGI `QueryVideoMemoryInfo` budgets + `local_usage` (`0 B` when idle, live VRAM usage verified by `info_dxgi_local_usage_is_queried_and_tracks_live_gpu_allocations`) |
 
 ### Vendor matrix (R-15, GV-10)
 
