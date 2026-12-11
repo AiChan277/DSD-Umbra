@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 12:32 +07:00 |
-| Start commit / last commit | `611a7d0` / `dbab2c0` |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 12:53 +07:00 |
+| Start commit / last commit | `611a7d0` / `f8e6d44` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; D: 32.45 GiB free (`vcpkg_installed` resident); NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -54,9 +54,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M1-13 follow-up: distinguish queried DXGI `CurrentUsage` (`0 B` / KiB / MiB / GiB) from unqueried `"n/a"` - commit `dbab2c0`
   - Changed: `cpp/common/{include/umbra/dxgi_memory.hpp,src/dxgi_memory.cpp}`, `cpp/bridge/umbra_bridge.cc`, `crates/umbra-ffi/{src/lib.rs,tests/bridge.rs}`, `tests/cpp/test_dxgi_memory.cpp`, `crates/umbra-ui/src/{hardware,shell}.rs`, `crates/umbra-app/src/{hardware,main}.rs`, `docs/phases/M1-report.md`.
   - What I thought: `IDXGIAdapter3::QueryVideoMemoryInfo` already populated `CurrentUsage`, which is `0` bytes before opening a GPU device in `--info`, causing `format_bytes(0)` to print `"n/a"`. Added `DxgiMemorySegment::queried` and `format_usage_bytes` so `--info` and `Preferences > Hardware` print `"0 B"` when validly queried at zero and KiB/MiB/GiB when non-zero, reserving `"n/a"` for unqueried segments. Added `info_dxgi_local_usage_is_queried_and_tracks_live_gpu_allocations` verifying `QueryVideoMemoryInfo` tracks live VRAM allocations (`> 0` after creating a 2048x2048 `Rgba32Float` texture).
-- [x] M2-04 Planes to RGBA32F on the GPU (`yuv_to_rgb.wgsl`, `VG-MED-003`)
+- [x] M2-04 Planes to RGBA32F on the GPU (`yuv_to_rgb.wgsl`, `VG-MED-003`) - commit `f8e6d44`
   - Changed: `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER,SPEC_COLOR_PAGE,STATUS}.md`, `TASKS.md`, `tests/golden/{README.md,expected/vg_med_003_*.png}`, `shaders/{common/color,color/csc,color/yuv_to_rgb}.wgsl`, `crates/umbra-color/src/{lib,luma,gamut,transfer,ycbcr}.rs`, `crates/umbra-gpu/src/{lib,pool,graph,upload}.rs`, `crates/umbra-app/{src/{lib,media_color}.rs,tests/media_yuv_to_rgb.rs}`, `tools/generate_test_media.ps1`.
   - What I thought: Added 256-byte row-pitched mapped staging uploads (`upload::stage_plane_upload` + `BufferToTextureUpload` on `RenderGraph` keeping upload + `yuv_to_rgb.wgsl` + `csc.wgsl` in one submit), `TexturePool` support for `R8Unorm`/`Rg8Unorm`/`Rgba8Unorm`/`R16Unorm`/`Rg16Unorm`/`Rgba16Unorm`, and `PoolSampledTexture` bindings in `RenderGraph` while keeping all graph virtual nodes `Rgba32Float` (`HR-05`). Implemented `yuv_to_rgb.wgsl` + `umbra-color::ycbcr` CPU oracle covering BT.601/BT.709/BT.2020 NCL, video/full range, 8/10/12/16-bit LSB & `p010le` MSB, `nv12`/`gbrp`/`rgb24`, all 6 chroma sitings with 4-tap Catmull-Rom upsampling (midpoint `[-1, 9, 9, -1]/16`, identity at co-sited pixels), and extended `csc.wgsl` `decode()` for sRGB, BT.1886, PQ (`1.0` linear = 100 nits, `[0,1]` domain guard against ST 2084 chroma-ringing asymptote), and HLG. Verified `VG-MED-003` golden frames + `<= 1e-4` float relative parity across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, WARP DX12, and all 9 decoded FFmpeg fixtures (`h264` HW/SW, `hevc` `p010le`/SW, `prores_hq`, `dnxhr_hqx`, `bt709_444`, `bt2020_pq`, `png_seq`).
+- [x] M2-05 Audio decode and resample (`AudioReader`, `rubato` 256-tap Blackman-Harris sinc, `2 s` cache)
+  - Changed: `Cargo.toml`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER,STATUS}.md`, `docs/dependencies_allowlist.toml`, `TASKS.md`, `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/audio_reader.cpp}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-audio/{Cargo.toml,src/{lib,resample,cache}.rs}`, `crates/umbra-app/{Cargo.toml,tests/media_audio.rs}`, `tests/cpp/test_backends.cpp`, `tools/generate_test_media.ps1`.
+  - What I thought: Kept `umbra::media::AudioReader` cleanly in `cpp/media_io/src/audio_reader.cpp` configuring `libswresample` (`swr_alloc_set_opts2` for FFmpeg 9.1 `AVChannelLayout`) strictly as a sample-format converter (`AV_SAMPLE_FMT_FLTP`) at the stream's native sample rate with sample-accurate keyframe backoff + pre-target trimming, reserving sample-rate conversion for pure-Rust `umbra-audio::resample::SincResampler` (`rubato 5.1`, `Async::<f32>::new_sinc`, `256` taps, `BlackmanHarris2`, automatic cutoff, `output_delay()` trimming). Built `umbra-audio::cache::AudioReadAheadCache` around a fixed circular `2 * project_rate` planar ring plus pre-allocated spill and native scratch buffers so steady-state cached reads perform zero heap allocations (`HR-02`), using `gcd(src_rate, dst_rate)` integer-rational seek origins on cache misses so backward seeks align coherently (`< 1e-4` diff vs sequential playback). Caught two subtle issues during verification: (1) `rubato` truncates `output_delay()` to integer output frames (~`0.32`-sample group-delay fraction) so post-seek phase matches sequential playback rather than `phi_0 = 0`, and (2) FFmpeg's `lavfi` `sine=` source generates `-18 dBFS` `16-bit` (`s16`) samples (`-78.81 dB` raw THD+N) even when encoded to `pcm_f32le`, so switching `sine_44k1_f32.wav` in `generate_test_media.ps1` to double-precision `aevalsrc` verified true end-to-end FFmpeg decode + resample at `peak_hz=1000.000000` Hz and `thd_n=-135.47 dB` across both channels alongside WAV `pcm_s16le`, MOV `pcm_s24le`, and MP4 `aac`.
 
 ## 2. What failed
 
@@ -87,6 +90,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 * M2-02: `VideoReader` and `ReaderPool` (`cpp/media_io/src/video_reader.cpp`), safe `MediaReader`/`MediaReaderPool`/`DecodedVideoFrame` `cxx` bridge (`umbra-ffi`), `MediaInfo::vfr` packet-delta detection + CLI JSON `vfr` field, 8-frame look-ahead (`prefetch`), VFR nearest-frame PTS conform, `vfr_h264.mp4` fixture, and `VG-MED-002` (`crates/umbra-app/tests/media_seek.rs`)
 * M2-03: Hardware-first decode (`DecodePreference`, `DecodeOptions`, `D3D12VA`/`D3D11VA`/`CUDA`/`QSV`/`Vulkan` + `#ifdef` VAAPI/VideoToolbox + `libdav1d` AV1 software twin, `switch_to_software` init/mid-stream fallback with `decode_notice`), `max_plane_code_delta` (`nv12`<->`yuv420p`, `p010le`<->`yuv420p10le`), `av1_8bit.mp4` test fixture, and `crates/umbra-app/tests/media_hw_decode.rs`
 * M2-04: `shaders/color/yuv_to_rgb.wgsl`, extended `csc.wgsl` (`sRGB`/`BT.1886`/`PQ`/`HLG` decode/encode), `umbra-color::ycbcr` CPU oracle, `umbra-gpu::upload` 256-byte staging + `RenderGraph` `PoolSampledTexture`, `umbra-app::media_color`, `VG-MED-003` goldens (`tests/golden/expected/vg_med_003_*.png`), `bt709_444_10bit.mov` + `bt2020_pq_10bit.mov` test fixtures, and `crates/umbra-app/tests/media_yuv_to_rgb.rs`
+* M2-05: `rubato 5.1.0` (`MIT`) enabled in `umbra-audio`, `umbra::media::AudioReader` (`cpp/media_io/src/audio_reader.cpp`) + `AudioInfo`/`DecodedAudioBlock` FFI, `umbra-audio::{resample::SincResampler, cache::AudioReadAheadCache}`, `sine_44k1_f32.wav` fixture (`aevalsrc -> pcm_f32le`), and `crates/umbra-app/tests/media_audio.rs`
 
 ## 4. Where the build is
 
@@ -110,7 +114,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
 | `M1` | 13 / 13 | Pass on local matrix (AMD pending hardware) | M1-07, M1-09..M1-13: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
-| `M2` | 4 / 14 | In progress | `M2-04` (`VG-MED-003`): NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
+| `M2` | 5 / 14 | In progress | `M2-04` (`VG-MED-003`): NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
 | M3 | 0 / 16 | Not started | - |
 | M4 | 0 / 14 | Not started | - |
 | M5 | 0 / 9 | Not started | - |
@@ -121,4 +125,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M2-05 Audio decode and resample (`rubato` sinc, > -100 dB THD+N) through M2-14
+* M2-06 Proxies and caches through M2-14

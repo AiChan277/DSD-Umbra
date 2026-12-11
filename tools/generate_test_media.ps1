@@ -148,6 +148,15 @@ if ($Force -or -not (Test-Path $wav44)) {
     )
 }
 
+$wav44F32 = Join-Path $OutDir 'sine_44k1_f32.wav'
+if ($Force -or -not (Test-Path $wav44F32)) {
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'aevalsrc=exprs=0.5*sin(2*PI*1000*t)|0.5*sin(2*PI*1000*t):sample_rate=44100:duration=3',
+        '-c:a', 'pcm_f32le',
+        $wav44F32
+    )
+}
+
 $vfrOut = Join-Path $OutDir 'vfr_h264.mp4'
 if ($Force -or -not (Test-Path $vfrOut)) {
     $h264Enc = if ($encoders -match 'libopenh264') { 'libopenh264' } else { 'h264_mf' }

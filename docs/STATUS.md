@@ -27,7 +27,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     `QueryVideoMemoryInfo` & `RegisterVideoMemoryBudgetChangeNotificationEvent` across `cpp/common`
     + `umbra-ffi`, live device-loss recovery with Viewer notice + `--debug-lose-device-after 30`,
     and CI WARP job).
-- **M2 — Media I/O**: In progress (`M2-01`..`M2-04` done; `M2-05`..`M2-14` remaining).
+- **M2 — Media I/O**: In progress (`M2-01`..`M2-05` done; `M2-06`..`M2-14` remaining).
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
   functions, gamuts and Primaries already exists).
@@ -57,12 +57,14 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | CPU reference: media, compound, Stage, adjustment sources | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("non-generator clip source (M2/M3)")` | M2-09, M3-07, M6-09 |
 | `umbra::media::probe` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/media_io.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds enable FFmpeg 9.1 (`M2-01` done) | M2-01 |
 | `umbra::media::VideoReader` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/video_reader.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds decode cleanly (`M2-02` done) | M2-02 |
+| `umbra::media::AudioReader` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/audio_reader.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds decode planar `f32` (`M2-05` done) | M2-05 |
 | `umbra::ocio::ocio_load` (without `UMBRA_WITH_OCIO`) | `cpp/color_ocio/src/ocio_backend.cpp` | `Status::Unsupported` naming the CMake option | M4-01 |
 | `umbra::model3d::import_model` | `cpp/model_3d/src/model_3d.cpp` | always `Status::Unsupported` (import not implemented even when Assimp is enabled) | M7-10 |
 | Bridge mapping of `Status::Unsupported` | `crates/umbra-ffi/src/lib.rs` | maps native status `1` to `Status::Unsupported` in `FfiError::Native` (behaviour, not a stub; listed because it carries the status) | n/a |
 | Bridge test of compiled-out backends | `crates/umbra-ffi/tests/bridge.rs` | asserts that `probe_media` reports `Unsupported` when FFmpeg is off | n/a (test) |
 | Seek/pool test when FFmpeg is compiled out | `crates/umbra-app/tests/media_seek.rs` | asserts `MediaReader::open` and `MediaReaderPool::try_acquire` report `Unsupported` when FFmpeg is off | n/a (test) |
 | Hardware decode test when FFmpeg is compiled out | `crates/umbra-app/tests/media_hw_decode.rs` | asserts `MediaReader::open_with_options` reports `Unsupported` when FFmpeg is off | n/a (test) |
+| Audio decode test when FFmpeg is compiled out | `crates/umbra-app/tests/media_audio.rs` | asserts `AudioReader::open` reports `Unsupported` when FFmpeg is off | n/a (test) |
 | Native test of compiled-out backends | `tests/cpp/test_backends.cpp` | asserts `Unsupported` for compiled-out backends | n/a (test) |
 | Status enum | `cpp/common/include/umbra/status.hpp` | defines `Status::Unsupported` | n/a |
 

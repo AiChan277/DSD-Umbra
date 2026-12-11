@@ -121,6 +121,28 @@ MediaReaderStats to_reader_stats(const umbra::media::ReaderStats& s) {
                             s.sw_frames,
                             s.hw_fallbacks};
 }
+AudioInfo to_audio_info(const umbra::media::AudioInfo& a) {
+    return AudioInfo{a.sample_rate, a.channels, a.duration_samples, rust::String(a.codec),
+                     rust::String(a.sample_format)};
+}
+DecodedAudioBlock to_decoded_audio_block(const umbra::Result<umbra::media::DecodedAudioBlock>& r) {
+    DecodedAudioBlock out{};
+    out.status = static_cast<std::int32_t>(r.status);
+    out.message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return out;
+    }
+    const auto& b = r.value;
+    out.sample_rate = b.sample_rate;
+    out.channels = b.channels;
+    out.start_sample = b.start_sample;
+    out.frames = b.frames;
+    out.planar_data.reserve(b.planar_data.size());
+    for (float s : b.planar_data) {
+        out.planar_data.push_back(s);
+    }
+    return out;
+}
 }  // namespace
 
 DxgiAdapterMemoryInfo DxgiBudgetWatcherHandle::current() const {
@@ -268,6 +290,39 @@ std::unique_ptr<MediaReaderHandle> open_media_reader_with_options(rust::Str path
 std::unique_ptr<MediaReaderPoolHandle> new_media_reader_pool(std::uint32_t max_per_item,
                                                              std::uint32_t max_total_idle) {
     return std::make_unique<MediaReaderPoolHandle>(max_per_item, max_total_idle);
+}
+
+DecodedAudioBlock AudioReaderHandle::read_frames(std::int64_t start_sample,
+                                                 std::uint32_t num_frames) {
+    if (reader_ == nullptr) {
+        return DecodedAudioBlock{static_cast<std::int32_t>(umbra::Status::Internal),
+                                 rust::String("null AudioReader"),
+                                 0,
+                                 0,
+                                 0,
+                                 0,
+                                 {}};
+    }
+    return to_decoded_audio_block(reader_->read_frames(start_sample, num_frames));
+}
+
+AudioInfo AudioReaderHandle::info() const {
+    if (reader_ == nullptr) {
+        return AudioInfo{};
+    }
+    return to_audio_info(reader_->info());
+}
+
+std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
+                                                     std::int32_t& out_status,
+                                                     rust::String& out_message) {
+    auto r = umbra::media::AudioReader::open(std::string_view(path.data(), path.size()));
+    out_status = static_cast<std::int32_t>(r.status);
+    out_message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return nullptr;
+    }
+    return std::make_unique<AudioReaderHandle>(std::move(r.value));
 }
 
 ColorBackendInfo color_backend_info() {

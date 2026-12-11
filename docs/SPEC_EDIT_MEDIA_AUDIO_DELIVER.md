@@ -541,8 +541,19 @@ display-referred passthrough):
 
 ### 7.4 Audio (M2-05)
 
-Decode to planar f32, resample to the project rate with `rubato` (sinc, 256 taps, Blackman-Harris)
-on T4, cache 2 s ahead per track.
+* `umbra::media::AudioReader` (`cpp/media_io/src/audio_reader.cpp`) decodes the stream at its
+  native `sample_rate` through `libswresample` configured strictly as a sample-format converter
+  to planar `AV_SAMPLE_FMT_FLTP` (`f32`, channel-major `[ch0[frames], ch1[frames], ...]`), with
+  sample-accurate `read_frames(start_sample, num_frames)` seeking via keyframe backoff +
+  pre-target sample trimming.
+* `umbra-audio::resample::SincResampler` (`rubato` 5.1, `Async::<f32>::new_sinc`, `256` taps,
+  `BlackmanHarris2` window, cubic sub-sample interpolation, initial `output_delay()` trimmed on
+  prime/reset) resamples planar audio to the project sample rate (`48 000 Hz` default) so a
+  `44.1 kHz` `1 kHz` sine resampled to `48 kHz` achieves `THD+N < -100 dB` and peak frequency
+  within `0.01 Hz` (`M2-05`).
+* `umbra-audio::cache::AudioReadAheadCache` maintains a pre-allocated `2 s` read-ahead ring window
+  (`2 * project_sample_rate` frames per track) filled ahead of playback so cached reads perform zero
+  heap allocations (`HR-02`).
 
 ### 7.5 Encode and mux (M2-07)
 

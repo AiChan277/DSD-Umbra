@@ -111,6 +111,26 @@ mod bridge {
         reused_leases: u64,
     }
 
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    struct AudioInfo {
+        sample_rate: u32,
+        channels: u16,
+        duration_samples: u64,
+        codec: String,
+        sample_format: String,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct DecodedAudioBlock {
+        status: i32,
+        message: String,
+        sample_rate: u32,
+        channels: u16,
+        start_sample: i64,
+        frames: u32,
+        planar_data: Vec<f32>,
+    }
+
     #[derive(Debug, Clone)]
     struct ColorBackendInfo {
         ocio_enabled: bool,
@@ -166,6 +186,7 @@ mod bridge {
         type MediaReaderHandle;
         type PooledMediaReaderHandle;
         type MediaReaderPoolHandle;
+        type AudioReaderHandle;
 
         fn media_backend_info() -> MediaBackendInfo;
         fn probe_media(path: &str) -> ProbeResult;
@@ -210,6 +231,17 @@ mod bridge {
         ) -> i32;
         fn stats(self: &PooledMediaReaderHandle) -> MediaReaderStats;
         fn info(self: &PooledMediaReaderHandle) -> ProbeResult;
+        fn open_audio_reader(
+            path: &str,
+            out_status: &mut i32,
+            out_message: &mut String,
+        ) -> UniquePtr<AudioReaderHandle>;
+        fn read_frames(
+            self: Pin<&mut AudioReaderHandle>,
+            start_sample: i64,
+            num_frames: u32,
+        ) -> DecodedAudioBlock;
+        fn info(self: &AudioReaderHandle) -> AudioInfo;
         fn color_backend_info() -> ColorBackendInfo;
         fn model3d_backend_info() -> Model3dBackendInfo;
         fn parse_cube_lut(text: &str) -> Result<UniquePtr<CubeLutHandle>>;
@@ -239,8 +271,9 @@ mod bridge {
 }
 
 pub use bridge::{
-    ColorBackendInfo, DecodedVideoFrame, DxgiAdapterMemoryInfo, DxgiMemorySegment, FramePlane,
-    MediaBackendInfo, MediaPoolStats, MediaReaderStats, Model3dBackendInfo, ProbeResult, Rgb,
+    AudioInfo, ColorBackendInfo, DecodedAudioBlock, DecodedVideoFrame, DxgiAdapterMemoryInfo,
+    DxgiMemorySegment, FramePlane, MediaBackendInfo, MediaPoolStats, MediaReaderStats,
+    Model3dBackendInfo, ProbeResult, Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -768,5 +801,54 @@ impl MediaReaderPool {
     #[must_use]
     pub fn stats(&self) -> MediaPoolStats {
         self.0.as_ref().map_or_else(MediaPoolStats::default, bridge::MediaReaderPoolHandle::stats)
+    }
+}
+
+/// Safe planar-`f32` audio decoder handle (EMAD §7.4, M2-05).
+pub struct AudioReader(cxx::UniquePtr<bridge::AudioReaderHandle>);
+
+impl std::fmt::Debug for AudioReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioReader").field("info", &self.info()).finish()
+    }
+}
+
+impl AudioReader {
+    /// Open first audio stream at native sample rate, normalized to planar `f32`.
+    pub fn open(path: &str) -> Result<Self, FfiError> {
+        let mut status = 0i32;
+        let mut message = String::new();
+        let ptr = bridge::open_audio_reader(path, &mut status, &mut message);
+        if ptr.is_null() {
+            return Err(FfiError::Native { status: Status::from_i32(status), message });
+        }
+        Ok(Self(ptr))
+    }
+
+    /// Decode up to `num_frames` contiguous frames starting at native `start_sample`.
+    pub fn read_frames(
+        &mut self,
+        start_sample: i64,
+        num_frames: u32,
+    ) -> Result<DecodedAudioBlock, FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null AudioReader".to_owned(),
+            });
+        };
+        let block = pin.read_frames(start_sample, num_frames);
+        if block.status != 0 {
+            return Err(FfiError::Native {
+                status: Status::from_i32(block.status),
+                message: block.message,
+            });
+        }
+        Ok(block)
+    }
+
+    #[must_use]
+    pub fn info(&self) -> AudioInfo {
+        self.0.as_ref().map_or_else(AudioInfo::default, bridge::AudioReaderHandle::info)
     }
 }

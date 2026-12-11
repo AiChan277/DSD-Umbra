@@ -39,6 +39,13 @@ UMBRA_TEST(media_reader_and_pool_report_state) {
         CHECK(lease.status == umbra::Status::IoError);
         CHECK(reader.status == umbra::Status::IoError);
     }
+    auto areader = umbra::media::AudioReader::open("this-file-does-not-exist.wav");
+    CHECK(!areader.is_ok());
+    if (!info.ffmpeg_enabled) {
+        CHECK(areader.status == umbra::Status::Unsupported);
+    } else {
+        CHECK(areader.status == umbra::Status::IoError);
+    }
 }
 
 UMBRA_TEST(model_backend_reports_state) {

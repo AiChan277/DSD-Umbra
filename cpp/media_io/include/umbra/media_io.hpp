@@ -196,4 +196,44 @@ private:
 // duration uses the stream's nb_frames when present, otherwise duration * rate.
 [[nodiscard]] Result<MediaInfo> probe(std::string_view path);
 
+struct AudioInfo {
+    std::uint32_t sample_rate = 0;
+    std::uint16_t channels = 0;
+    std::uint64_t duration_samples = 0;
+    std::string codec;
+    std::string sample_format;
+};
+
+struct DecodedAudioBlock {
+    std::uint32_t sample_rate = 0;
+    std::uint16_t channels = 0;
+    std::int64_t start_sample = 0;
+    std::uint32_t frames = 0;
+    // Planar float32 PCM (channel-major: channel c frame i sits at c * frames + i).
+    std::vector<float> planar_data;
+};
+
+class AudioReader {
+public:
+    ~AudioReader();
+    AudioReader(const AudioReader&) = delete;
+    AudioReader& operator=(const AudioReader&) = delete;
+    AudioReader(AudioReader&&) noexcept;
+    AudioReader& operator=(AudioReader&&) noexcept;
+
+    /// Open first audio stream of `path` and convert decoded samples to planar `f32` at native rate.
+    [[nodiscard]] static Result<std::unique_ptr<AudioReader>> open(std::string_view path);
+
+    /// Read up to `num_frames` contiguous frames starting at native `start_sample` (sample-accurate seek).
+    [[nodiscard]] Result<DecodedAudioBlock> read_frames(std::int64_t start_sample,
+                                                        std::uint32_t num_frames);
+
+    [[nodiscard]] const AudioInfo& info() const;
+
+private:
+    struct Impl;
+    explicit AudioReader(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+
 }  // namespace umbra::media

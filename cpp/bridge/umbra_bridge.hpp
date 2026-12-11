@@ -20,6 +20,8 @@ struct FramePlane;
 struct DecodedVideoFrame;
 struct MediaReaderStats;
 struct MediaPoolStats;
+struct AudioInfo;
+struct DecodedAudioBlock;
 struct ColorBackendInfo;
 struct Model3dBackendInfo;
 struct Rgb;
@@ -38,6 +40,19 @@ public:
 
 private:
     std::unique_ptr<umbra::media::VideoReader> reader_;
+};
+
+class AudioReaderHandle {
+public:
+    explicit AudioReaderHandle(std::unique_ptr<umbra::media::AudioReader> reader)
+        : reader_(std::move(reader)) {}
+
+    [[nodiscard]] DecodedAudioBlock read_frames(std::int64_t start_sample,
+                                                  std::uint32_t num_frames);
+    [[nodiscard]] AudioInfo info() const;
+
+private:
+    std::unique_ptr<umbra::media::AudioReader> reader_;
 };
 
 class PooledMediaReaderHandle {
@@ -108,6 +123,9 @@ std::unique_ptr<MediaReaderHandle> open_media_reader_with_options(rust::Str path
                                                                   rust::String& out_message);
 std::unique_ptr<MediaReaderPoolHandle> new_media_reader_pool(std::uint32_t max_per_item,
                                                              std::uint32_t max_total_idle);
+std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
+                                                     std::int32_t& out_status,
+                                                     rust::String& out_message);
 ColorBackendInfo color_backend_info();
 Model3dBackendInfo model3d_backend_info();
 // Throws (-> Rust Err) on malformed LUT text.

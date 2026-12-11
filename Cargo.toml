@@ -48,7 +48,7 @@ umbra-core = { path = "crates/umbra-core" }
 umbra-gpu = { path = "crates/umbra-gpu" }
 # umbra-stage = { path = "crates/umbra-stage" }   # reserved: first used by umbra-app in M6
 umbra-color = { path = "crates/umbra-color" }
-# umbra-audio = { path = "crates/umbra-audio" }   # reserved: first used by umbra-app in M3
+umbra-audio = { path = "crates/umbra-audio" }
 umbra-ffi = { path = "crates/umbra-ffi" }
 umbra-ui = { path = "crates/umbra-ui" }
 
@@ -100,11 +100,11 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 # lyon = "1.0.19"
 # kurbo = "0.13.1"
 
-# Audio (M3/M7)
+# Audio (M2/M3/M7)
 # cpal = "0.18.2"
 # ebur128 = "0.1.11"
 # biquad = "0.6.0"
-# rubato = "5.1.0"
+rubato = "5.1.0"
 
 # Scripting / hot reload (M7)
 # mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
