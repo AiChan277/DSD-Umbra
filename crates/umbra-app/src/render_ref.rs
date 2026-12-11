@@ -6,17 +6,23 @@
 //! [`RenderError::Unsupported`] (exit code 3), never a wrong image.
 //! Milestones extend it in lock-step with the GPU renderer (TASKS.md).
 
+use std::path::Path;
+
 use image::{ImageBuffer, Rgba};
+use umbra_app::media_source::{
+    MediaLoadError, load_clip_media_frame, loaded_frame_to_cpu_working_rgba32f,
+};
 use umbra_color::gamut::{self, DMat3, DVec3};
 use umbra_color::transfer::{bt1886, srgb};
 use umbra_core::project::{ColorScience, OutputSpace, Project};
-use umbra_core::timeline::{Clip, ClipSource, CompositeMode, Generator};
+use umbra_core::timeline::{Clip, ClipSource, CompositeMode, Generator, Speed};
 
 #[derive(Debug)]
 pub enum RenderError {
     Unsupported(String),
     NoTimeline,
     InvalidDimensions(u32, u32),
+    Media(String),
     Gpu(umbra_gpu::error::GpuError),
 }
 
@@ -26,6 +32,7 @@ impl std::fmt::Display for RenderError {
             Self::Unsupported(s) => write!(f, "unsupported: {s}"),
             Self::NoTimeline => write!(f, "project has no active timeline"),
             Self::InvalidDimensions(w, h) => write!(f, "invalid timeline dimensions {w}x{h}"),
+            Self::Media(s) => write!(f, "media render error: {s}"),
             Self::Gpu(e) => write!(f, "gpu render error: {e}"),
         }
     }
@@ -36,6 +43,15 @@ impl std::error::Error for RenderError {}
 impl From<umbra_gpu::error::GpuError> for RenderError {
     fn from(value: umbra_gpu::error::GpuError) -> Self {
         Self::Gpu(value)
+    }
+}
+
+impl From<MediaLoadError> for RenderError {
+    fn from(value: MediaLoadError) -> Self {
+        match value {
+            MediaLoadError::Unsupported(s) => Self::Unsupported(s),
+            MediaLoadError::Failed(s) => Self::Media(s),
+        }
     }
 }
 
@@ -94,11 +110,20 @@ pub(crate) fn prepare_frame_plan(
         }
         match &c.source {
             ClipSource::Generator(Generator::Solid { .. } | Generator::Gradient { .. }) => {}
+            ClipSource::Media(_) => {
+                if matches!(c.speed, Speed::Remap(_)) {
+                    return Err(RenderError::Unsupported(
+                        "speed-remap curve evaluation (M3-10)".into(),
+                    ));
+                }
+            }
             ClipSource::Generator(Generator::Text { .. }) => {
                 return Err(RenderError::Unsupported("text generator (M3-12)".into()));
             }
             _ => {
-                return Err(RenderError::Unsupported("non-generator clip source (M2/M3)".into()));
+                return Err(RenderError::Unsupported(
+                    "non-generator/non-media clip source (M3-07/M6-09)".into(),
+                ));
             }
         }
     }
@@ -130,7 +155,44 @@ fn sample_generator(g: &Generator, u: f32, v: f32) -> Result<[f32; 4], RenderErr
     }
 }
 
-pub fn render_frame(project: &Project, frame: i64) -> Result<Image, RenderError> {
+enum EvaluatedSource<'a> {
+    Generator(&'a Generator),
+    Media { width: u32, height: u32, pixels: Vec<[f32; 4]> },
+}
+
+/// Bilinear sampler matching `shaders/common/bindings.wgsl::sample_bilinear` texel-for-texel.
+fn sample_bilinear_rgba32f(src: &[[f32; 4]], sw: u32, sh: u32, uv_x: f32, uv_y: f32) -> [f32; 4] {
+    let p_x = uv_x - 0.5;
+    let p_y = uv_y - 0.5;
+    let fl_x = p_x.floor();
+    let fl_y = p_y.floor();
+    let ix = fl_x as i32;
+    let iy = fl_y as i32;
+    let fx = p_x - fl_x;
+    let fy = p_y - fl_y;
+    let max_x = sw.saturating_sub(1) as i32;
+    let max_y = sh.saturating_sub(1) as i32;
+    let load = |x: i32, y: i32| -> [f32; 4] {
+        let cx = x.clamp(0, max_x) as usize;
+        let cy = y.clamp(0, max_y) as usize;
+        src[cy * (sw as usize) + cx]
+    };
+    let a = load(ix, iy);
+    let b = load(ix + 1, iy);
+    let c = load(ix, iy + 1);
+    let d = load(ix + 1, iy + 1);
+    [0, 1, 2, 3].map(|ch| {
+        let top = a[ch] + (b[ch] - a[ch]) * fx;
+        let bot = c[ch] + (d[ch] - c[ch]) * fx;
+        top + (bot - top) * fy
+    })
+}
+
+pub fn render_frame(
+    project: &Project,
+    frame: i64,
+    base_dir: Option<&Path>,
+) -> Result<Image, RenderError> {
     let plan = prepare_frame_plan(project, frame)?;
     let (w, h) = (plan.width, plan.height);
     let encode: fn(f64) -> f64 = match plan.output_transfer {
@@ -138,16 +200,48 @@ pub fn render_frame(project: &Project, frame: i64) -> Result<Image, RenderError>
         OutputTransfer::Srgb => srgb::encode,
     };
 
+    let mut evaluated = Vec::with_capacity(plan.stack.len());
+    for c in &plan.stack {
+        let source = match &c.source {
+            ClipSource::Generator(g) => EvaluatedSource::Generator(g),
+            ClipSource::Media(media_id) => {
+                let loaded = load_clip_media_frame(project, c, *media_id, frame, base_dir, false)?;
+                let (mw, mh, pixels) =
+                    loaded_frame_to_cpu_working_rgba32f(&loaded, project.settings.color_science)?;
+                EvaluatedSource::Media { width: mw, height: mh, pixels }
+            }
+            ClipSource::Compound(_)
+            | ClipSource::Stage(_)
+            | ClipSource::Adjustment
+            | ClipSource::Transition(_) => {
+                return Err(RenderError::Unsupported(
+                    "non-generator/non-media clip source (M3-07/M6-09)".into(),
+                ));
+            }
+        };
+        evaluated.push((c.opacity, source));
+    }
+
     let mut img = Image::new(w, h);
     for y in 0..h {
+        let v = (y as f32 + 0.5) / h as f32;
         for x in 0..w {
             let u = (x as f32 + 0.5) / w as f32;
-            let v = (y as f32 + 0.5) / h as f32;
             let mut acc = [0.0_f32, 0.0, 0.0, 1.0]; // black, opaque background
-            for c in &plan.stack {
-                if let ClipSource::Generator(g) = &c.source {
-                    acc = over(acc, sample_generator(g, u, v)?, c.opacity);
-                }
+            for (opacity, source) in &evaluated {
+                let sample = match source {
+                    EvaluatedSource::Generator(g) => sample_generator(g, u, v)?,
+                    EvaluatedSource::Media { width: mw, height: mh, pixels } => {
+                        sample_bilinear_rgba32f(
+                            pixels,
+                            *mw,
+                            *mh,
+                            u * (*mw as f32),
+                            v * (*mh as f32),
+                        )
+                    }
+                };
+                acc = over(acc, sample, *opacity);
             }
             let mut rgb = [f64::from(acc[0]), f64::from(acc[1]), f64::from(acc[2])];
             if let Some(m) = plan.to_display {
@@ -210,5 +304,11 @@ mod tests {
         );
         pq_proj.settings.output_space = OutputSpace::Rec2100Pq1000;
         assert!(matches!(prepare_frame_plan(&pq_proj, 0), Err(RenderError::Unsupported(_))));
+
+        let compound_proj = sample_project(
+            ClipSource::Compound(umbra_core::ids::TimelineId::from_u128(99)),
+            CompositeMode::Normal,
+        );
+        assert!(matches!(prepare_frame_plan(&compound_proj, 0), Err(RenderError::Unsupported(_))));
     }
 }

@@ -72,11 +72,23 @@ try {
                 & $app --render-test "$RepoRoot\tests\scenes\$s.umbra" --frame 0 --out "$RepoRoot\tests\golden\expected\${s}_f0.png"
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
+            if (Test-Path "$RepoRoot\target\test-media\prores_hq_10bit.mov") {
+                & $app --make-test-scene media_testsrc2 --out "$RepoRoot\tests\scenes\media_testsrc2.umbra"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                foreach ($f in 0, 47) {
+                    & $app --render-test "$RepoRoot\tests\scenes\media_testsrc2.umbra" --frame $f --out "$RepoRoot\tests\golden\expected\media_testsrc2_f${f}.png"
+                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                }
+            }
         }
     }
     Invoke-Step 'G5 headless render-test (CLI)' {
         $tmp = Join-Path $env:TEMP "umbra-ci-$PID.png"
         & $app --render-test "$RepoRoot\tests\scenes\solid_grey.umbra" --frame 0 --out $tmp
+        if ($Full -and (Test-Path "$RepoRoot\target\test-media\prores_hq_10bit.mov")) {
+            $tmpMedia = Join-Path $env:TEMP "umbra-ci-media-$PID.png"
+            & $app --render-test "$RepoRoot\tests\scenes\media_testsrc2.umbra" --frame 47 --out $tmpMedia
+        }
     }
 
     if (-not $Quick) {

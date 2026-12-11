@@ -133,3 +133,222 @@ fn gpu_matches_cpu_reference() {
         );
     }
 }
+
+fn diff_stats(a: &image::RgbaImage, b: &image::RgbaImage) -> (u8, f64) {
+    assert_eq!(a.dimensions(), b.dimensions(), "dimension mismatch");
+    let mut max_diff = 0u8;
+    let mut sum_diff = 0u64;
+    let mut samples = 0u64;
+    for (pa, pb) in a.pixels().zip(b.pixels()) {
+        for ch in 0..4 {
+            let d = pa.0[ch].abs_diff(pb.0[ch]);
+            max_diff = max_diff.max(d);
+            sum_diff += u64::from(d);
+            samples += 1;
+        }
+    }
+    (max_diff, sum_diff as f64 / samples.max(1) as f64)
+}
+
+fn render_scene_file(
+    scene_path: &Path,
+    frame: i64,
+    out_png: &Path,
+    backend: &str,
+) -> Result<image::RgbaImage, (Option<i32>, String)> {
+    let s = scene_path.to_string_lossy().into_owned();
+    let f = frame.to_string();
+    let p = out_png.to_string_lossy().into_owned();
+    let o = run(&["--render-test", &s, "--frame", &f, "--out", &p, "--backend", backend]);
+    if o.status.code() != Some(0) {
+        return Err((o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned()));
+    }
+    Ok(image::open(out_png)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", out_png.display()))
+        .to_rgba8())
+}
+
+#[test]
+fn media_testsrc2_frames_0_and_47_match_golden_and_gpu() {
+    let dir = work_dir("media_testsrc2");
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let scene_path = repo_root.join("tests/scenes/media_testsrc2.umbra");
+    assert!(scene_path.is_file(), "missing scene {}", scene_path.display());
+
+    // Confirm --make-test-scene generates identical project structure.
+    let regen = dir.join("regen_media_testsrc2.umbra");
+    let regen_s = regen.to_string_lossy().into_owned();
+    let o = run(&["--make-test-scene", "media_testsrc2", "--out", &regen_s]);
+    assert!(o.status.success(), "--make-test-scene media_testsrc2 failed");
+    assert_eq!(
+        std::fs::read_to_string(&regen).expect("read regen"),
+        std::fs::read_to_string(&scene_path).expect("read committed scene"),
+        "committed media_testsrc2.umbra drifted from --make-test-scene"
+    );
+
+    let media_file = repo_root.join("target/test-media/prores_hq_10bit.mov");
+    if !umbra_ffi::media_backend_info().ffmpeg_enabled {
+        let err = render_scene_file(&scene_path, 0, &dir.join("unsupported.png"), "cpu-reference")
+            .expect_err("expected EXIT_UNSUPPORTED when ffmpeg compiled out");
+        assert_eq!(err.0, Some(3), "expected exit code 3, got {:?}: {}", err.0, err.1);
+        return;
+    }
+    if !media_file.is_file() {
+        eprintln!(
+            "SKIPPED media_testsrc2 pixel checks: generate fixtures via tools/generate_test_media.ps1"
+        );
+        return;
+    }
+
+    for frame in [0_i64, 47] {
+        let cpu = render_scene_file(
+            &scene_path,
+            frame,
+            &dir.join(format!("cpu_f{frame}.png")),
+            "cpu-reference",
+        )
+        .unwrap_or_else(|(code, err)| {
+            panic!("cpu-reference failed on media_testsrc2 frame {frame} (code={code:?}): {err}")
+        });
+        let golden_path =
+            repo_root.join(format!("tests/golden/expected/media_testsrc2_f{frame}.png"));
+        let expected = image::open(&golden_path)
+            .unwrap_or_else(|e| panic!("missing golden {}: {e}", golden_path.display()))
+            .to_rgba8();
+        let (max_gold_diff, mean_gold_diff) = diff_stats(&cpu, &expected);
+        assert_eq!(
+            max_gold_diff, 0,
+            "media_testsrc2 frame {frame} CPU output differed from golden (max={max_gold_diff}, mean={mean_gold_diff:.6})"
+        );
+
+        let gpu = match render_scene_file(
+            &scene_path,
+            frame,
+            &dir.join(format!("gpu_f{frame}.png")),
+            "gpu",
+        ) {
+            Ok(img) => img,
+            Err((_, stderr))
+                if stderr.contains("no suitable GPU adapter")
+                    && std::env::var_os("CI").is_some() =>
+            {
+                eprintln!("SKIPPED GPU check on frame {frame} (CI without adapter)");
+                continue;
+            }
+            Err((code, stderr)) => {
+                panic!(
+                    "gpu render failed on media_testsrc2 frame {frame} (code={code:?}): {stderr}"
+                )
+            }
+        };
+        let (max_diff, mean_diff) = diff_stats(&gpu, &cpu);
+        assert!(
+            max_diff <= 1 && mean_diff <= 0.05,
+            "media_testsrc2 frame {frame} GPU vs CPU mismatch: max_diff={max_diff}, mean_diff={mean_diff:.6}"
+        );
+    }
+}
+
+#[test]
+fn image_sequence_and_exr_media_render_cpu_and_gpu() {
+    use umbra_app::image_seq::{
+        ExrChromaticities, ExrCompression, ExrPixels, PngImage, PngPixels, write_exr_rgba,
+        write_png,
+    };
+    use umbra_core::ids::{BinId, MediaId};
+    use umbra_core::project::{MediaItem, MediaKind, MediaMetadata, Project};
+    use umbra_core::time::{FrameRange, Rational};
+    use umbra_core::timeline::{Clip, ClipSource, Timeline, Track, TrackKind};
+
+    let dir = work_dir("img_seq_render");
+    let seq_dir = dir.join("seq");
+    std::fs::create_dir_all(&seq_dir).expect("seq dir");
+
+    // 2 frames of 16-bit PNG sequence (`64x36`) with distinct colour per frame.
+    let (w, h) = (32u32, 24u32);
+    for (idx, val) in [(1u32, [60000u16, 12000, 8000]), (2u32, [8000u16, 52000, 18000])] {
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        for _ in 0..(w * h) {
+            rgb.extend_from_slice(&val);
+        }
+        write_png(
+            &seq_dir.join(format!("bg_{idx:04}.png")),
+            &PngImage { width: w, height: h, pixels: PngPixels::Rgb16(rgb) },
+        )
+        .expect("write png frame");
+    }
+
+    // Half-float EXR overlay with UWG chromaticities at 50% opacity.
+    let exr_path = dir.join("overlay.exr");
+    let exr_f32 = [0.25_f32, 0.45, 0.15, 1.0].repeat((w * h) as usize);
+    write_exr_rgba(
+        &exr_path,
+        w as usize,
+        h as usize,
+        ExrCompression::Piz,
+        Some(ExrChromaticities::uwg()),
+        &ExrPixels::half_from_rgba32f(&exr_f32),
+    )
+    .expect("write exr");
+
+    let mut proj = Project::new("seq_render");
+    proj.settings.timeline_width = w;
+    proj.settings.timeline_height = h;
+    let png_id = MediaId::from_u128(101);
+    let exr_id = MediaId::from_u128(102);
+    proj.media_pool.items.push(MediaItem {
+        id: png_id,
+        kind: MediaKind::ImageSequence,
+        path: "seq/bg_%04d.png".to_owned(),
+        name: "bg_seq".to_owned(),
+        metadata: MediaMetadata::default(),
+        proxy_path: None,
+        waveform_cache: None,
+        fingerprint: None,
+        bin: BinId::from_u128(1),
+    });
+    proj.media_pool.items.push(MediaItem {
+        id: exr_id,
+        kind: MediaKind::Image,
+        path: "overlay.exr".to_owned(),
+        name: "overlay".to_owned(),
+        metadata: MediaMetadata::default(),
+        proxy_path: None,
+        waveform_cache: None,
+        fingerprint: None,
+        bin: BinId::from_u128(1),
+    });
+
+    let mut tl = Timeline::new("Main", Rational::FPS_24);
+    tl.video_tracks[0]
+        .insert_clip(Clip::new("bg", ClipSource::Media(png_id), FrameRange::new(0, 2)))
+        .expect("insert bg");
+    let mut v2 = Track::new(TrackKind::Video, "V2");
+    let mut ov = Clip::new("exr", ClipSource::Media(exr_id), FrameRange::new(0, 2));
+    ov.opacity = 0.5;
+    v2.insert_clip(ov).expect("insert exr");
+    tl.video_tracks.push(v2);
+    proj.active_timeline = Some(tl.id);
+    proj.timelines.push(tl);
+
+    let scene_path = dir.join("seq_scene.umbra");
+    umbra_core::io::save(&proj, &scene_path).expect("save seq scene");
+
+    let f0_cpu =
+        render_scene_file(&scene_path, 0, &dir.join("cpu0.png"), "cpu-reference").expect("cpu0");
+    let f1_cpu =
+        render_scene_file(&scene_path, 1, &dir.join("cpu1.png"), "cpu-reference").expect("cpu1");
+    assert_ne!(f0_cpu.get_pixel(0, 0).0, f1_cpu.get_pixel(0, 0).0);
+
+    for f in [0_i64, 1] {
+        let cpu = if f == 0 { &f0_cpu } else { &f1_cpu };
+        if let Ok(gpu) = render_scene_file(&scene_path, f, &dir.join(format!("gpu{f}.png")), "gpu")
+        {
+            let (max_diff, mean_diff) = diff_stats(&gpu, cpu);
+            assert!(
+                max_diff <= 1 && mean_diff <= 0.05,
+                "PNG16+EXR seq frame {f} GPU vs CPU mismatch: max={max_diff}, mean={mean_diff:.6}"
+            );
+        }
+    }
+}

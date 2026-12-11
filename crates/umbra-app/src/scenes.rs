@@ -2,12 +2,12 @@
 //! `umbra-app --make-test-scene NAME --out tests/scenes/NAME.umbra` so that no
 //! fixture is hand-written RON. Ids are fixed so files are byte-stable.
 
-use umbra_core::ids::{ClipId, ProjectId, TimelineId, TrackId};
-use umbra_core::project::Project;
+use umbra_core::ids::{BinId, ClipId, MediaId, ProjectId, TimelineId, TrackId};
+use umbra_core::project::{MediaItem, MediaKind, MediaMetadata, Project};
 use umbra_core::time::{FrameRange, Rational};
 use umbra_core::timeline::{Clip, ClipSource, Generator, Timeline, Track, TrackKind};
 
-pub const NAMES: &[&str] = &["solid_grey", "gradient_over_solid"];
+pub const NAMES: &[&str] = &["solid_grey", "gradient_over_solid", "media_testsrc2"];
 
 fn base(name: &str) -> (Project, Timeline) {
     let mut p = Project::new(name);
@@ -62,6 +62,40 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
             g.opacity = 0.5;
             v2.insert_clip(g)?;
             tl.video_tracks.push(v2);
+        }
+        // Synthetic generated M2 ProRes HQ 10-bit 4:2:2 BT.709 clip (`testsrc2`, 48 frames at 24 fps).
+        "media_testsrc2" => {
+            p.settings.timeline_width = 640;
+            p.settings.timeline_height = 360;
+            let media_id = MediaId::from_u128(20);
+            p.media_pool.items.push(MediaItem {
+                id: media_id,
+                kind: MediaKind::Video,
+                path: "target/test-media/prores_hq_10bit.mov".to_owned(),
+                name: "prores_hq_10bit".to_owned(),
+                metadata: MediaMetadata {
+                    width: 1920,
+                    height: 1080,
+                    frame_rate: Some(Rational::FPS_24),
+                    duration_frames: 48,
+                    codec: "prores".to_owned(),
+                    pixel_format: "yuv422p10le".to_owned(),
+                    bit_depth: 10,
+                    audio_channels: 2,
+                    audio_sample_rate: 48_000,
+                    input_color_space: String::new(),
+                    start_timecode_frame: 86_400,
+                    reel: String::new(),
+                    user: Vec::new(),
+                },
+                proxy_path: None,
+                waveform_cache: None,
+                fingerprint: None,
+                bin: BinId::from_u128(1),
+            });
+            let mut c = Clip::new("testsrc2", ClipSource::Media(media_id), FrameRange::new(0, 48));
+            c.id = ClipId::from_u128(10);
+            tl.video_tracks[0].insert_clip(c)?;
         }
         other => anyhow::bail!("unknown test scene '{other}' (known: {})", NAMES.join(", ")),
     }

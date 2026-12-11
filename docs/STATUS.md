@@ -27,7 +27,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     `QueryVideoMemoryInfo` & `RegisterVideoMemoryBudgetChangeNotificationEvent` across `cpp/common`
     + `umbra-ffi`, live device-loss recovery with Viewer notice + `--debug-lose-device-after 30`,
     and CI WARP job).
-- **M2 — Media I/O**: In progress (`M2-01`..`M2-08` done; `M2-09`..`M2-14` remaining).
+- **M2 — Media I/O**: In progress (`M2-01`..`M2-09` done; `M2-10`..`M2-14` remaining).
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
   functions, gamuts and Primaries already exists).
@@ -49,12 +49,12 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 
 | Symbol / Subsystem | File | Current Behaviour | Owning Task |
 |---|---|---|---|
-| Headless `--render-test` unsupported path | `crates/umbra-app/src/main.rs` | exits `3` (`EXIT_UNSUPPORTED`) when `render_ref` / `render_gpu` reports an unimplemented clip/colour feature | M2-09, M3-09 |
+| Headless `--render-test` unsupported path | `crates/umbra-app/src/main.rs` | exits `3` (`EXIT_UNSUPPORTED`) when `render_ref` / `render_gpu` reports an unimplemented clip/colour feature or compiled-out native backend | M3-09 |
 | CPU reference: text generator | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("text generator (M3-12)")`, exit `3` | M3-12 |
 | CPU reference: output spaces other than Rec.709 Gamma 2.4 and sRGB | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("output space ... (M4-02)")` | M4-02 |
 | CPU reference: ACEScct colour science | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("ACEScct project (M4-02)")` | M4-02 |
 | CPU reference: composite modes other than Normal | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("composite mode ... (M3-09)")` | M3-09 |
-| CPU reference: media, compound, Stage, adjustment sources | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("non-generator clip source (M2/M3)")` | M2-09, M3-07, M6-09 |
+| CPU reference: compound, Stage, adjustment sources | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("non-generator/non-media clip source (M3-07/M6-09)")` (video media returns `Unsupported` only when `UMBRA_WITH_FFMPEG=OFF`; `M2-09` done for generators, video, image sequences, and stills) | M3-07, M6-09 |
 | `umbra::media::probe` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/media_io.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds enable FFmpeg 9.1 (`M2-01` done) | M2-01 |
 | `umbra::media::VideoReader` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/video_reader.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds decode cleanly (`M2-02` done) | M2-02 |
 | `umbra::media::AudioReader` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/audio_reader.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds decode planar `f32` (`M2-05` done) | M2-05 |
@@ -69,6 +69,8 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | Audio decode test when FFmpeg is compiled out | `crates/umbra-app/tests/media_audio.rs` | asserts `AudioReader::open` reports `Unsupported` when FFmpeg is off | n/a (test) |
 | Proxy transcode test when FFmpeg is compiled out | `crates/umbra-app/tests/media_proxies.rs` | asserts `transcode_proxy` reports `Unsupported` when FFmpeg is off | n/a (test) |
 | Encode and mux test when FFmpeg is compiled out | `crates/umbra-app/tests/media_encode.rs` | asserts `MediaWriter::open` reports `Unsupported` when FFmpeg is off | n/a (test) |
+| Timeline media FFI status mapper | `crates/umbra-app/src/media_source.rs` | maps FFmpeg `Status::Unsupported` to `MediaLoadError::Unsupported` when compiled without FFmpeg (behaviour, not a stub) | n/a |
+| Headless media render test when FFmpeg is off | `crates/umbra-app/tests/render_test.rs` | asserts `EXIT_UNSUPPORTED` (`3`) when `media_testsrc2` renders without FFmpeg | n/a (test) |
 | Native test of compiled-out backends | `tests/cpp/test_backends.cpp` | asserts `Unsupported` for compiled-out backends | n/a (test) |
 | Status enum | `cpp/common/include/umbra/status.hpp` | defines `Status::Unsupported` | n/a |
 

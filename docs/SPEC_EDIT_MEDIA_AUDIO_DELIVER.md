@@ -540,6 +540,12 @@ display-referred passthrough):
   `SPEC_COLOR_PAGE` §3.3), `sRGB` (`iec61966-2-1`), `PQ` (`smpte2084`, `1.0` scene-linear = `100`
   nits), `HLG` (`arib-std-b67`), Umbra Intermediate, or ACEScct and applies the Bradford-adapted
   primaries 3x3 to the timeline working space (`VG-MED-003`, relative error `<= 1e-4`).
+* **Timeline media clips (`M2-09`)**: `render_ref` (CPU reference oracle) and `GpuRenderer` /
+  `ViewerGpuSession` (`compositing/layer_transform.wgsl` bilinear resample -> `blend_modes.wgsl`
+  Normal over -> display `csc.wgsl`) evaluate `ClipSource::Media` across `MediaKind::Video`,
+  `MediaKind::ImageSequence` (`%0Nd`, `####`), and still PNG/EXR frames with `clip.source_in`,
+  constant `Speed`, and `clip.opacity`, converting decoded planes/pixels into working space before
+  compositing and falling back to `Unsupported` only when FFmpeg is disabled (`UMBRA_WITH_FFMPEG=OFF`).
 
 ### 7.4 Audio (M2-05)
 

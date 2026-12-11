@@ -3,3 +3,4 @@
 pub mod cache_jobs;
 pub mod image_seq;
 pub mod media_color;
+pub mod media_source;

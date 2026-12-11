@@ -66,9 +66,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M2-07 Encode and mux (`MediaWriter`, MP4/MOV/MKV/MXF, H.264/HEVC/AV1/ProRes/DNxHR/FFV1, HDR metadata) - commit `fcb61d5`
   - Changed: `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER,STATUS}.md`, `TASKS.md`, `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/{media_io,media_writer}.cpp}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-app/{src/main.rs,tests/media_encode.rs}`, `tests/cpp/test_backends.cpp`.
   - What I thought: Built streaming `umbra::media::MediaWriter` (`cpp/media_io/src/media_writer.cpp`) staging into `<output>.part` with atomic rename on `finish()` (`EMAD` §6.5) and clean `Status::Unsupported`/`InvalidArgument` enforcement (MP4 rejects PCM/FLAC/Opus/ProRes/DNxHR/FFV1; MXF OP1a requires DNxHR + PCM; HEVC refuses software fallback in v1; missing hardware encoders fail explicitly with zero partial files). Extended `MediaInfo`/`ProbeResult`/`--probe` JSON with `profile_fourcc` (`apco`..`ap4x`, `hvc1`) and SMPTE ST 2086 + MaxCLL/MaxFALL HDR probe fields (extracting container side data or PQ frame SEI) without breaking existing `media_probe` contracts. Used `avcodec_get_supported_config` (avoiding FFmpeg 9.1 `pix_fmts`/`sample_fmts` deprecation warnings under `/WX`), `AVAudioFifo` for uniform framing across `aac`, `pcm_s16le`, `pcm_s24le`, `flac`, and `libopus`, and cleared default `bit_rate` for `libsvtav1` CRF `--rc 0` mode. Verified all 6 ProRes profiles (`apco`..`ap4x`), all 5 DNxHR profiles (`DNXHR LB`..`444`), MXF OP1a DNxHR HQX, MP4 H.264 NVENC/OpenH264, MP4 HEVC NVENC 10-bit PQ HDR10 (`1000` nits ST 2086 + `1000/400` CLL), MP4 AV1 NVENC/SVT-AV1, MKV FFV1+FLAC, and MKV H.264+Opus (`48` `testsrc2` frames each) plus compiled-out `Status::Unsupported`.
-- [x] M2-08 Image sequences (PNG 8/16-bit, OpenEXR half/float PIZ/ZIP/DWAA with chromaticities, sequence pattern + gap report)
+- [x] M2-08 Image sequences (PNG 8/16-bit, OpenEXR half/float PIZ/ZIP/DWAA with chromaticities, sequence pattern + gap report) - commit `5b6bd4c`
   - Changed: `Cargo.toml`, `docs/{dependencies_allowlist.toml,SPEC_EDIT_MEDIA_AUDIO_DELIVER.md,STATUS.md}`, `TASKS.md`, `crates/umbra-core/src/{lib,cache,sequence}.rs`, `crates/umbra-app/{Cargo.toml,src/{lib,image_seq}.rs,tests/media_image_seq.rs}`.
   - What I thought: Enabled pure-Rust `exr 1.74.3` (`Apache-2.0 OR MIT OR BSD-3-Clause`, including native PIZ, ZIP16, DWAA, and CIE `chromaticities`), `png 0.18.1` (`MIT OR Apache-2.0`), and `half 2.7.1` (`MIT OR Apache-2.0`) rather than wrapping C++ OpenEXR prematurely, giving uniform cross-platform image-sequence I/O with atomic `<name>.part` staging. Added `umbra-core::sequence` (`%0Nd`, `####`, trailing-digit frame grouping, missing-frame gap ranges + `gap_report`, and deduplicated `resolve_sequence_files` called by `cache.rs` per `R-20`). Implemented `umbra-app::image_seq` normalizing 16-bit PNG big-endian samples, inspecting EXR channel `SampleType` to preserve native `f16` vs `f32` precision without double quantization, and mapping `ExrChromaticities` presets directly from `umbra_color::gamut::Primaries`. Verified exact `f32` EXR bit-for-bit (`to_bits()`) round-trips (`Uncompressed`, `ZIP16`, `PIZ`), `f16` EXR (`PIZ`, `ZIP16`, `DWAA`), `chromaticities` preservation, 8/16-bit RGB/RGBA PNG round-trips, `png_seq/frame_%04d.png` detection, and EXR sequence gap reporting.
+- [x] M2-09 Media in the render path (`ClipSource::Media`, `media_testsrc2.umbra` frames 0 & 47, CPU/GPU parity)
+  - Changed: `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER,STATUS}.md`, `TASKS.md`, `tools/ci.ps1`, `tests/golden/README.md`, `tests/scenes/media_testsrc2.umbra`, `tests/golden/expected/media_testsrc2_f{0,47}.png`, `crates/umbra-app/{src/{lib,media_source,render_ref,render_gpu,scenes,main}.rs,tests/render_test.rs}`.
+  - What I thought: Added shared `umbra_app::media_source` (`resolve_media_path` handling absolute, project-relative, and repo-root relative fixtures like `target/test-media/...`, constant `Speed` mapping, `MediaKind::Video`/`ImageSequence`/`Image` dispatch) consumed by both `render_ref` (`DecodePreference::SoftwareOnly` deterministic CPU oracle with exact `layer_transform.wgsl` bilinear weights) and `render_gpu` / `ViewerGpuSession` (`enqueue_planes_to_working_rgb` + `PoolSampledTexture` CSC for PNG/EXR -> `compositing/layer_transform.wgsl` -> `blend_modes.wgsl` -> display `csc.wgsl` in one `RenderGraph` submit). Generated `tests/scenes/media_testsrc2.umbra` (`prores_hq_10bit.mov`, 48 frames at 24 fps -> `640x360` Rec.709 Gamma 2.4) and blessed frames `0` and `47` after inspecting both PNGs visually and verifying GPU vs CPU parity (`frame 0`: `max_abs_diff=1`, `mean_abs_diff=0.000016`; `frame 47`: `max_abs_diff=1`, `mean_abs_diff=0.000015`) plus `16-bit PNG` sequence + `half PIZ` EXR overlay parity. Removed the `ClipSource::Media` stub from `docs/STATUS.md` (`RenderError::Unsupported` remains only for `Compound`/`Stage`/`Adjustment` and compiled-out `FFmpeg`).
 
 ## 2. What failed
 
@@ -105,6 +108,8 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 * M2-08: `exr 1.74.3`, `png 0.18.1`, `half 2.7.1` enabled; `umbra-core::sequence` (`SequencePattern`, `ImageSequenceSpec`, `scan_image_sequences`, `detect_sequence_from_path`, `resolve_sequence_files`, `gap_report`); `umbra-app::image_seq` (PNG 8/16 RGB(A) + EXR `f16`/`f32` `Uncompressed`/`PIZ`/`ZIP16`/`DWAA` + `ExrChromaticities`); `crates/umbra-app/tests/media_image_seq.rs`
 
+* M2-09: `umbra_app::media_source` (`resolve_media_path`, `load_clip_media_frame`, `loaded_frame_to_cpu_working_rgba32f`), `ClipSource::Media` support in `render_ref` and `render_gpu`/`ViewerGpuSession` (`compositing/layer_transform.wgsl` + `blend_modes.wgsl`), `--make-test-scene media_testsrc2`, `tests/scenes/media_testsrc2.umbra`, `tests/golden/expected/media_testsrc2_f{0,47}.png`, updated `tests/render_test.rs` and `docs/STATUS.md`
+
 ## 4. Where the build is
 
 | Artefact | Path | How to run |
@@ -127,7 +132,7 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
 | `M1` | 13 / 13 | Pass on local matrix (AMD pending hardware) | M1-07, M1-09..M1-13: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
-| `M2` | 8 / 14 | In progress | `M2-04` (`VG-MED-003`): NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
+| `M2` | 9 / 14 | In progress | `M2-04` (`VG-MED-003`), `M2-09` (`media_testsrc2`): NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
 | M3 | 0 / 16 | Not started | - |
 | M4 | 0 / 14 | Not started | - |
 | M5 | 0 / 9 | Not started | - |
@@ -138,4 +143,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M2-09 Media in the render path through M2-14
+* M2-10 Hardware video spike and codec probe (`--info --codecs [--json]`, `docs/phases/M2-hw-matrix.md`) through M2-14

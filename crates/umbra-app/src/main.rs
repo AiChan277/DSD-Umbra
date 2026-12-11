@@ -195,8 +195,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         let out =
             cli.out.as_ref().ok_or_else(|| anyhow::anyhow!("--render-test requires --out"))?;
         let project = umbra_core::io::load(scene)?;
+        let base_dir = scene.parent();
         let render_result = match cli.backend {
-            Backend::CpuReference => render_ref::render_frame(&project, cli.frame),
+            Backend::CpuReference => render_ref::render_frame(&project, cli.frame, base_dir),
             Backend::Gpu => {
                 let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
                 let gpu_cfg = build_gpu_config(&cli)?;
@@ -208,12 +209,18 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 );
                 if let Some(after) = cli.debug_lose_device_after {
                     for _ in 0..after {
-                        let _ = renderer.render_frame(&project, cli.frame)?;
+                        let _ = renderer.render_frame(&project, cli.frame, base_dir)?;
                     }
                     renderer
                         .simulate_device_loss("simulated device loss (--debug-lose-device-after)");
                 }
-                let frame = renderer.render_frame(&project, cli.frame);
+                let frame = renderer.render_frame(&project, cli.frame, base_dir);
+                if frame.is_ok() {
+                    tracing::debug!(
+                        frames_copied_cpu = renderer.frames_copied_cpu(),
+                        "rendered GPU frame"
+                    );
+                }
                 if frame.is_ok() && renderer.recovery_count() > 0 {
                     println!(
                         "device-loss: recovered={} after_frames={:?} next_frame=ok",

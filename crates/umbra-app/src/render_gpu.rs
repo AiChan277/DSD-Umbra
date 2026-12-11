@@ -8,19 +8,25 @@ use crate::hardware;
 use crate::render_ref::{FramePlan, Image, OutputTransfer, RenderError, prepare_frame_plan};
 use bytemuck::{Pod, Zeroable};
 use image::Rgba;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use umbra_app::media_color::{
+    WorkingColorTarget, enqueue_planes_to_working_rgb, extract_decoded_planes,
+};
+use umbra_app::media_source::{LoadedMediaFrame, load_clip_media_frame};
 use umbra_color::gamut::{self, DMat3, DVec3};
 use umbra_color::luma::BT709;
 use umbra_color::transfer::{acescct, bt1886, srgb, umbra_intermediate};
-use umbra_core::project::Project;
+use umbra_color::ycbcr::InputTransfer;
+use umbra_core::project::{ColorScience, Project};
 use umbra_core::timeline::{ClipSource, Generator};
 use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher};
 use umbra_gpu::device::{GpuConfig, GpuDevice};
 use umbra_gpu::graph::{
     BindingResourceDesc, ComputePassDesc, ImageDesc, PassBindingDesc, RenderGraph, VirtualImageId,
 };
-use umbra_gpu::pool::TexturePool;
+use umbra_gpu::pool::{TextureHandle, TexturePool};
 use umbra_gpu::shader_cache::ShaderCache;
+use umbra_gpu::upload::{PlanePacking, PlaneUploadSpec, stage_plane_upload};
 use umbra_gpu::wgpu;
 use umbra_ui::viewer::{OutputDisplayChoice, PickedPixel, WorkingSpaceChoice};
 
@@ -48,6 +54,15 @@ struct CscParams {
     tf: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct XfParams {
+    h0: [f32; 4],
+    h1: [f32; 4],
+    h2: [f32; 4],
+    f: [f32; 4],
+}
+
 /// Stateful GPU renderer holding the wgpu device, texture pool, shader cache, and DXGI budget watcher.
 pub struct GpuRenderer {
     config: GpuConfig,
@@ -58,6 +73,7 @@ pub struct GpuRenderer {
     budget_watcher: DxgiBudgetWatcher,
     dxgi_info: DxgiAdapterMemoryInfo,
     recovery_count: u64,
+    frames_copied_cpu: u64,
 }
 
 impl GpuRenderer {
@@ -77,6 +93,7 @@ impl GpuRenderer {
             budget_watcher,
             dxgi_info,
             recovery_count: 0,
+            frames_copied_cpu: 0,
         })
     }
 
@@ -88,6 +105,11 @@ impl GpuRenderer {
     #[must_use]
     pub const fn recovery_count(&self) -> u64 {
         self.recovery_count
+    }
+
+    #[must_use]
+    pub const fn frames_copied_cpu(&self) -> u64 {
+        self.frames_copied_cpu
     }
 
     #[must_use]
@@ -138,23 +160,47 @@ impl GpuRenderer {
         Ok(false)
     }
 
-    pub fn render_frame(&mut self, project: &Project, frame: i64) -> Result<Image, RenderError> {
+    pub fn render_frame(
+        &mut self,
+        project: &Project,
+        frame: i64,
+        base_dir: Option<&Path>,
+    ) -> Result<Image, RenderError> {
         let _ = self.poll_budget_and_recover()?;
         let plan = prepare_frame_plan(project, frame)?;
         let (w, h) = (plan.width, plan.height);
 
         let mut graph = RenderGraph::new();
-        let acc = add_scene_passes(&mut graph, &plan)?;
-
-        let out_img = graph.create_image(ImageDesc::rgba32f(w, h, "display_out"))?;
-        let m = plan.to_display.unwrap_or(DMat3::IDENTITY);
-        let out_tf = match plan.output_transfer {
-            OutputTransfer::Srgb => 3.0,
-            OutputTransfer::Rec709Gamma24 => 4.0,
-        };
-        add_csc_pass(&mut graph, acc, out_img, "output_csc", m, 0.0, out_tf)?;
-
         self.pool.begin_frame();
+        let build_res = (|| -> Result<VirtualImageId, RenderError> {
+            let acc = add_scene_passes(
+                &self.gpu,
+                &mut self.pool,
+                &mut graph,
+                project,
+                &plan,
+                frame,
+                base_dir,
+                &mut self.frames_copied_cpu,
+            )?;
+
+            let out_img = graph.create_image(ImageDesc::rgba32f(w, h, "display_out"))?;
+            let m = plan.to_display.unwrap_or(DMat3::IDENTITY);
+            let out_tf = match plan.output_transfer {
+                OutputTransfer::Srgb => 3.0,
+                OutputTransfer::Rec709Gamma24 => 4.0,
+            };
+            add_csc_pass(&mut graph, acc, out_img, "output_csc", m, 0.0, out_tf)?;
+            Ok(out_img)
+        })();
+        let out_img = match build_res {
+            Ok(id) => id,
+            Err(e) => {
+                self.pool.end_frame();
+                return Err(e);
+            }
+        };
+
         let res = graph.execute_and_readback_rgba32f(
             &self.gpu,
             &mut self.pool,
@@ -178,9 +224,16 @@ impl GpuRenderer {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_scene_passes(
+    gpu: &GpuDevice,
+    pool: &mut TexturePool,
     graph: &mut RenderGraph,
+    project: &Project,
     plan: &FramePlan<'_>,
+    frame: i64,
+    base_dir: Option<&Path>,
+    frames_copied_cpu: &mut u64,
 ) -> Result<VirtualImageId, RenderError> {
     let (w, h) = (plan.width, plan.height);
     let dispatch = [w.div_ceil(8), h.div_ceil(8), 1];
@@ -207,43 +260,98 @@ fn add_scene_passes(
     })?;
 
     for (idx, clip) in plan.stack.iter().enumerate() {
-        let ClipSource::Generator(gen_kind) = &clip.source else {
-            return Err(RenderError::Unsupported("non-generator clip source (M2/M3)".into()));
+        let clip_img = match &clip.source {
+            ClipSource::Generator(gen_kind) => {
+                let gen_params = match gen_kind {
+                    Generator::Solid { rgba } => {
+                        GenParams { from_rgba: *rgba, to_rgba: [0.0; 4], opts: [0.0; 4] }
+                    }
+                    Generator::Gradient { from, to, angle_deg } => {
+                        let (sin_a, cos_a) = angle_deg.to_radians().sin_cos();
+                        GenParams { from_rgba: *from, to_rgba: *to, opts: [1.0, cos_a, sin_a, 0.0] }
+                    }
+                    Generator::Text { .. } => {
+                        return Err(RenderError::Unsupported("text generator (M3-12)".into()));
+                    }
+                };
+                let dst = graph.create_image(ImageDesc::rgba32f(w, h, format!("clip_{idx}")))?;
+                graph.add_compute_pass(ComputePassDesc {
+                    name: format!("gen_{idx}"),
+                    shader_path: "compositing/generator.wgsl".to_owned(),
+                    entry_point: "cs_main".to_owned(),
+                    dispatch,
+                    bindings: vec![
+                        PassBindingDesc {
+                            group: 0,
+                            binding: 0,
+                            resource: BindingResourceDesc::StorageWriteTexture(dst),
+                        },
+                        PassBindingDesc {
+                            group: 1,
+                            binding: 0,
+                            resource: BindingResourceDesc::Uniform(
+                                bytemuck::bytes_of(&gen_params).to_vec(),
+                            ),
+                        },
+                    ],
+                })?;
+                dst
+            }
+            ClipSource::Media(media_id) => {
+                let loaded =
+                    load_clip_media_frame(project, clip, *media_id, frame, base_dir, true)?;
+                let (src_w, src_h, working_img) = enqueue_media_working(
+                    gpu,
+                    pool,
+                    graph,
+                    project.settings.color_science,
+                    &loaded,
+                    idx,
+                    frames_copied_cpu,
+                )?;
+                let dst = graph.create_image(ImageDesc::rgba32f(w, h, format!("clip_{idx}")))?;
+                let xf = XfParams {
+                    h0: [src_w as f32 / w as f32, 0.0, 0.0, 0.0],
+                    h1: [0.0, src_h as f32 / h as f32, 0.0, 0.0],
+                    h2: [0.0, 0.0, 1.0, 0.0],
+                    f: [1.0, 0.0, 0.0, 0.0],
+                };
+                graph.add_compute_pass(ComputePassDesc {
+                    name: format!("media_xf_{idx}"),
+                    shader_path: "compositing/layer_transform.wgsl".to_owned(),
+                    entry_point: "cs_main".to_owned(),
+                    dispatch,
+                    bindings: vec![
+                        PassBindingDesc {
+                            group: 0,
+                            binding: 0,
+                            resource: BindingResourceDesc::SampledTexture(working_img),
+                        },
+                        PassBindingDesc {
+                            group: 0,
+                            binding: 1,
+                            resource: BindingResourceDesc::StorageWriteTexture(dst),
+                        },
+                        PassBindingDesc {
+                            group: 1,
+                            binding: 0,
+                            resource: BindingResourceDesc::Uniform(
+                                bytemuck::bytes_of(&xf).to_vec(),
+                            ),
+                        },
+                    ],
+                })?;
+                dst
+            }
+            ClipSource::Compound(_)
+            | ClipSource::Stage(_)
+            | ClipSource::Adjustment
+            | ClipSource::Transition(_) => {
+                return Err(RenderError::Unsupported(
+                    "non-generator/non-media clip source (M3-07/M6-09)".into(),
+                ));
+            }
         };
-        let gen_params = match gen_kind {
-            Generator::Solid { rgba } => {
-                GenParams { from_rgba: *rgba, to_rgba: [0.0; 4], opts: [0.0; 4] }
-            }
-            Generator::Gradient { from, to, angle_deg } => {
-                let (sin_a, cos_a) = angle_deg.to_radians().sin_cos();
-                GenParams { from_rgba: *from, to_rgba: *to, opts: [1.0, cos_a, sin_a, 0.0] }
-            }
-            Generator::Text { .. } => {
-                return Err(RenderError::Unsupported("text generator (M3-12)".into()));
-            }
-        };
-
-        let clip_img = graph.create_image(ImageDesc::rgba32f(w, h, format!("clip_{idx}")))?;
-        graph.add_compute_pass(ComputePassDesc {
-            name: format!("gen_{idx}"),
-            shader_path: "compositing/generator.wgsl".to_owned(),
-            entry_point: "cs_main".to_owned(),
-            dispatch,
-            bindings: vec![
-                PassBindingDesc {
-                    group: 0,
-                    binding: 0,
-                    resource: BindingResourceDesc::StorageWriteTexture(clip_img),
-                },
-                PassBindingDesc {
-                    group: 1,
-                    binding: 0,
-                    resource: BindingResourceDesc::Uniform(
-                        bytemuck::bytes_of(&gen_params).to_vec(),
-                    ),
-                },
-            ],
-        })?;
 
         let next_acc = graph.create_image(ImageDesc::rgba32f(w, h, format!("acc_{idx}")))?;
         let blend_params = BlendParams {
@@ -284,6 +392,191 @@ fn add_scene_passes(
     }
 
     Ok(acc)
+}
+
+fn enqueue_media_working(
+    gpu: &GpuDevice,
+    pool: &mut TexturePool,
+    graph: &mut RenderGraph,
+    color_science: ColorScience,
+    loaded: &LoadedMediaFrame,
+    clip_idx: usize,
+    frames_copied_cpu: &mut u64,
+) -> Result<(u32, u32, VirtualImageId), RenderError> {
+    let dst_primaries = match color_science {
+        ColorScience::UmbraManaged => Some(&gamut::UMBRA_WIDE_GAMUT),
+        ColorScience::Unmanaged => None,
+        ColorScience::AcesCct => {
+            return Err(RenderError::Unsupported("ACEScct project (M4-02)".into()));
+        }
+    };
+    let target = WorkingColorTarget {
+        dst_primaries,
+        out_transfer: InputTransfer::Linear,
+        ref_white_nits: 100.0,
+    };
+
+    match loaded {
+        LoadedMediaFrame::Video { decoded, desc } => {
+            let planes = extract_decoded_planes(decoded).map_err(RenderError::Media)?;
+            let img = enqueue_planes_to_working_rgb(
+                gpu,
+                pool,
+                graph,
+                desc,
+                &planes,
+                &target,
+                frames_copied_cpu,
+            )?;
+            Ok((desc.width, desc.height, img))
+        }
+        LoadedMediaFrame::PngRgba {
+            width,
+            height,
+            bit_depth,
+            bytes,
+            src_primaries,
+            in_transfer,
+        } => {
+            let mat =
+                dst_primaries.map_or(DMat3::IDENTITY, |dst| gamut::conversion(src_primaries, dst));
+            let has_norm16 =
+                gpu.enabled_features().contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM);
+            let handle = if *bit_depth > 8 && !has_norm16 {
+                let mut f32_rgba = Vec::with_capacity((*width as usize) * (*height as usize) * 4);
+                for px in bytes.as_chunks::<8>().0 {
+                    f32_rgba.push(f32::from(u16::from_le_bytes([px[0], px[1]])) / 65535.0);
+                    f32_rgba.push(f32::from(u16::from_le_bytes([px[2], px[3]])) / 65535.0);
+                    f32_rgba.push(f32::from(u16::from_le_bytes([px[4], px[5]])) / 65535.0);
+                    f32_rgba.push(f32::from(u16::from_le_bytes([px[6], px[7]])) / 65535.0);
+                }
+                stage_plane_upload(
+                    gpu,
+                    pool,
+                    graph,
+                    PlaneUploadSpec {
+                        width: *width,
+                        height: *height,
+                        format: wgpu::TextureFormat::Rgba32Float,
+                        packing: PlanePacking::Direct { src_row_bytes: (*width as usize) * 16 },
+                        src_data: bytemuck::cast_slice(&f32_rgba),
+                        label: "media-png-f32-fallback",
+                    },
+                )?
+            } else {
+                let (format, bpp) = if *bit_depth > 8 {
+                    (wgpu::TextureFormat::Rgba16Unorm, 8usize)
+                } else {
+                    (wgpu::TextureFormat::Rgba8Unorm, 4usize)
+                };
+                stage_plane_upload(
+                    gpu,
+                    pool,
+                    graph,
+                    PlaneUploadSpec {
+                        width: *width,
+                        height: *height,
+                        format,
+                        packing: PlanePacking::Direct { src_row_bytes: (*width as usize) * bpp },
+                        src_data: bytes,
+                        label: "media-png-rgba",
+                    },
+                )?
+            };
+            *frames_copied_cpu = frames_copied_cpu.saturating_add(1);
+            let working_img = graph.create_image(ImageDesc::rgba32f(
+                *width,
+                *height,
+                format!("media_png_work_{clip_idx}"),
+            ))?;
+            add_csc_pass_from_handle(
+                graph,
+                handle,
+                working_img,
+                &format!("media_png_csc_{clip_idx}"),
+                mat,
+                in_transfer.shader_id() as f32,
+                0.0,
+            )?;
+            Ok((*width, *height, working_img))
+        }
+        LoadedMediaFrame::ExrLinearRgba { width, height, pixels, src_primaries, in_transfer } => {
+            let mat =
+                dst_primaries.map_or(DMat3::IDENTITY, |dst| gamut::conversion(src_primaries, dst));
+            let handle = stage_plane_upload(
+                gpu,
+                pool,
+                graph,
+                PlaneUploadSpec {
+                    width: *width,
+                    height: *height,
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    packing: PlanePacking::Direct { src_row_bytes: (*width as usize) * 16 },
+                    src_data: bytemuck::cast_slice(pixels),
+                    label: "media-exr-rgba32f",
+                },
+            )?;
+            *frames_copied_cpu = frames_copied_cpu.saturating_add(1);
+            let working_img = graph.create_image(ImageDesc::rgba32f(
+                *width,
+                *height,
+                format!("media_exr_work_{clip_idx}"),
+            ))?;
+            add_csc_pass_from_handle(
+                graph,
+                handle,
+                working_img,
+                &format!("media_exr_csc_{clip_idx}"),
+                mat,
+                in_transfer.shader_id() as f32,
+                0.0,
+            )?;
+            Ok((*width, *height, working_img))
+        }
+    }
+}
+
+fn add_csc_pass_from_handle(
+    graph: &mut RenderGraph,
+    src: TextureHandle,
+    dst: VirtualImageId,
+    name: &str,
+    m: DMat3,
+    in_tf: f32,
+    out_tf: f32,
+) -> Result<(), RenderError> {
+    let desc = graph.image_desc(dst).ok_or(RenderError::InvalidDimensions(0, 0))?;
+    let dispatch = [desc.width.div_ceil(8), desc.height.div_ceil(8), 1];
+    let csc_params = CscParams {
+        m0: [m.row(0).x as f32, m.row(0).y as f32, m.row(0).z as f32, 0.0],
+        m1: [m.row(1).x as f32, m.row(1).y as f32, m.row(1).z as f32, 0.0],
+        m2: [m.row(2).x as f32, m.row(2).y as f32, m.row(2).z as f32, 0.0],
+        tf: [in_tf, out_tf, 0.0, 100.0],
+    };
+    graph.add_compute_pass(ComputePassDesc {
+        name: name.to_owned(),
+        shader_path: "color/csc.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch,
+        bindings: vec![
+            PassBindingDesc {
+                group: 0,
+                binding: 0,
+                resource: BindingResourceDesc::PoolSampledTexture(src),
+            },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(dst),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&csc_params).to_vec()),
+            },
+        ],
+    })?;
+    Ok(())
 }
 
 fn add_csc_pass(
@@ -508,9 +801,25 @@ impl ViewerGpuSession {
         }
 
         // 1. Evaluate scene-linear accumulation (`scene_acc`) for pixel-picker ground truth.
+        let mut dummy_copied = 0u64;
         let mut scene_graph = RenderGraph::new();
-        let scene_acc = add_scene_passes(&mut scene_graph, &plan)?;
         self.pool.begin_frame();
+        let scene_acc = match add_scene_passes(
+            gpu,
+            &mut self.pool,
+            &mut scene_graph,
+            project,
+            &plan,
+            frame,
+            None,
+            &mut dummy_copied,
+        ) {
+            Ok(id) => id,
+            Err(e) => {
+                self.pool.end_frame();
+                return Err(e);
+            }
+        };
         let scene_res = scene_graph.execute_and_readback_rgba32f(
             gpu,
             &mut self.pool,
@@ -523,7 +832,23 @@ impl ViewerGpuSession {
         // 2. Evaluate working-space + output display transform via `color/csc.wgsl`, then blit
         // directly to the GPU `Rgba8Unorm` / `Rgba8UnormSrgb` viewer texture.
         let mut disp_graph = RenderGraph::new();
-        let disp_src = add_scene_passes(&mut disp_graph, &plan)?;
+        self.pool.begin_frame();
+        let disp_src = match add_scene_passes(
+            gpu,
+            &mut self.pool,
+            &mut disp_graph,
+            project,
+            &plan,
+            frame,
+            None,
+            &mut dummy_copied,
+        ) {
+            Ok(id) => id,
+            Err(e) => {
+                self.pool.end_frame();
+                return Err(e);
+            }
+        };
         let (work_mat, work_out_tf, work_in_tf, disp_mat) = match working {
             WorkingSpaceChoice::UwgLinear => (
                 DMat3::IDENTITY,
@@ -544,8 +869,14 @@ impl ViewerGpuSession {
                 gamut::conversion(&gamut::ACES_AP1, &gamut::REC709),
             ),
         };
-        let work_img = disp_graph.create_image(ImageDesc::rgba32f(w, h, "viewer_work"))?;
-        add_csc_pass(
+        let work_img = match disp_graph.create_image(ImageDesc::rgba32f(w, h, "viewer_work")) {
+            Ok(id) => id,
+            Err(e) => {
+                self.pool.end_frame();
+                return Err(e.into());
+            }
+        };
+        if let Err(e) = add_csc_pass(
             &mut disp_graph,
             disp_src,
             work_img,
@@ -553,14 +884,23 @@ impl ViewerGpuSession {
             work_mat,
             0.0,
             work_out_tf,
-        )?;
+        ) {
+            self.pool.end_frame();
+            return Err(e);
+        }
 
         let out_tf = match output {
             OutputDisplayChoice::Rec709Gamma24 => 4.0,
             OutputDisplayChoice::Srgb => 3.0,
         };
-        let disp_img = disp_graph.create_image(ImageDesc::rgba32f(w, h, "viewer_disp"))?;
-        add_csc_pass(
+        let disp_img = match disp_graph.create_image(ImageDesc::rgba32f(w, h, "viewer_disp")) {
+            Ok(id) => id,
+            Err(e) => {
+                self.pool.end_frame();
+                return Err(e.into());
+            }
+        };
+        if let Err(e) = add_csc_pass(
             &mut disp_graph,
             work_img,
             disp_img,
@@ -568,17 +908,31 @@ impl ViewerGpuSession {
             disp_mat,
             work_in_tf,
             out_tf,
-        )?;
+        ) {
+            self.pool.end_frame();
+            return Err(e);
+        }
 
-        self.pool.begin_frame();
-        let (disp_handle, disp_pixels) = disp_graph.execute_keep_and_readback_rgba32f(
+        let (disp_handle, disp_pixels) = match disp_graph.execute_keep_and_readback_rgba32f(
             gpu,
             &mut self.pool,
             &mut self.shaders,
             disp_img,
-        )?;
-        let storage_view =
-            self.viewer_storage_view.as_ref().ok_or(RenderError::InvalidDimensions(w, h))?;
+        ) {
+            Ok(res) => res,
+            Err(e) => {
+                self.pool.end_frame();
+                return Err(e.into());
+            }
+        };
+        let storage_view = match self.viewer_storage_view.as_ref() {
+            Some(v) => v,
+            None => {
+                self.pool.release(disp_handle);
+                self.pool.end_frame();
+                return Err(RenderError::InvalidDimensions(w, h));
+            }
+        };
         let blit_res = RenderGraph::blit_handle_to_rgba8_storage(
             gpu,
             &self.pool,
@@ -722,11 +1076,11 @@ mod tests {
         let expected = image::open(&golden_path)?.to_rgba8();
 
         for _ in 0..30 {
-            let _ = renderer.render_frame(&project, 0)?;
+            let _ = renderer.render_frame(&project, 0, None)?;
         }
         renderer.simulate_device_loss("simulated device loss after 30 frames");
         assert!(renderer.gpu().is_lost());
-        let next = renderer.render_frame(&project, 0)?;
+        let next = renderer.render_frame(&project, 0, None)?;
         assert_eq!(renderer.recovery_count(), 1);
         assert!(!renderer.gpu().is_lost());
         assert_eq!(next.dimensions(), expected.dimensions());
