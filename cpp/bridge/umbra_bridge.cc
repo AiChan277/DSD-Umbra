@@ -76,7 +76,9 @@ Rgb CubeLutHandle::apply_trilinear(Rgb in) const {
 
 MediaBackendInfo media_backend_info() {
     const auto i = umbra::media::backend_info();
-    return MediaBackendInfo{i.ffmpeg_enabled, rust::String(i.ffmpeg_version), to_rust(i.hw_decoders), to_rust(i.hw_encoders)};
+    return MediaBackendInfo{i.ffmpeg_enabled, rust::String(i.ffmpeg_version),
+                            rust::String(i.configure_line), to_rust(i.hw_decoders),
+                            to_rust(i.hw_encoders)};
 }
 
 ProbeResult probe_media(rust::Str path) {
@@ -90,13 +92,18 @@ ProbeResult probe_media(rust::Str path) {
                        m.fps_den,
                        m.duration_frames,
                        rust::String(m.codec),
+                       rust::String(m.profile),
                        rust::String(m.pixel_format),
                        m.bit_depth,
                        m.audio_channels,
                        m.audio_sample_rate,
+                       m.audio_duration_samples,
+                       rust::String(m.color_range),
                        rust::String(m.color_primaries),
                        rust::String(m.color_transfer),
-                       rust::String(m.color_matrix)};
+                       rust::String(m.color_matrix),
+                       rust::String(m.start_timecode),
+                       m.start_timecode_frame};
 }
 
 ColorBackendInfo color_backend_info() {

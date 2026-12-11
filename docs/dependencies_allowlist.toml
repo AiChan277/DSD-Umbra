@@ -30,7 +30,7 @@ bytemuck         = { version = "1.25.2",  license = "Zlib OR Apache-2.0 OR MIT",
 half             = { version = "2.7.1",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-04" }
 slotmap          = { version = "1.1.1",   license = "Zlib",              status = "active",   first_use = "M1-07" }
 indexmap         = { version = "2.14.2",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M3-01" }
-serde_json       = { version = "1.0",     license = "MIT OR Apache-2.0", status = "reserved", first_use = "M3-14" }
+serde_json       = { version = "1.0",     license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-01" }
 sha2             = { version = "0.10",    license = "MIT OR Apache-2.0", status = "reserved", first_use = "M2-06" }
 exr              = { version = "1.74.3",  license = "BSD-3-Clause",      status = "reserved", first_use = "M2-08" }
 spade            = { version = "2.15.1",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-01" }
@@ -67,7 +67,7 @@ ffmpeg        = { license = "LGPL-2.1-or-later", link = "dynamic", note = "build
 opencolorio   = { license = "BSD-3-Clause",      link = "static or dynamic", first_use = "M4-01" }
 openexr       = { license = "BSD-3-Clause",      link = "static or dynamic", first_use = "M2-08" }
 assimp        = { license = "BSD-3-Clause",      link = "static or dynamic", first_use = "M7-10" }
-ozz-animation = { license = "MIT",               link = "static", first_use = "M7-08" }
+ozz-animation = { license = "MIT",               link = "static or dynamic", first_use = "M7-08" }
 openh264      = { license = "BSD-2-Clause",      link = "dynamic", first_use = "M2-07", note = "software H.264 encode fallback through FFmpeg libopenh264" }
 svt-av1       = { license = "BSD-3-Clause-Clear", link = "dynamic", first_use = "M2-07", note = "software AV1 encode through FFmpeg libsvtav1" }
 

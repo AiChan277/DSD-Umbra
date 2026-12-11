@@ -465,10 +465,20 @@ reference, M1-06) renders one frame for verification. Exit codes per ARCHITECTUR
 
 ## 7. Media I/O backend
 
-`cpp/media_io` (C++20, FFmpeg). Current API (`umbra/media_io.hpp`): `backend_info()`, `probe(path)`
-returning `MediaInfo` (resolution, rational rate, frame count, codec, pixel format, bit depth, audio
-channels and rate, colour primaries/transfer/matrix tags, start timecode). Built with
-`UMBRA_WITH_FFMPEG`; without it every call returns `Status::Unsupported` (listed in `docs/STATUS.md`).
+`cpp/media_io` (C++20, FFmpeg). Current API (`umbra/media_io.hpp`): `backend_info()`, `probe(path)`.
+`BackendInfo` reports `ffmpeg_enabled`, `ffmpeg_version`, `configure_line` (checked by `--info` and
+native tests to verify neither `--enable-gpl` nor `--enable-nonfree` per `ADR-0005`), `hw_decoders`,
+and `hw_encoders`. `probe(path)` returns `MediaInfo` (`width`, `height`, rational `fps_num`/`fps_den`,
+`duration_frames`, `codec`, `profile`, `pixel_format`, `bit_depth`, `audio_channels`,
+`audio_sample_rate`, `audio_duration_samples`, `color_range`, `color_primaries`, `color_transfer`,
+`color_matrix`, SMPTE `start_timecode` string, `start_timecode_frame`). Image sequences use printf
+patterns (`frame_%04d.png`) opened with `libavformat`'s `image2` demuxer. `umbra-app --probe <file>`
+prints those `MediaInfo` fields together with `path` and `ffmpeg_version` as pretty JSON (exiting
+with code `3` / `EXIT_UNSUPPORTED` when built with `UMBRA_WITH_FFMPEG=OFF`). Built with
+`UMBRA_WITH_FFMPEG`; when `UMBRA_WITH_FFMPEG=OFF`, every call returns `Status::Unsupported` (listed
+in `docs/STATUS.md`). Synthetic deterministic fixtures (`h264_yuv420p_8bit.mp4`, `hevc_10bit.mov`,
+`prores_hq_10bit.mov`, `dnxhr_hqx.mov`, `png_seq/frame_%04d.png`, `sine_48k.wav`, `sine_44k1.wav`)
+are generated into `target/test-media/` by `tools/generate_test_media.ps1` using vcpkg's FFmpeg CLI (`VG-MED-001`).
 
 ### 7.1 Decode (M2-02)
 

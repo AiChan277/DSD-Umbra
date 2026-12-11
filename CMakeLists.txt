@@ -8,6 +8,9 @@
 cmake_minimum_required(VERSION 3.28)
 
 # vcpkg manifest mode when the toolchain is available (optional backends only).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/vcpkg-overlays")
+  list(PREPEND VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/vcpkg-overlays")
+endif()
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT} AND (UMBRA_WITH_FFMPEG OR UMBRA_WITH_OCIO OR UMBRA_WITH_ASSIMP OR UMBRA_WITH_OZZ))
   set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" CACHE STRING "")
 endif()

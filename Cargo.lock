@@ -2754,6 +2754,8 @@ dependencies = [
  "dear-imgui-winit",
  "image",
  "pollster",
+ "serde",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
  "umbra-color",

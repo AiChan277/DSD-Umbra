@@ -1,0 +1,151 @@
+<#
+.SYNOPSIS
+  Generate deterministic M2 synthetic test media into `target/test-media/` using
+  the LGPL FFmpeg CLI built by vcpkg (`testsrc2` and `sine`). Never committed.
+#>
+param(
+    [string]$OutDir = '',
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+if (-not $OutDir) {
+    $OutDir = Join-Path $RepoRoot 'target\test-media'
+}
+
+function Find-VcpkgFfmpeg {
+    $candidates = @(
+        (Join-Path $RepoRoot 'vcpkg_installed\x64-windows\tools\ffmpeg\ffmpeg.exe'),
+        (Join-Path $RepoRoot 'build\windows-full\vcpkg_installed\x64-windows\tools\ffmpeg\ffmpeg.exe')
+    )
+    if ($env:VCPKG_INSTALLED_DIR) {
+        $candidates = @((Join-Path $env:VCPKG_INSTALLED_DIR 'x64-windows\tools\ffmpeg\ffmpeg.exe')) + $candidates
+    }
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { return $c }
+    }
+    throw "vcpkg ffmpeg.exe not found; run vcpkg install into vcpkg_installed first"
+}
+
+$ffmpeg = Find-VcpkgFfmpeg
+$binDir = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $ffmpeg))) 'bin'
+if (Test-Path $binDir) {
+    $env:PATH = "$binDir;$env:PATH"
+}
+
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $OutDir 'png_seq') | Out-Null
+
+function Invoke-Ffmpeg {
+    param([string[]]$ArgsList)
+    & $ffmpeg -hide_banner -loglevel error -y @ArgsList
+    if ($LASTEXITCODE -ne 0) {
+        throw "ffmpeg failed with exit code ${LASTEXITCODE}: $($ArgsList -join ' ')"
+    }
+}
+
+$encoders = (& $ffmpeg -hide_banner -encoders) -join "`n"
+
+$colorSetparams = 'setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv'
+
+$h264Out = Join-Path $OutDir 'h264_yuv420p_8bit.mp4'
+if ($Force -or -not (Test-Path $h264Out)) {
+    $h264Enc = if ($encoders -match 'libopenh264') { 'libopenh264' } else { 'h264_mf' }
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=24:duration=2',
+        '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2',
+        '-vf', $colorSetparams,
+        '-c:v', $h264Enc, '-pix_fmt', 'yuv420p',
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+        '-movflags', '+write_colr',
+        '-timecode', '01:00:00:00',
+        '-c:a', 'aac', '-ac', '2', '-ar', '48000',
+        $h264Out
+    )
+}
+
+$hevcOut = Join-Path $OutDir 'hevc_10bit.mov'
+if ($Force -or -not (Test-Path $hevcOut)) {
+    $hevcArgs = if ($encoders -match 'hevc_nvenc') {
+        @('-c:v', 'hevc_nvenc', '-profile:v', 'main10', '-pix_fmt', 'p010le')
+    } elseif ($encoders -match 'hevc_qsv') {
+        @('-c:v', 'hevc_qsv', '-profile:v', 'main10', '-pix_fmt', 'p010le')
+    } elseif ($encoders -match 'hevc_amf') {
+        @('-c:v', 'hevc_amf', '-profile:v', 'main10', '-pix_fmt', 'p010le')
+    } else {
+        @('-c:v', 'hevc_mf', '-pix_fmt', 'yuv420p')
+    }
+    $allArgs = @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=24:duration=2',
+        '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2',
+        '-vf', $colorSetparams
+    ) + $hevcArgs + @(
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+        '-movflags', '+write_colr',
+        '-timecode', '01:00:00:00',
+        '-c:a', 'pcm_s16le', '-ac', '2', '-ar', '48000',
+        $hevcOut
+    )
+    Invoke-Ffmpeg $allArgs
+}
+
+$proresOut = Join-Path $OutDir 'prores_hq_10bit.mov'
+if ($Force -or -not (Test-Path $proresOut)) {
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=24:duration=2',
+        '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2',
+        '-vf', $colorSetparams,
+        '-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le',
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+        '-movflags', '+write_colr',
+        '-timecode', '01:00:00:00',
+        '-c:a', 'pcm_s24le', '-ac', '2', '-ar', '48000',
+        $proresOut
+    )
+}
+
+$dnxOut = Join-Path $OutDir 'dnxhr_hqx.mov'
+if ($Force -or -not (Test-Path $dnxOut)) {
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=24:duration=2',
+        '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2',
+        '-vf', $colorSetparams,
+        '-c:v', 'dnxhd', '-profile:v', 'dnxhr_hqx', '-pix_fmt', 'yuv422p10le',
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+        '-movflags', '+write_colr',
+        '-timecode', '01:00:00:00',
+        '-c:a', 'pcm_s24le', '-ac', '2', '-ar', '48000',
+        $dnxOut
+    )
+}
+
+$pngFirst = Join-Path $OutDir 'png_seq\frame_0001.png'
+if ($Force -or -not (Test-Path $pngFirst)) {
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=2',
+        '-start_number', '1',
+        '-pix_fmt', 'rgb24',
+        (Join-Path $OutDir 'png_seq\frame_%04d.png')
+    )
+}
+
+$wav48 = Join-Path $OutDir 'sine_48k.wav'
+if ($Force -or -not (Test-Path $wav48)) {
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2',
+        '-ac', '2', '-c:a', 'pcm_s16le',
+        $wav48
+    )
+}
+
+$wav44 = Join-Path $OutDir 'sine_44k1.wav'
+if ($Force -or -not (Test-Path $wav44)) {
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=44100:duration=2',
+        '-ac', '2', '-c:a', 'pcm_s16le',
+        $wav44
+    )
+}
+
+Write-Output "Generated M2 test media cleanly into $OutDir"

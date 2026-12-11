@@ -55,7 +55,7 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | CPU reference: ACEScct colour science | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("ACEScct project (M4-02)")` | M4-02 |
 | CPU reference: composite modes other than Normal | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("composite mode ... (M3-09)")` | M3-09 |
 | CPU reference: media, compound, Stage, adjustment sources | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("non-generator clip source (M2/M3)")` | M2-09, M3-07, M6-09 |
-| `umbra::media::probe` (without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/media_io.cpp` | `Status::Unsupported` naming the CMake option; `backend_info().ffmpeg_enabled == false` | M2-01 |
+| `umbra::media::probe` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/media_io.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds enable FFmpeg 9.1 (`M2-01` done) | M2-01 |
 | `umbra::ocio::ocio_load` (without `UMBRA_WITH_OCIO`) | `cpp/color_ocio/src/ocio_backend.cpp` | `Status::Unsupported` naming the CMake option | M4-01 |
 | `umbra::model3d::import_model` | `cpp/model_3d/src/model_3d.cpp` | always `Status::Unsupported` (import not implemented even when Assimp is enabled) | M7-10 |
 | Bridge mapping of `Status::Unsupported` | `crates/umbra-ffi/src/lib.rs` | maps native status `1` to `Status::Unsupported` in `FfiError::Native` (behaviour, not a stub; listed because it carries the status) | n/a |

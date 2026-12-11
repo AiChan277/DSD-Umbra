@@ -13,6 +13,14 @@ publish.workspace = true
 name = "umbra-app"
 path = "src/main.rs"
 
+[features]
+default = []
+ffmpeg = ["umbra-ffi/ffmpeg"]
+ocio = ["umbra-ffi/ocio"]
+assimp = ["umbra-ffi/assimp"]
+ozz = ["umbra-ffi/ozz"]
+full = ["ffmpeg", "ocio", "assimp", "ozz"]
+
 [dependencies]
 umbra-core.workspace = true
 umbra-color.workspace = true
@@ -29,6 +37,8 @@ clap.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

@@ -37,6 +37,8 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "BUILD_TESTING": "ON",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/tools/vcpkg-overlays",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/vcpkg_installed",
         "UMBRA_WITH_FFMPEG": "ON",
         "UMBRA_WITH_OCIO": "ON",
         "UMBRA_WITH_ASSIMP": "ON",

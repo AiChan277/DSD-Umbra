@@ -31,22 +31,29 @@ function Invoke-Step {
 }
 
 function Import-MsvcEnv {
-    if (Get-Command cl.exe -ErrorAction SilentlyContinue) { return }
-    $candidates = @(
-        'D:\VS2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat',
-        "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
-        "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
-    )
-    $vcvars = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $vcvars) { throw 'vcvars64.bat not found; install VS 2022 Build Tools (Desktop C++)' }
-    $lines = cmd /c "`"$vcvars`" >nul && set"
-    foreach ($line in $lines) {
-        if ($line -match '^([^=]+)=(.*)$') { [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2]) }
+    $savedVcpkg = $env:VCPKG_ROOT
+    if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+        $candidates = @(
+            'D:\VS2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat',
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
+            "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+        )
+        $vcvars = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $vcvars) { throw 'vcvars64.bat not found; install VS 2022 Build Tools (Desktop C++)' }
+        $lines = cmd /c "`"$vcvars`" >nul && set"
+        foreach ($line in $lines) {
+            if ($line -match '^([^=]+)=(.*)$') { [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2]) }
+        }
     }
+    if ($savedVcpkg) { $env:VCPKG_ROOT = $savedVcpkg }
+    $vsCmake = 'D:\VS2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
+    if (Test-Path $vsCmake) { $env:PATH = "$vsCmake;$env:PATH" }
 }
 
 try {
     Import-MsvcEnv
+    $vcpkgBin = Join-Path $RepoRoot 'vcpkg_installed\x64-windows\bin'
+    if (Test-Path $vcpkgBin) { $env:PATH = "$vcpkgBin;$env:PATH" }
     $app = Join-Path $RepoRoot 'target\debug\umbra-app.exe'
 
     Invoke-Step 'G0 static gates (no emoji, task-tagged TODOs, STATUS.md)' {
@@ -79,6 +86,8 @@ try {
     }
     if ($Full) {
         if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT is required for -Full' }
+        $vcpkgBin = Join-Path $RepoRoot 'vcpkg_installed\x64-windows\bin'
+        if (Test-Path $vcpkgBin) { $env:PATH = "$vcpkgBin;$env:PATH" }
         Invoke-Step 'G9 native full configure' { cmake --preset windows-full }
         Invoke-Step 'G10 native full build' { cmake --build --preset windows-full }
         Invoke-Step 'G11 native full CTest' { ctest --preset windows-full }

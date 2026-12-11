@@ -7,7 +7,7 @@
     {
       "name": "ffmpeg",
       "default-features": false,
-      "features": ["avcodec", "avformat", "avdevice", "swresample", "swscale", "avfilter", "nvcodec", "amf", "qsv", "dav1d", "opus", "vpx", "zlib"]
+      "features": ["ffmpeg", "avcodec", "avformat", "avdevice", "swresample", "swscale", "avfilter", "nvcodec", "amf", "qsv", "dav1d", "openh264", "svt-av1", "vulkan", "opus", "vpx", "zlib"]
     },
     "opencolorio",
     "assimp",

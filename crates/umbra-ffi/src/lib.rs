@@ -12,6 +12,7 @@ mod bridge {
     struct MediaBackendInfo {
         ffmpeg_enabled: bool,
         ffmpeg_version: String,
+        ffmpeg_configure: String,
         hw_decoders: Vec<String>,
         hw_encoders: Vec<String>,
     }
@@ -26,13 +27,18 @@ mod bridge {
         fps_den: i64,
         duration_frames: i64,
         codec: String,
+        profile: String,
         pixel_format: String,
         bit_depth: u8,
         audio_channels: u16,
         audio_sample_rate: u32,
+        audio_duration_samples: u64,
+        color_range: String,
         color_primaries: String,
         color_transfer: String,
         color_matrix: String,
+        start_timecode: String,
+        start_timecode_frame: i64,
     }
 
     #[derive(Debug, Clone)]

@@ -14,6 +14,10 @@ UMBRA_TEST(media_backend_reports_state) {
     } else {
         CHECK(r.status == umbra::Status::IoError);
         CHECK(!info.ffmpeg_version.empty());
+        CHECK(!info.configure_line.empty());
+        // ADR-0005: FFmpeg must always be built LGPL-only without --enable-gpl or --enable-nonfree.
+        CHECK(info.configure_line.find("--enable-gpl") == std::string::npos);
+        CHECK(info.configure_line.find("--enable-nonfree") == std::string::npos);
     }
 }
 

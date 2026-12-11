@@ -85,6 +85,10 @@ struct Cli {
     #[arg(long)]
     info: bool,
 
+    /// Probe a media container/sequence via FFmpeg and print JSON (`EMAD 7`, M2-01).
+    #[arg(long, value_name = "FILE")]
+    probe: Option<PathBuf>,
+
     /// Run automated GUI smoke test (all 6 pages, tear-off Scopes OS window, re-dock, exit 0).
     #[arg(long)]
     gui_smoke: bool,
@@ -172,6 +176,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if cli.info {
         print_info();
         return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(ref media_path) = cli.probe {
+        return run_probe(media_path);
     }
     if cli.validate_shaders {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
@@ -322,6 +329,9 @@ fn print_info() {
         m.hw_decoders.join(", "),
         m.hw_encoders.join(", ")
     );
+    if !m.ffmpeg_configure.is_empty() {
+        println!("ffmpeg configure: {}", m.ffmpeg_configure);
+    }
     let c = umbra_ffi::color_backend_info();
     println!("color: ocio={} {} {}", c.ocio_enabled, c.ocio_version, c.message);
     let d = umbra_ffi::model3d_backend_info();
@@ -375,6 +385,68 @@ fn print_info() {
             a.supports_16bit_norm,
             budget_str,
         );
+    }
+}
+
+fn run_probe(path: &Path) -> anyhow::Result<ExitCode> {
+    #[derive(serde::Serialize)]
+    struct ProbeJson {
+        path: String,
+        ffmpeg_version: String,
+        width: u32,
+        height: u32,
+        fps_num: i64,
+        fps_den: i64,
+        duration_frames: i64,
+        codec: String,
+        profile: String,
+        pixel_format: String,
+        bit_depth: u8,
+        audio_channels: u16,
+        audio_sample_rate: u32,
+        audio_duration_samples: u64,
+        color_range: String,
+        color_primaries: String,
+        color_transfer: String,
+        color_matrix: String,
+        start_timecode: String,
+        start_timecode_frame: i64,
+    }
+
+    let path_str = path.to_string_lossy();
+    match umbra_ffi::probe_media(&path_str) {
+        Ok(p) => {
+            let m = umbra_ffi::media_backend_info();
+            let out = ProbeJson {
+                path: path_str.into_owned(),
+                ffmpeg_version: m.ffmpeg_version,
+                width: p.width,
+                height: p.height,
+                fps_num: p.fps_num,
+                fps_den: p.fps_den,
+                duration_frames: p.duration_frames,
+                codec: p.codec,
+                profile: p.profile,
+                pixel_format: p.pixel_format,
+                bit_depth: p.bit_depth,
+                audio_channels: p.audio_channels,
+                audio_sample_rate: p.audio_sample_rate,
+                audio_duration_samples: p.audio_duration_samples,
+                color_range: p.color_range,
+                color_primaries: p.color_primaries,
+                color_transfer: p.color_transfer,
+                color_matrix: p.color_matrix,
+                start_timecode: p.start_timecode,
+                start_timecode_frame: p.start_timecode_frame,
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(umbra_ffi::FfiError::Native { status: umbra_ffi::Status::Unsupported, message }) => {
+            eprintln!("unsupported by media backend: {message}");
+            Ok(ExitCode::from(EXIT_UNSUPPORTED))
+        }
+        Err(e) => Err(e.into()),
     }
 }
 
