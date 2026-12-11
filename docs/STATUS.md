@@ -37,7 +37,9 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     budget-following) and `RamFrameCache` (`umbra-gpu/src/cache.rs`); tiled render graph executor
     (`TileInfo`, `--debug-force-tiles N`, automatic tiling under budget pressure); wgpu
     `MemoryHints::MemoryUsage`. 4K HEVC Main 10 playback (60 s, 3 frames in flight): NVIDIA DX12 VRAM
-    761 MB, NVIDIA Vulkan 1536 MB, Intel DX12 774 MB (target 1.6 GB). `RamFrameCache` has no playback
+    761 MB, NVIDIA Vulkan 1536 MB, Intel DX12 773 MB, Intel Vulkan 845 MB (target 1.6 GB). On a Vulkan
+    renderer without a Vulkan Video profile for the stream, D3D12VA frames are imported without a CPU
+    copy (`interop/dx12_vk.rs`, ARCHITECTURE 9.1). `RamFrameCache` has no playback
     consumer yet; the viewer playback of M3-02 wires it in.
   - M2-13: ProRes and DNxHD/DNxHR split codec (`crates/umbra-app/src/codec/`, adapted from
     FilmCraft under MIT OR Apache-2.0): T4 slice entropy decode and encode, `shaders/codec/`
