@@ -128,12 +128,8 @@ is not available.
   budget (ARCHITECTURE 9.5) at any resolution.
 * Determinism: results are cached per clip and parameters (analysis caches on disk); the GPU result
   is compared with the CPU provider on fixed inputs (tolerance per model, recorded in the task).
-* Model candidates (licences to be re-verified at task start, weights included): speech recognition
-  Whisper (MIT); segmentation Segment Anything 2 (Apache-2.0); monocular depth Depth Anything V2
-  Small (Apache-2.0; the larger variants are non-commercial and not allowed); frame interpolation
-  RIFE (MIT); super resolution Real-ESRGAN (BSD-3-Clause); source separation Demucs (MIT); voice
-  activity Silero VAD (MIT); face detection YuNet (MIT); inpainting LaMa (Apache-2.0); shot boundary
-  TransNetV2 (MIT); audio tagging PANNs (MIT).
+* Model candidates and their code and weight licences: REFERENCES 3.4 (the only list; re-verify at
+  task start, weights included).
 
 ## 4. Verification
 

@@ -300,7 +300,7 @@ public document.
 | Audio | ITU-R BS.775 | 5.1 and surround channel layouts | EMAD 5 |
 | Audio | ITU-R BS.2076 (ADM) in BWF | immersive audio metadata export (renderers of Dolby and Auro are licence-gated) | SPEC_STUDIO 1.4, M8-19 |
 | Video codecs | H.264, HEVC (incl. MV-HEVC), AV1, VP9, ProRes, DNxHR / DNxHD, JPEG 2000 | decode and encode | EMAD 7.6 |
-| Containers | MP4, MOV, MXF OP1a, OpenEXR, DPX, TIFF, PNG | media I/O | EMAD 6, EMAD 7 |
+| Containers | MP4, MOV, MKV (incl. FFV1), MXF OP1a, OpenEXR, PNG; DPX and TIFF read | media I/O and delivery | EMAD 6.3, EMAD 7 |
 | Delivery | SMPTE ST 429 (DCP), SMPTE ST 2067 incl. 2067-21 (IMF App 2E) | cinema and mastering packages | SPEC_STUDIO 1.5, M8-21 |
 | Interchange | CMX 3600 EDL, FCPXML 1.10+, OpenTimelineIO (AAF after v1) | timeline exchange | EMAD 9 |
 | Captions | SRT | subtitles import and export (after v1) | EMAD 6, EMAD 9 |
