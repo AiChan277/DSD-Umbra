@@ -500,12 +500,17 @@ are generated into `target/test-media/` by `tools/generate_test_media.ps1` using
 
 ### 7.2 Hardware decode (M2-03, M2-12)
 
-Hardware decode is the default (HR-13). Order of preference per platform: Windows D3D12VA (DX12
-backend) or Vulkan Video (Vulkan backend), then D3D11VA, then the vendor decoders NVDEC (NVIDIA) and
-QSV (Intel); Linux Vulkan Video, VAAPI, NVDEC; macOS VideoToolbox. The decoder is created on the
-renderer's device and its surfaces are read by the GPU without a CPU copy (Path A, ARCHITECTURE 9.1).
-Fallback to software (Path B) on any hardware error or unsupported profile, with a notice; the clip's
-attributes show "Decode: hardware (D3D12VA, zero-copy)" or "Decode: software (reason)".
+Hardware decode is the default (HR-13). Order of preference per platform (`DecodePreference::HardwareAuto`):
+Windows D3D12VA (DX12 backend) or Vulkan Video (`prefer_vulkan_video = true` on Vulkan backend),
+then D3D11VA, then NVDEC (`cuda`) and QSV (`qsv`); Linux Vulkan Video, VAAPI, NVDEC behind
+`#ifdef __linux__`; macOS VideoToolbox behind `#ifdef __APPLE__`. Software AV1 selects `libdav1d`
+before generic decoders (`DecodeOptions` / `umbra_ffi::DecodeOptions`). Until M2-12 adds `wgpu-hal`
+zero-copy surface import (Path A), `pack_av_frame()` transfers hardware surfaces via
+`av_hwframe_transfer_data` preserving colorimetry and timestamps (`nv12`/`p010le`) and tests compare
+code values across planar/semi-planar layouts (`max_plane_code_delta`, max error <= 1 code value per
+plane). Fallback to software on init, `get_format` profile rejection, or mid-stream decode/transfer
+error (`force_hw_failure_after_frames` test hook, `hw_fallbacks` counter) reopens cleanly and
+records `Decode: hardware (<backend>)` or `Decode: software (<reason>)` in `ReaderStats::decode_notice`.
 
 ### 7.3 Upload and colour (M2-04)
 

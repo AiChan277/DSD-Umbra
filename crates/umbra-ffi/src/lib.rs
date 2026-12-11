@@ -74,6 +74,15 @@ mod bridge {
     }
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct FfiDecodeOptions {
+        target_fps_num: i64,
+        target_fps_den: i64,
+        preference: u8,
+        prefer_vulkan_video: bool,
+        force_hw_failure_after_frames: i32,
+    }
+
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
     struct MediaReaderStats {
         cache_hits: u64,
         cache_misses: u64,
@@ -84,6 +93,12 @@ mod bridge {
         vfr: bool,
         duration_frames: i64,
         last_frame: i64,
+        using_hardware: bool,
+        decode_backend: String,
+        decode_notice: String,
+        hw_frames: u64,
+        sw_frames: u64,
+        hw_fallbacks: u64,
     }
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -153,10 +168,9 @@ mod bridge {
 
         fn media_backend_info() -> MediaBackendInfo;
         fn probe_media(path: &str) -> ProbeResult;
-        fn open_media_reader(
+        fn open_media_reader_with_options(
             path: &str,
-            target_fps_num: i64,
-            target_fps_den: i64,
+            options: &FfiDecodeOptions,
             out_status: &mut i32,
             out_message: &mut String,
         ) -> UniquePtr<MediaReaderHandle>;
@@ -403,6 +417,120 @@ impl DecodedVideoFrame {
             usize::try_from(pd.row_bytes).ok()?.checked_mul(usize::try_from(pd.height).ok()?)?;
         self.data.get(start..start.checked_add(len)?)
     }
+
+    /// Normalize decoded `(Y, U, V)` planes into per-sample code values for
+    /// cross-format hardware vs software parity checks (e.g. `nv12` <-> `yuv420p`,
+    /// `p010le` <-> `yuv420p10le`).
+    pub fn yuv_plane_codes(&self) -> Result<[Vec<u16>; 3], String> {
+        let fmt = self.pixel_format.as_str();
+        match fmt {
+            "yuv420p" | "yuv422p" | "yuv444p" => {
+                let y = self
+                    .plane_bytes(0)
+                    .ok_or_else(|| "missing Y plane".to_owned())?
+                    .iter()
+                    .map(|&v| u16::from(v))
+                    .collect();
+                let u = self
+                    .plane_bytes(1)
+                    .ok_or_else(|| "missing U plane".to_owned())?
+                    .iter()
+                    .map(|&v| u16::from(v))
+                    .collect();
+                let v = self
+                    .plane_bytes(2)
+                    .ok_or_else(|| "missing V plane".to_owned())?
+                    .iter()
+                    .map(|&v| u16::from(v))
+                    .collect();
+                Ok([y, u, v])
+            }
+            "nv12" => {
+                let y = self
+                    .plane_bytes(0)
+                    .ok_or_else(|| "missing nv12 Y plane".to_owned())?
+                    .iter()
+                    .map(|&v| u16::from(v))
+                    .collect();
+                let uv = self.plane_bytes(1).ok_or_else(|| "missing nv12 UV plane".to_owned())?;
+                let mut u = Vec::with_capacity(uv.len() / 2);
+                let mut v = Vec::with_capacity(uv.len() / 2);
+                for pair in uv.as_chunks::<2>().0 {
+                    u.push(u16::from(pair[0]));
+                    v.push(u16::from(pair[1]));
+                }
+                Ok([y, u, v])
+            }
+            "yuv420p10le" | "yuv422p10le" => {
+                let unpack = |idx: usize| -> Result<Vec<u16>, String> {
+                    let bytes = self
+                        .plane_bytes(idx)
+                        .ok_or_else(|| format!("missing 10-bit plane {idx}"))?;
+                    Ok(bytes
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes(*c) & 0x03FF)
+                        .collect())
+                };
+                Ok([unpack(0)?, unpack(1)?, unpack(2)?])
+            }
+            "p010le" => {
+                let y_bytes =
+                    self.plane_bytes(0).ok_or_else(|| "missing p010le Y plane".to_owned())?;
+                let y = y_bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c) >> 6)
+                    .collect();
+                let uv_bytes =
+                    self.plane_bytes(1).ok_or_else(|| "missing p010le UV plane".to_owned())?;
+                let mut u = Vec::with_capacity(uv_bytes.len() / 4);
+                let mut v = Vec::with_capacity(uv_bytes.len() / 4);
+                for pair in uv_bytes.as_chunks::<4>().0 {
+                    u.push(u16::from_le_bytes([pair[0], pair[1]]) >> 6);
+                    v.push(u16::from_le_bytes([pair[2], pair[3]]) >> 6);
+                }
+                Ok([y, u, v])
+            }
+            _ => Err(format!("unsupported format for yuv_plane_codes: {fmt}")),
+        }
+    }
+}
+
+/// Compute maximum absolute code-value difference per `(Y, U, V)` plane across two decoded frames.
+pub fn max_plane_code_delta(
+    a: &DecodedVideoFrame,
+    b: &DecodedVideoFrame,
+) -> Result<[u16; 3], String> {
+    if a.width != b.width || a.height != b.height {
+        return Err(format!(
+            "dimension mismatch: {}x{} vs {}x{}",
+            a.width, a.height, b.width, b.height
+        ));
+    }
+    let pa = a.yuv_plane_codes()?;
+    let pb = b.yuv_plane_codes()?;
+    let mut max_d = [0u16; 3];
+    for plane in 0..3 {
+        if pa[plane].len() != pb[plane].len() {
+            return Err(format!(
+                "plane {plane} sample count mismatch ({} vs {}) for {} vs {}",
+                pa[plane].len(),
+                pb[plane].len(),
+                a.pixel_format,
+                b.pixel_format
+            ));
+        }
+        max_d[plane] = pa[plane]
+            .iter()
+            .zip(pb[plane].iter())
+            .map(|(&va, &vb)| va.abs_diff(vb))
+            .max()
+            .unwrap_or(0);
+    }
+    Ok(max_d)
 }
 
 fn check_decoded(mut frame: DecodedVideoFrame) -> Result<DecodedVideoFrame, FfiError> {
@@ -454,18 +582,64 @@ fn empty_probe_result() -> ProbeResult {
     }
 }
 
+/// Decode preference for [`MediaReader::open_with_options`] (EMAD §7.2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DecodePreference {
+    #[default]
+    HardwareAuto = 0,
+    SoftwareOnly = 1,
+    PreferD3D12VA = 2,
+    PreferD3D11VA = 3,
+    PreferVulkan = 4,
+    PreferCuda = 5,
+    PreferQsv = 6,
+}
+
+/// Options controlling timeline rate conform and hardware decode preference (EMAD §7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeOptions {
+    pub target_fps_num: i64,
+    pub target_fps_den: i64,
+    pub preference: DecodePreference,
+    pub prefer_vulkan_video: bool,
+    pub force_hw_failure_after_frames: i32,
+}
+
+impl Default for DecodeOptions {
+    fn default() -> Self {
+        Self {
+            target_fps_num: 0,
+            target_fps_den: 1,
+            preference: DecodePreference::HardwareAuto,
+            prefer_vulkan_video: false,
+            force_hw_failure_after_frames: -1,
+        }
+    }
+}
+
 impl MediaReader {
     /// Open `path` at native rate (`target_fps_num <= 0`) or conformed to `target_fps`.
     pub fn open(path: &str, target_fps_num: i64, target_fps_den: i64) -> Result<Self, FfiError> {
+        Self::open_with_options(
+            path,
+            DecodeOptions { target_fps_num, target_fps_den, ..DecodeOptions::default() },
+        )
+    }
+
+    /// Open `path` with explicit hardware/software decode options (EMAD §7.2).
+    pub fn open_with_options(path: &str, opts: DecodeOptions) -> Result<Self, FfiError> {
         let mut status = 0i32;
         let mut message = String::new();
-        let ptr = bridge::open_media_reader(
-            path,
-            target_fps_num,
-            target_fps_den,
-            &mut status,
-            &mut message,
-        );
+        let ffi_opts = bridge::FfiDecodeOptions {
+            target_fps_num: opts.target_fps_num,
+            target_fps_den: opts.target_fps_den,
+            preference: opts.preference as u8,
+            prefer_vulkan_video: opts.prefer_vulkan_video,
+            force_hw_failure_after_frames: opts.force_hw_failure_after_frames,
+        };
+        let ptr =
+            bridge::open_media_reader_with_options(path, &ffi_opts, &mut status, &mut message);
         if ptr.is_null() {
             return Err(FfiError::Native { status: Status::from_i32(status), message });
         }

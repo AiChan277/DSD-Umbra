@@ -164,4 +164,18 @@ if ($Force -or -not (Test-Path $vfrOut)) {
     )
 }
 
+$av1Out = Join-Path $OutDir 'av1_8bit.mp4'
+if ($Force -or -not (Test-Path $av1Out)) {
+    if ($encoders -match 'libsvtav1') {
+        Invoke-Ffmpeg @(
+            '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=2',
+            '-vf', $colorSetparams,
+            '-c:v', 'libsvtav1', '-preset', '8', '-crf', '28', '-pix_fmt', 'yuv420p',
+            '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+            '-movflags', '+write_colr',
+            $av1Out
+        )
+    }
+}
+
 Write-Output "Generated M2 test media cleanly into $OutDir"

@@ -27,10 +27,17 @@ UMBRA_TEST(media_reader_and_pool_report_state) {
     CHECK(pool.stats().max_per_item == 4);
     auto lease = pool.try_acquire("this-file-does-not-exist.mov");
     CHECK(!lease.is_ok());
+    umbra::media::DecodeOptions opts;
+    opts.preference = umbra::media::DecodePreference::PreferD3D12VA;
+    opts.force_hw_failure_after_frames = 2;
+    auto reader = umbra::media::VideoReader::open("this-file-does-not-exist.mov", opts);
+    CHECK(!reader.is_ok());
     if (!info.ffmpeg_enabled) {
         CHECK(lease.status == umbra::Status::Unsupported);
+        CHECK(reader.status == umbra::Status::Unsupported);
     } else {
         CHECK(lease.status == umbra::Status::IoError);
+        CHECK(reader.status == umbra::Status::IoError);
     }
 }
 

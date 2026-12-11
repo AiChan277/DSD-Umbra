@@ -15,6 +15,7 @@ namespace umbra::ffi {
 
 struct MediaBackendInfo;
 struct ProbeResult;
+struct FfiDecodeOptions;
 struct FramePlane;
 struct DecodedVideoFrame;
 struct MediaReaderStats;
@@ -101,11 +102,10 @@ private:
 
 MediaBackendInfo media_backend_info();
 ProbeResult probe_media(rust::Str path);
-std::unique_ptr<MediaReaderHandle> open_media_reader(rust::Str path,
-                                                     std::int64_t target_fps_num,
-                                                     std::int64_t target_fps_den,
-                                                     std::int32_t& out_status,
-                                                     rust::String& out_message);
+std::unique_ptr<MediaReaderHandle> open_media_reader_with_options(rust::Str path,
+                                                                  const FfiDecodeOptions& options,
+                                                                  std::int32_t& out_status,
+                                                                  rust::String& out_message);
 std::unique_ptr<MediaReaderPoolHandle> new_media_reader_pool(std::uint32_t max_per_item,
                                                              std::uint32_t max_total_idle);
 ColorBackendInfo color_backend_info();

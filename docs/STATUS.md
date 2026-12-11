@@ -62,6 +62,7 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | Bridge mapping of `Status::Unsupported` | `crates/umbra-ffi/src/lib.rs` | maps native status `1` to `Status::Unsupported` in `FfiError::Native` (behaviour, not a stub; listed because it carries the status) | n/a |
 | Bridge test of compiled-out backends | `crates/umbra-ffi/tests/bridge.rs` | asserts that `probe_media` reports `Unsupported` when FFmpeg is off | n/a (test) |
 | Seek/pool test when FFmpeg is compiled out | `crates/umbra-app/tests/media_seek.rs` | asserts `MediaReader::open` and `MediaReaderPool::try_acquire` report `Unsupported` when FFmpeg is off | n/a (test) |
+| Hardware decode test when FFmpeg is compiled out | `crates/umbra-app/tests/media_hw_decode.rs` | asserts `MediaReader::open_with_options` reports `Unsupported` when FFmpeg is off | n/a (test) |
 | Native test of compiled-out backends | `tests/cpp/test_backends.cpp` | asserts `Unsupported` for compiled-out backends | n/a (test) |
 | Status enum | `cpp/common/include/umbra/status.hpp` | defines `Status::Unsupported` | n/a |
 

@@ -105,9 +105,21 @@ DecodedVideoFrame to_decoded_frame(const umbra::Result<umbra::media::DecodedFram
     return out;
 }
 MediaReaderStats to_reader_stats(const umbra::media::ReaderStats& s) {
-    return MediaReaderStats{
-        s.cache_hits,      s.cache_misses, s.seeks,      s.decoded_frames, s.cache_len,
-        s.cache_capacity,  s.vfr,          s.duration_frames, s.last_frame};
+    return MediaReaderStats{s.cache_hits,
+                            s.cache_misses,
+                            s.seeks,
+                            s.decoded_frames,
+                            s.cache_len,
+                            s.cache_capacity,
+                            s.vfr,
+                            s.duration_frames,
+                            s.last_frame,
+                            s.using_hardware,
+                            rust::String(s.decode_backend),
+                            rust::String(s.decode_notice),
+                            s.hw_frames,
+                            s.sw_frames,
+                            s.hw_fallbacks};
 }
 }  // namespace
 
@@ -231,13 +243,20 @@ MediaPoolStats MediaReaderPoolHandle::stats() const {
                           s.idle_readers, s.total_opens,    s.reused_leases};
 }
 
-std::unique_ptr<MediaReaderHandle> open_media_reader(rust::Str path,
-                                                     std::int64_t target_fps_num,
-                                                     std::int64_t target_fps_den,
-                                                     std::int32_t& out_status,
-                                                     rust::String& out_message) {
-    auto r = umbra::media::VideoReader::open(std::string_view(path.data(), path.size()),
-                                             target_fps_num, target_fps_den);
+std::unique_ptr<MediaReaderHandle> open_media_reader_with_options(rust::Str path,
+                                                                  const FfiDecodeOptions& options,
+                                                                  std::int32_t& out_status,
+                                                                  rust::String& out_message) {
+    umbra::media::DecodeOptions opts;
+    opts.target_fps_num = options.target_fps_num;
+    opts.target_fps_den = options.target_fps_den;
+    opts.preference =
+        (options.preference <= static_cast<std::uint8_t>(umbra::media::DecodePreference::PreferQsv))
+            ? static_cast<umbra::media::DecodePreference>(options.preference)
+            : umbra::media::DecodePreference::HardwareAuto;
+    opts.prefer_vulkan_video = options.prefer_vulkan_video;
+    opts.force_hw_failure_after_frames = options.force_hw_failure_after_frames;
+    auto r = umbra::media::VideoReader::open(std::string_view(path.data(), path.size()), opts);
     out_status = static_cast<std::int32_t>(r.status);
     out_message = rust::String(r.message);
     if (!r.is_ok()) {

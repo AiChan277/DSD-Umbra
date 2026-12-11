@@ -73,6 +73,25 @@ struct DecodedFrame {
     std::vector<std::uint8_t> data;
 };
 
+enum class DecodePreference : std::uint8_t {
+    HardwareAuto = 0,
+    SoftwareOnly = 1,
+    PreferD3D12VA = 2,
+    PreferD3D11VA = 3,
+    PreferVulkan = 4,
+    PreferCuda = 5,
+    PreferQsv = 6,
+};
+
+struct DecodeOptions {
+    std::int64_t target_fps_num = 0;
+    std::int64_t target_fps_den = 1;
+    DecodePreference preference = DecodePreference::HardwareAuto;
+    bool prefer_vulkan_video = false;
+    // Debug/parity test hook: negative = disabled; 0 = fail at HW open; N > 0 = fail after N HW frames.
+    std::int32_t force_hw_failure_after_frames = -1;
+};
+
 struct ReaderStats {
     std::uint64_t cache_hits = 0;
     std::uint64_t cache_misses = 0;
@@ -83,6 +102,12 @@ struct ReaderStats {
     bool vfr = false;
     std::int64_t duration_frames = 0;
     std::int64_t last_frame = 0;
+    bool using_hardware = false;
+    std::string decode_backend;
+    std::string decode_notice;
+    std::uint64_t hw_frames = 0;
+    std::uint64_t sw_frames = 0;
+    std::uint64_t hw_fallbacks = 0;
 };
 
 struct PoolStats {
@@ -107,6 +132,8 @@ public:
     // timestamps are conformed to the nearest timeline frame at target_fps.
     [[nodiscard]] static Result<std::unique_ptr<VideoReader>> open(
         std::string_view path, std::int64_t target_fps_num = 0, std::int64_t target_fps_den = 1);
+    [[nodiscard]] static Result<std::unique_ptr<VideoReader>> open(
+        std::string_view path, const DecodeOptions& options);
 
     [[nodiscard]] Result<DecodedFrame> read_frame(std::int64_t timeline_frame);
     [[nodiscard]] Status prefetch(std::int64_t start_timeline_frame,
