@@ -45,6 +45,8 @@ pub enum BindingResourceDesc {
     SampledTexture(VirtualImageId),
     /// Pooled non-virtual input texture (e.g. staged media plane uploaded prior to passes).
     PoolSampledTexture(TextureHandle),
+    /// Zero-copy external texture view owned by an [`crate::interop::ImportedYuvFrame`].
+    ExternalSampledView(std::sync::Arc<wgpu::TextureView>),
     StorageWriteTexture(VirtualImageId),
     Uniform(Vec<u8>),
 }
@@ -95,12 +97,21 @@ pub struct RenderGraph {
     images: Vec<ImageDesc>,
     passes: Vec<ComputePassDesc>,
     uploads: Vec<BufferToTextureUpload>,
+    external_syncs: Vec<std::sync::Arc<dyn crate::interop::InteropSubmitGuard>>,
 }
 
 impl RenderGraph {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Register a zero-copy external resource sync + lifetime guard executed around `submit` (`ARCH §9.1`).
+    pub fn add_external_submit_guard(
+        &mut self,
+        guard: std::sync::Arc<dyn crate::interop::InteropSubmitGuard>,
+    ) {
+        self.external_syncs.push(guard);
     }
 
     /// Declare a virtual `Rgba32Float` image node (HR-05 rejects other formats).
@@ -146,7 +157,8 @@ impl RenderGraph {
                         )));
                     }
                 }
-                BindingResourceDesc::PoolSampledTexture(_) => {}
+                BindingResourceDesc::PoolSampledTexture(_)
+                | BindingResourceDesc::ExternalSampledView(_) => {}
                 BindingResourceDesc::Uniform(ref data) => {
                     if data.is_empty() {
                         return Err(GpuError::InvalidGraph(format!(
@@ -196,7 +208,8 @@ impl RenderGraph {
                         writes.push(id);
                     }
                     BindingResourceDesc::Uniform(_)
-                    | BindingResourceDesc::PoolSampledTexture(_) => {}
+                    | BindingResourceDesc::PoolSampledTexture(_)
+                    | BindingResourceDesc::ExternalSampledView(_) => {}
                 }
             }
             for w in writes {
@@ -306,7 +319,8 @@ impl RenderGraph {
                         });
                     }
                     BindingResourceDesc::Uniform(_)
-                    | BindingResourceDesc::PoolSampledTexture(_) => {}
+                    | BindingResourceDesc::PoolSampledTexture(_)
+                    | BindingResourceDesc::ExternalSampledView(_) => {}
                 }
             }
         }
@@ -533,6 +547,9 @@ impl RenderGraph {
                             })?;
                             wgpu::BindingResource::TextureView(&tex.view)
                         }
+                        BindingResourceDesc::ExternalSampledView(view) => {
+                            wgpu::BindingResource::TextureView(view.as_ref())
+                        }
                         BindingResourceDesc::Uniform(_) => {
                             let buf = uniform_buffer.as_ref().ok_or_else(|| {
                                 GpuError::InvalidGraph("missing uniform buffer".to_owned())
@@ -624,7 +641,14 @@ impl RenderGraph {
             None
         };
 
+        for guard in &self.external_syncs {
+            guard.prepare_submit(gpu)?;
+        }
         gpu.queue().submit(std::iter::once(encoder.finish()));
+        if !self.external_syncs.is_empty() {
+            let held_syncs = self.external_syncs.clone();
+            gpu.queue().on_submitted_work_done(move || drop(held_syncs));
+        }
 
         let pixels = if let Some((staging, width, height, unpadded, padded)) = readback_info {
             let (tx, rx) = mpsc::channel();
@@ -726,9 +750,9 @@ fn build_pipeline_layout_key(bindings: &[PassBindingDesc]) -> Result<PipelineLay
     let mut groups: BTreeMap<u32, BindGroupLayoutKey> = BTreeMap::new();
     for b in bindings {
         let kind = match b.resource {
-            BindingResourceDesc::SampledTexture(_) | BindingResourceDesc::PoolSampledTexture(_) => {
-                BindingKind::SampledTexture2d
-            }
+            BindingResourceDesc::SampledTexture(_)
+            | BindingResourceDesc::PoolSampledTexture(_)
+            | BindingResourceDesc::ExternalSampledView(_) => BindingKind::SampledTexture2d,
             BindingResourceDesc::StorageWriteTexture(_) => BindingKind::StorageWriteRgba32f,
             BindingResourceDesc::Uniform(_) => BindingKind::UniformBuffer,
         };

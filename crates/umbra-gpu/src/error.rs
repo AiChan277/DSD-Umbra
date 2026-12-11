@@ -23,4 +23,6 @@ pub enum GpuError {
     Shader(#[from] ShaderError),
     #[error("GPU readback failed: {0}")]
     Readback(String),
+    #[error("hardware video interop failed: {0}")]
+    Interop(String),
 }

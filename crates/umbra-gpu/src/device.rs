@@ -450,13 +450,19 @@ pub fn enumerate_adapters(backend: GpuBackend) -> Vec<AdapterSummary> {
 }
 
 /// Active GPU device, queue, and device-loss / uncaptured-error state.
+///
+/// Field declaration order defines `Drop` order: `interop_cache` MUST drop before
+/// `queue`/`device`/`adapter`/`instance` so Vulkan/DX12 pools/fences destroy while `VkDevice`
+/// and `ID3D12Device` are still alive.
 pub struct GpuDevice {
-    instance: wgpu::Instance,
-    adapter: wgpu::Adapter,
-    info: AdapterSummary,
-    device: wgpu::Device,
+    interop_cache: Arc<crate::interop::InteropDeviceCache>,
     queue: wgpu::Queue,
+    device: wgpu::Device,
+    adapter: wgpu::Adapter,
+    instance: wgpu::Instance,
+    info: AdapterSummary,
     enabled_features: wgpu::Features,
+    shared_device: crate::interop::SharedDeviceDesc,
     device_lost: Arc<AtomicBool>,
     lost_reason: Arc<Mutex<Option<String>>>,
     uncaptured_error: Arc<Mutex<Option<String>>>,
@@ -467,6 +473,7 @@ impl fmt::Debug for GpuDevice {
         f.debug_struct("GpuDevice")
             .field("info", &self.info)
             .field("enabled_features", &self.enabled_features)
+            .field("shared_backend", &self.shared_device.backend())
             .field("device_lost", &self.device_lost.load(Ordering::Relaxed))
             .finish_non_exhaustive()
     }
@@ -515,6 +522,8 @@ impl GpuDevice {
             wgpu::Features::TIMESTAMP_QUERY,
             wgpu::Features::TEXTURE_FORMAT_16BIT_NORM,
             wgpu::Features::FLOAT32_FILTERABLE,
+            wgpu::Features::TEXTURE_FORMAT_NV12,
+            wgpu::Features::TEXTURE_FORMAT_P010,
         ];
         let mut required_features = wgpu::Features::empty();
         for f in optional {
@@ -532,8 +541,19 @@ impl GpuDevice {
             trace: wgpu::Trace::Off,
         };
 
-        let (device, queue) = pollster::block_on(adapter.request_device(&desc))
-            .map_err(|e| GpuError::RequestDevice(format!("{}: {e}", info.name)))?;
+        let (device, queue, vk_extra) = if info.backend == wgpu::Backend::Vulkan
+            && let Some((d, q, extra)) =
+                crate::interop::vulkan::open_vulkan_device_with_video(&adapter, &desc)
+        {
+            (d, q, Some(extra))
+        } else {
+            let (d, q) = pollster::block_on(adapter.request_device(&desc))
+                .map_err(|e| GpuError::RequestDevice(format!("{}: {e}", info.name)))?;
+            (d, q, None)
+        };
+        let shared_device =
+            crate::interop::build_shared_device_desc(&info, &device, &queue, vk_extra);
+        let interop_cache = Arc::new(crate::interop::InteropDeviceCache::new());
 
         let device_lost = Arc::new(AtomicBool::new(false));
         let lost_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -567,10 +587,30 @@ impl GpuDevice {
             device,
             queue,
             enabled_features: required_features,
+            shared_device,
+            interop_cache,
             device_lost,
             lost_reason,
             uncaptured_error,
         })
+    }
+
+    /// Raw backend device/queue handles exported for zero-copy hardware video interop (`ARCH §9.4`).
+    #[must_use]
+    pub fn shared_device_desc(&self) -> &crate::interop::SharedDeviceDesc {
+        &self.shared_device
+    }
+
+    pub(crate) fn interop_cache(&self) -> &crate::interop::InteropDeviceCache {
+        &self.interop_cache
+    }
+
+    /// Wrap a decoded hardware video surface into shader-readable YUV plane views (`ARCH §9.1`).
+    pub fn import_decoded_gpu_frame(
+        &self,
+        surface: &crate::interop::GpuDecodedSurface,
+    ) -> Result<crate::interop::ImportedYuvFrame, GpuError> {
+        crate::interop::import_decoded_yuv_frame(self, surface)
     }
 
     #[must_use]

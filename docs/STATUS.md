@@ -27,7 +27,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     `QueryVideoMemoryInfo` & `RegisterVideoMemoryBudgetChangeNotificationEvent` across `cpp/common`
     + `umbra-ffi`, live device-loss recovery with Viewer notice + `--debug-lose-device-after 30`,
     and CI WARP job).
-- **M2 — Media I/O**: In progress (`M2-01`..`M2-11` done; `M2-12`..`M2-14` remaining).
+- **M2 — Media I/O**: In progress (`M2-01`..`M2-12` done; `M2-13`..`M2-14` remaining).
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
   functions, gamuts and Primaries already exists).
@@ -61,6 +61,7 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | `umbra::media::transcode_proxy` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/proxy_writer.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds encode ProRes 422 Proxy / H.264 proxies (`M2-06` done) | M2-06 |
 | `umbra::media::MediaWriter` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/media_writer.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`) or when required HW encoder (`HEVC`) is missing (`M2-07`, `M2-11` done) | M2-07, M2-11 |
 | `umbra::media::probe_adapter_codecs` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/codec_probe.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` builds run 64x64 sessions (retried at 256x256 per HW minExtent) (`M2-10` done) | M2-10 |
+| `umbra::media::SharedHwDevice` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/hw_device.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` builds share renderer `ID3D12Device` / `VkDevice` (`M2-12` done) | M2-12 |
 | `umbra::ocio::ocio_load` (without `UMBRA_WITH_OCIO`) | `cpp/color_ocio/src/ocio_backend.cpp` | `Status::Unsupported` naming the CMake option | M4-01 |
 | `umbra::model3d::import_model` | `cpp/model_3d/src/model_3d.cpp` | always `Status::Unsupported` (import not implemented even when Assimp is enabled) | M7-10 |
 | Bridge mapping of `Status::Unsupported` | `crates/umbra-ffi/src/lib.rs` | maps native status `1` to `Status::Unsupported` in `FfiError::Native` (behaviour, not a stub; listed because it carries the status) | n/a |
@@ -75,6 +76,7 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | Headless media render test when FFmpeg is off | `crates/umbra-app/tests/render_test.rs` | asserts `EXIT_UNSUPPORTED` (`3`) when `media_testsrc2` renders without FFmpeg | n/a (test) |
 | Hardware codec matrix test (`VG-HW-001`) | `crates/umbra-app/tests/hw_codec_probe.rs` | asserts `EXIT_UNSUPPORTED` (`3`) under `UMBRA_FORCE_NO_NATIVE=1` when FFmpeg is off | n/a (test) |
 | Hardware encode/split test (`VG-HW-004`) | `crates/umbra-app/tests/media_hw_matrix.rs` | asserts `Status::Unsupported` when FFmpeg is off (`M2-11`) | n/a (test) |
+| Zero-copy interop test (`VG-HW-002`, `003`, `005`) | `crates/umbra-app/tests/media_hw_zero_copy.rs` | asserts `Status::Unsupported` for `SharedHwDevice::create` when FFmpeg is off (`M2-12`) | n/a (test) |
 | Native test of compiled-out backends | `tests/cpp/test_backends.cpp` | asserts `Unsupported` for compiled-out backends | n/a (test) |
 | Status enum | `cpp/common/include/umbra/status.hpp` | defines `Status::Unsupported` | n/a |
 

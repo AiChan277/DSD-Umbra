@@ -11,11 +11,16 @@ publish.workspace = true
 
 [dependencies]
 wgpu.workspace = true
+wgpu-hal.workspace = true
+ash.workspace = true
 naga.workspace = true
 bytemuck.workspace = true
 slotmap.workspace = true
 pollster.workspace = true
 thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
 
 [lints]
 workspace = true

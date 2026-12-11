@@ -1,6 +1,7 @@
 // DSD Umbra — Multi-container, multi-codec video/audio encoder & muxer.
 // Spec: docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md §6.3, §7.5 (M2-07) and ADR-0005.
 #include "umbra/media_io.hpp"
+#include "umbra/hw_device.hpp"
 
 #include <algorithm>
 #include <array>
@@ -777,6 +778,7 @@ AVPixelFormat parse_src_pix_fmt(std::string_view fmt_name) {
 
 struct MediaWriter::Impl {
     EncodeJobSpec spec;
+    std::shared_ptr<SharedHwDevice> shared_device;
     std::filesystem::path final_path;
     std::filesystem::path part_path;
     OutFmtPtr out_fmt;
@@ -816,6 +818,30 @@ struct MediaWriter::Impl {
             std::error_code ec;
             std::filesystem::remove(part_path, ec);
         }
+    }
+
+    Status send_prepared_hw_frame(AVFrame* hw_frm, std::string& err_msg) {
+        const int gop = std::max(1, (v_enc_ctx->gop_size > 0) ? v_enc_ctx->gop_size : 24);
+        const bool attach_hdr =
+            (next_v_pts == 0) || (spec.closed_gop && (next_v_pts % gop) == 0);
+        hw_frm->pts = next_v_pts++;
+        hw_frm->color_primaries = pri;
+        hw_frm->color_trc = trc;
+        hw_frm->colorspace = spc;
+        hw_frm->color_range = rng;
+        if (attach_hdr) {
+            attach_hdr_side_data_to_frame(hw_frm, spec.hdr);
+        }
+        if (const int sx = avcodec_send_frame(v_enc_ctx.get(), hw_frm); sx < 0) {
+            err_msg = ffmpeg_err("avcodec_send_frame(hw)", sx);
+            return Status::EncodeError;
+        }
+        const Status dr = drain_video(err_msg);
+        if (dr != Status::Ok) {
+            return dr;
+        }
+        summary.frames_encoded = next_v_pts;
+        return Status::Ok;
     }
 
     Status drain_video(std::string& err_msg) {
@@ -903,6 +929,11 @@ MediaWriter::MediaWriter(MediaWriter&&) noexcept = default;
 MediaWriter& MediaWriter::operator=(MediaWriter&&) noexcept = default;
 
 Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec) {
+    return open_with_shared_device(spec, nullptr);
+}
+
+Result<std::unique_ptr<MediaWriter>> MediaWriter::open_with_shared_device(
+    const EncodeJobSpec& spec, std::shared_ptr<SharedHwDevice> shared_device) {
     std::string val_err;
     const Status vst = validate_container_and_codecs(spec, val_err);
     if (vst != Status::Ok) {
@@ -911,6 +942,7 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
 
     auto impl = std::make_unique<Impl>();
     impl->spec = spec;
+    impl->shared_device = std::move(shared_device);
     impl->final_path = std::filesystem::path(spec.output_path);
     if (!impl->final_path.parent_path().empty()) {
         std::error_code ec;
@@ -962,12 +994,72 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
         AVPixelFormat ctx_fmt = AV_PIX_FMT_NONE;
         AVPixelFormat sw_upload_fmt = AV_PIX_FMT_NONE;
 
+        // When sharing the renderer GPU device, open compatible HW encoders with a native GPU
+        // frames context so Deliver can submit frames without CPU readback (ARCH §9.2).
+        if (use_fmt == AV_PIX_FMT_NONE && impl->shared_device != nullptr &&
+            spec.hw_preference != EncoderHwPreference::SoftwareOnly &&
+            spec.chroma_subsampling == EncodeChromaSubsampling::Chroma420) {
+            if (impl->shared_device->backend() == SharedBackendKind::Dx12) {
+                if ((cname_str.ends_with("_nvenc") || cname_str.ends_with("_amf")) &&
+                    codec_supports_pix_fmt(cand, AV_PIX_FMT_D3D11)) {
+                    auto d11_res = impl->shared_device->ensure_d3d11_encode_device_ref();
+                    if (d11_res.is_ok() && d11_res.value != nullptr) {
+                        hw_dev_ref.reset(av_buffer_ref(static_cast<AVBufferRef*>(d11_res.value)));
+                        sw_upload_fmt =
+                            (spec.bit_depth >= 10) ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
+                        hw_frames_ref.reset(av_hwframe_ctx_alloc(hw_dev_ref.get()));
+                        if (hw_frames_ref) {
+                            auto* fctx = reinterpret_cast<AVHWFramesContext*>(hw_frames_ref->data);
+                            fctx->format = AV_PIX_FMT_D3D11;
+                            fctx->sw_format = sw_upload_fmt;
+                            fctx->width = static_cast<int>(spec.width);
+                            fctx->height = static_cast<int>(spec.height);
+                            // Match codec_probe: dynamic D3D11 frames avoid D3D11_BIND_DECODER 0x80070057.
+                            fctx->initial_pool_size = 0;
+                            if (av_hwframe_ctx_init(hw_frames_ref.get()) == 0) {
+                                ctx_fmt = AV_PIX_FMT_D3D11;
+                                use_fmt = sw_upload_fmt;
+                            } else {
+                                hw_frames_ref.reset();
+                                hw_dev_ref.reset();
+                            }
+                        }
+                    }
+                } else if (cname_str.ends_with("_qsv") &&
+                           codec_supports_pix_fmt(cand, AV_PIX_FMT_QSV)) {
+                    auto qsv_res = impl->shared_device->ensure_qsv_encode_device_ref();
+                    if (qsv_res.is_ok() && qsv_res.value != nullptr) {
+                        hw_dev_ref.reset(av_buffer_ref(static_cast<AVBufferRef*>(qsv_res.value)));
+                        sw_upload_fmt =
+                            (spec.bit_depth >= 10) ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
+                        hw_frames_ref.reset(av_hwframe_ctx_alloc(hw_dev_ref.get()));
+                        if (hw_frames_ref) {
+                            auto* fctx = reinterpret_cast<AVHWFramesContext*>(hw_frames_ref->data);
+                            fctx->format = AV_PIX_FMT_QSV;
+                            fctx->sw_format = sw_upload_fmt;
+                            fctx->width = static_cast<int>(spec.width);
+                            fctx->height = static_cast<int>(spec.height);
+                            // Match codec_probe: dynamic D3D11 frames avoid D3D11_BIND_DECODER 0x80070057.
+                            fctx->initial_pool_size = 0;
+                            if (av_hwframe_ctx_init(hw_frames_ref.get()) == 0) {
+                                ctx_fmt = AV_PIX_FMT_QSV;
+                                use_fmt = sw_upload_fmt;
+                            } else {
+                                hw_frames_ref.reset();
+                                hw_dev_ref.reset();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (use_fmt == AV_PIX_FMT_NONE) {
             use_fmt = choose_encoder_pix_fmt(cand, spec.bit_depth, spec.chroma_subsampling);
         }
 
-        // If candidate only exposes HW surfaces (e.g. *_vulkan, *_d3d12va), allocate an HW
-        // device + frames context and keep `dst_pix_fmt` as a matching SW upload format.
+        // If candidate only exposes HW surfaces (e.g. *_vulkan, *_d3d12va), attach the shared
+        // renderer device when matching or allocate an HW device + frames context.
         if (use_fmt == AV_PIX_FMT_NONE) {
             AVHWDeviceType hw_dev_type = AV_HWDEVICE_TYPE_NONE;
             AVPixelFormat hw_surface_fmt = AV_PIX_FMT_NONE;
@@ -983,12 +1075,22 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
             if (hw_dev_type == AV_HWDEVICE_TYPE_NONE) {
                 return false;
             }
-            const std::string dev_idx = std::to_string(spec.encoder_device_index);
-            AVBufferRef* raw_dev = nullptr;
-            if (av_hwdevice_ctx_create(&raw_dev, hw_dev_type, dev_idx.c_str(), nullptr, 0) < 0) {
-                return false;
+            if (impl->shared_device != nullptr &&
+                ((impl->shared_device->backend() == SharedBackendKind::Vulkan &&
+                  hw_dev_type == AV_HWDEVICE_TYPE_VULKAN) ||
+                 (impl->shared_device->backend() == SharedBackendKind::Dx12 &&
+                  hw_dev_type == AV_HWDEVICE_TYPE_D3D12VA)) &&
+                impl->shared_device->decode_hw_device_ref() != nullptr) {
+                hw_dev_ref.reset(av_buffer_ref(
+                    static_cast<AVBufferRef*>(impl->shared_device->decode_hw_device_ref())));
+            } else {
+                const std::string dev_idx = std::to_string(spec.encoder_device_index);
+                AVBufferRef* raw_dev = nullptr;
+                if (av_hwdevice_ctx_create(&raw_dev, hw_dev_type, dev_idx.c_str(), nullptr, 0) < 0) {
+                    return false;
+                }
+                hw_dev_ref.reset(raw_dev);
             }
-            hw_dev_ref.reset(raw_dev);
             sw_upload_fmt = choose_sw_upload_fmt_for_hw_surface(
                 hw_surface_fmt, spec.bit_depth, spec.chroma_subsampling);
             hw_frames_ref.reset(av_hwframe_ctx_alloc(hw_dev_ref.get()));
@@ -1006,7 +1108,7 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
             }
             ctx_fmt = hw_surface_fmt;
             use_fmt = sw_upload_fmt;
-        } else {
+        } else if (!hw_frames_ref) {
             if (!codec_supports_pix_fmt(cand, use_fmt)) {
                 return false;
             }
@@ -1150,9 +1252,16 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
             }
             case VideoEncodeCodec::H264: {
                 if (spec.hw_preference != EncoderHwPreference::SoftwareOnly) {
+                    if (impl->shared_device != nullptr &&
+                        impl->shared_device->backend() == SharedBackendKind::Vulkan) {
+                        (void)try_open_video_candidate("h264_vulkan", AV_PIX_FMT_NONE, nullptr, -1);
+                    }
                     constexpr std::array<const char*, 4> kHw = {
                         "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"};
                     for (const char* cname : kHw) {
+                        if (chosen_vctx) {
+                            break;
+                        }
                         if (try_open_video_candidate(cname, AV_PIX_FMT_NONE, nullptr, -1)) {
                             break;
                         }
@@ -1177,9 +1286,16 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
                 break;
             }
             case VideoEncodeCodec::Hevc: {
+                if (impl->shared_device != nullptr &&
+                    impl->shared_device->backend() == SharedBackendKind::Vulkan) {
+                    (void)try_open_video_candidate("hevc_vulkan", AV_PIX_FMT_NONE, nullptr, -1);
+                }
                 constexpr std::array<const char*, 4> kHw = {
                     "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_mf"};
                 for (const char* cname : kHw) {
+                    if (chosen_vctx) {
+                        break;
+                    }
                     if (try_open_video_candidate(cname, AV_PIX_FMT_NONE, nullptr, -1)) {
                         break;
                     }
@@ -1198,9 +1314,17 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
             }
             case VideoEncodeCodec::Av1: {
                 if (spec.hw_preference != EncoderHwPreference::SoftwareOnly) {
+                    // SPEC §7.6: upstream FFmpeg 9.1 av1_vulkan only passes intra-only (gop_size=1).
+                    if (spec.gop_size == 1 && impl->shared_device != nullptr &&
+                        impl->shared_device->backend() == SharedBackendKind::Vulkan) {
+                        (void)try_open_video_candidate("av1_vulkan", AV_PIX_FMT_NONE, nullptr, -1);
+                    }
                     constexpr std::array<const char*, 4> kHw = {
                         "av1_nvenc", "av1_qsv", "av1_amf", "av1_mf"};
                     for (const char* cname : kHw) {
+                        if (chosen_vctx) {
+                            break;
+                        }
                         if (try_open_video_candidate(cname, AV_PIX_FMT_NONE, nullptr, -1)) {
                             break;
                         }
@@ -1405,6 +1529,133 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
 
     return Result<std::unique_ptr<MediaWriter>>::ok(
         std::unique_ptr<MediaWriter>(new MediaWriter(std::move(impl))));
+}
+
+bool MediaWriter::accepts_gpu_encode_surfaces() const noexcept {
+    if (!impl_ || impl_->finished || !impl_->shared_device || !impl_->v_hw_frames) {
+        return false;
+    }
+    return impl_->v_hw_pix_fmt == AV_PIX_FMT_D3D11 || impl_->v_hw_pix_fmt == AV_PIX_FMT_QSV ||
+           impl_->v_hw_pix_fmt == AV_PIX_FMT_VULKAN;
+}
+
+Result<bool> MediaWriter::write_video_gpu_dx12_shared(std::uint64_t res_nt_handle,
+                                                      std::uint64_t fence_nt_handle,
+                                                      std::uint64_t fence_wait_value,
+                                                      std::uint32_t width,
+                                                      std::uint32_t height,
+                                                      std::uint32_t /*dxgi_format*/) {
+    if (!impl_ || impl_->finished) {
+        return Result<bool>::fail(Status::InvalidArgument, "MediaWriter is closed");
+    }
+    if (!impl_->shared_device || !impl_->v_hw_frames ||
+        (impl_->v_hw_pix_fmt != AV_PIX_FMT_D3D11 && impl_->v_hw_pix_fmt != AV_PIX_FMT_QSV)) {
+        return Result<bool>::fail(Status::Unsupported,
+                                  "MediaWriter is not configured for D3D12->D3D11/QSV GPU encode");
+    }
+    if (width != impl_->spec.width || height != impl_->spec.height) {
+        return Result<bool>::fail(Status::InvalidArgument, "GPU encode frame dimensions mismatch");
+    }
+
+    FramePtr hw_frm(av_frame_alloc());
+    if (!hw_frm) {
+        return Result<bool>::fail(Status::OutOfMemory, "av_frame_alloc(hw_frm) failed");
+    }
+    hw_frm->format = impl_->v_hw_pix_fmt;
+    hw_frm->width = static_cast<int>(impl_->spec.width);
+    hw_frm->height = static_cast<int>(impl_->spec.height);
+    if (const int gb = av_hwframe_get_buffer(impl_->v_hw_frames.get(), hw_frm.get(), 0); gb < 0) {
+        return Result<bool>::fail(Status::OutOfMemory, ffmpeg_err("av_hwframe_get_buffer", gb));
+    }
+
+    if (impl_->v_hw_pix_fmt == AV_PIX_FMT_D3D11) {
+        const auto dst_sub = static_cast<std::uint32_t>(
+            reinterpret_cast<std::uintptr_t>(hw_frm->data[1]));
+        std::string cp_err;
+        const Status cp = impl_->shared_device->copy_dx12_shared_surface_to_d3d11_texture(
+            res_nt_handle, fence_nt_handle, fence_wait_value, hw_frm->data[0], dst_sub, &cp_err);
+        if (cp != Status::Ok) {
+            return Result<bool>::fail(
+                cp, cp_err.empty() ? "D3D12->D3D11 GPU surface copy failed" : cp_err);
+        }
+    } else {
+        FramePtr mapped_d11(av_frame_alloc());
+        if (!mapped_d11) {
+            return Result<bool>::fail(Status::OutOfMemory, "av_frame_alloc(mapped_d11) failed");
+        }
+        mapped_d11->format = AV_PIX_FMT_D3D11;
+        if (const int mp = av_hwframe_map(mapped_d11.get(), hw_frm.get(),
+                                          AV_HWFRAME_MAP_WRITE | AV_HWFRAME_MAP_OVERWRITE);
+            mp < 0) {
+            return Result<bool>::fail(Status::EncodeError,
+                                      ffmpeg_err("av_hwframe_map(QSV->D3D11)", mp));
+        }
+        const auto dst_sub = static_cast<std::uint32_t>(
+            reinterpret_cast<std::uintptr_t>(mapped_d11->data[1]));
+        std::string cp_err;
+        const Status cp = impl_->shared_device->copy_dx12_shared_surface_to_d3d11_texture(
+            res_nt_handle, fence_nt_handle, fence_wait_value, mapped_d11->data[0], dst_sub, &cp_err);
+        av_frame_unref(mapped_d11.get());
+        if (cp != Status::Ok) {
+            return Result<bool>::fail(
+                cp, cp_err.empty() ? "D3D12->QSV GPU surface copy failed" : cp_err);
+        }
+    }
+
+    std::string err_msg;
+    const Status st = impl_->send_prepared_hw_frame(hw_frm.get(), err_msg);
+    if (st != Status::Ok) {
+        return Result<bool>::fail(st, err_msg);
+    }
+    return Result<bool>::ok(true);
+}
+
+Result<std::shared_ptr<VulkanFrameToken>> MediaWriter::acquire_vulkan_encode_frame() {
+    if (!impl_ || impl_->finished) {
+        return Result<std::shared_ptr<VulkanFrameToken>>::fail(Status::InvalidArgument,
+                                                               "MediaWriter is closed");
+    }
+    if (!impl_->shared_device || !impl_->v_hw_frames ||
+        impl_->v_hw_pix_fmt != AV_PIX_FMT_VULKAN) {
+        return Result<std::shared_ptr<VulkanFrameToken>>::fail(
+            Status::Unsupported, "MediaWriter is not configured for Vulkan GPU encode");
+    }
+    AVFrame* raw_frm = av_frame_alloc();
+    if (raw_frm == nullptr) {
+        return Result<std::shared_ptr<VulkanFrameToken>>::fail(Status::OutOfMemory,
+                                                               "av_frame_alloc(vk) failed");
+    }
+    raw_frm->format = AV_PIX_FMT_VULKAN;
+    raw_frm->width = static_cast<int>(impl_->spec.width);
+    raw_frm->height = static_cast<int>(impl_->spec.height);
+    if (const int gb = av_hwframe_get_buffer(impl_->v_hw_frames.get(), raw_frm, 0); gb < 0) {
+        av_frame_free(&raw_frm);
+        return Result<std::shared_ptr<VulkanFrameToken>>::fail(
+            Status::OutOfMemory, ffmpeg_err("av_hwframe_get_buffer(vk)", gb));
+    }
+    auto tok = VulkanFrameToken::from_owned_av_frame(raw_frm);
+    if (!tok) {
+        return Result<std::shared_ptr<VulkanFrameToken>>::fail(
+            Status::OutOfMemory, "VulkanFrameToken allocation failed");
+    }
+    return Result<std::shared_ptr<VulkanFrameToken>>::ok(std::move(tok));
+}
+
+Result<bool> MediaWriter::submit_vulkan_encode_frame(
+    const std::shared_ptr<VulkanFrameToken>& token) {
+    if (!impl_ || impl_->finished) {
+        return Result<bool>::fail(Status::InvalidArgument, "MediaWriter is closed");
+    }
+    if (!token || token->raw_av_frame() == nullptr) {
+        return Result<bool>::fail(Status::InvalidArgument, "null VulkanFrameToken");
+    }
+    std::string err_msg;
+    const Status st =
+        impl_->send_prepared_hw_frame(static_cast<AVFrame*>(token->raw_av_frame()), err_msg);
+    if (st != Status::Ok) {
+        return Result<bool>::fail(st, err_msg);
+    }
+    return Result<bool>::ok(true);
 }
 
 Result<bool> MediaWriter::write_video_frame(std::uint32_t width,
@@ -1992,6 +2243,38 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec&) {
     return Result<std::unique_ptr<MediaWriter>>::fail(
         Status::Unsupported,
         "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-07)");
+}
+
+Result<std::unique_ptr<MediaWriter>> MediaWriter::open_with_shared_device(
+    const EncodeJobSpec&, std::shared_ptr<SharedHwDevice>) {
+    return Result<std::unique_ptr<MediaWriter>>::fail(
+        Status::Unsupported,
+        "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-12)");
+}
+
+bool MediaWriter::accepts_gpu_encode_surfaces() const noexcept { return false; }
+
+Result<bool> MediaWriter::write_video_gpu_dx12_shared(std::uint64_t,
+                                                      std::uint64_t,
+                                                      std::uint64_t,
+                                                      std::uint32_t,
+                                                      std::uint32_t,
+                                                      std::uint32_t) {
+    return Result<bool>::fail(
+        Status::Unsupported,
+        "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-12)");
+}
+
+Result<std::shared_ptr<VulkanFrameToken>> MediaWriter::acquire_vulkan_encode_frame() {
+    return Result<std::shared_ptr<VulkanFrameToken>>::fail(
+        Status::Unsupported,
+        "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-12)");
+}
+
+Result<bool> MediaWriter::submit_vulkan_encode_frame(const std::shared_ptr<VulkanFrameToken>&) {
+    return Result<bool>::fail(
+        Status::Unsupported,
+        "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-12)");
 }
 
 Result<bool> MediaWriter::write_video_frame(std::uint32_t,

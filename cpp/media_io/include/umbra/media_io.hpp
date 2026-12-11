@@ -134,6 +134,10 @@ enum class DecodePreference : std::uint8_t {
     PreferQsv = 6,
 };
 
+class SharedHwDevice;
+class VulkanFrameToken;
+struct GpuDecodedFrame;
+
 struct DecodeOptions {
     std::int64_t target_fps_num = 0;
     std::int64_t target_fps_den = 1;
@@ -154,6 +158,7 @@ struct ReaderStats {
     std::int64_t duration_frames = 0;
     std::int64_t last_frame = 0;
     bool using_hardware = false;
+    bool zero_copy = false;
     std::string decode_backend;
     std::string decode_notice;
     std::uint64_t hw_frames = 0;
@@ -185,8 +190,13 @@ public:
         std::string_view path, std::int64_t target_fps_num = 0, std::int64_t target_fps_den = 1);
     [[nodiscard]] static Result<std::unique_ptr<VideoReader>> open(
         std::string_view path, const DecodeOptions& options);
+    [[nodiscard]] static Result<std::unique_ptr<VideoReader>> open_with_shared_device(
+        std::string_view path,
+        const DecodeOptions& options,
+        std::shared_ptr<SharedHwDevice> shared_device);
 
     [[nodiscard]] Result<DecodedFrame> read_frame(std::int64_t timeline_frame);
+    [[nodiscard]] Result<GpuDecodedFrame> read_frame_gpu(std::int64_t timeline_frame);
     [[nodiscard]] Status prefetch(std::int64_t start_timeline_frame,
                                   std::uint32_t count = kDefaultLookAheadFrames);
     [[nodiscard]] ReaderStats stats() const;
@@ -433,6 +443,19 @@ public:
     MediaWriter& operator=(MediaWriter&&) noexcept;
 
     [[nodiscard]] static Result<std::unique_ptr<MediaWriter>> open(const EncodeJobSpec& spec);
+    [[nodiscard]] static Result<std::unique_ptr<MediaWriter>> open_with_shared_device(
+        const EncodeJobSpec& spec, std::shared_ptr<SharedHwDevice> shared_device);
+
+    [[nodiscard]] bool accepts_gpu_encode_surfaces() const noexcept;
+    [[nodiscard]] Result<bool> write_video_gpu_dx12_shared(std::uint64_t res_nt_handle,
+                                                           std::uint64_t fence_nt_handle,
+                                                           std::uint64_t fence_wait_value,
+                                                           std::uint32_t width,
+                                                           std::uint32_t height,
+                                                           std::uint32_t dxgi_format);
+    [[nodiscard]] Result<std::shared_ptr<VulkanFrameToken>> acquire_vulkan_encode_frame();
+    [[nodiscard]] Result<bool> submit_vulkan_encode_frame(
+        const std::shared_ptr<VulkanFrameToken>& token);
 
     [[nodiscard]] Result<bool> write_video_frame(std::uint32_t width,
                                                  std::uint32_t height,

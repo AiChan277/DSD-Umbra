@@ -12,14 +12,26 @@
 //! * [`budget`] — RGBA32F texture memory accounting for the pool.
 //! * [`upload`] — 256-byte row-pitched staging buffer uploads for planar media (`ARCH §9.1`).
 
+//! * [`interop`] — `wgpu-hal` zero-copy hardware video surface and fence/semaphore interop (`ARCH §9`, ADR-0007).
+
+#[forbid(unsafe_code)]
 pub mod budget;
+#[forbid(unsafe_code)]
 pub mod device;
+#[forbid(unsafe_code)]
 pub mod error;
+#[forbid(unsafe_code)]
 pub mod graph;
+pub mod interop;
+#[forbid(unsafe_code)]
 pub mod pool;
+#[forbid(unsafe_code)]
 pub mod shader_cache;
+#[forbid(unsafe_code)]
 pub mod shader_lib;
+#[forbid(unsafe_code)]
 pub mod upload;
+#[forbid(unsafe_code)]
 pub mod user_fx;
 
 pub use wgpu;

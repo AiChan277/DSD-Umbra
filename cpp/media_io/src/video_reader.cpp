@@ -1,6 +1,7 @@
 // DSD Umbra — frame-accurate FFmpeg decode, 8-frame look-ahead, VFR conform, and reader pool.
 // Spec: docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md §7.1 (M2-02) and docs/ARCHITECTURE.md §8-9.
 #include "umbra/media_io.hpp"
+#include "umbra/hw_device.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,14 @@
 #include <utility>
 
 #if defined(UMBRA_WITH_FFMPEG)
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
 #endif
@@ -21,6 +30,10 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
 #include <libavutil/hwcontext.h>
+#ifdef _WIN32
+#include <libavutil/hwcontext_d3d12va.h>
+#endif
+#include <libavutil/hwcontext_vulkan.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/mathematics.h>
 #include <libavutil/pixdesc.h>
@@ -99,7 +112,8 @@ AVPixelFormat select_hw_pix_fmt(AVCodecContext* ctx, const AVPixelFormat* pix_fm
     return AV_PIX_FMT_NONE;
 }
 
-std::vector<AVHWDeviceType> platform_hw_candidates(const DecodeOptions& opts) {
+std::vector<AVHWDeviceType> platform_hw_candidates(const DecodeOptions& opts,
+                                                   const SharedHwDevice* shared_dev) {
     switch (opts.preference) {
         case DecodePreference::SoftwareOnly:
             return {};
@@ -115,6 +129,14 @@ std::vector<AVHWDeviceType> platform_hw_candidates(const DecodeOptions& opts) {
             return {AV_HWDEVICE_TYPE_QSV};
         case DecodePreference::HardwareAuto:
             break;
+    }
+    if (shared_dev != nullptr) {
+        if (shared_dev->backend() == SharedBackendKind::Dx12) {
+            return {AV_HWDEVICE_TYPE_D3D12VA};
+        }
+        if (shared_dev->backend() == SharedBackendKind::Vulkan) {
+            return {AV_HWDEVICE_TYPE_VULKAN};
+        }
     }
 #if defined(_WIN32)
     if (opts.prefer_vulkan_video) {
@@ -156,6 +178,65 @@ const AVCodec* select_software_decoder(AVCodecID codec_id, const AVCodec* defaul
         }
     }
     return (default_dec != nullptr) ? default_dec : avcodec_find_decoder(codec_id);
+}
+
+const AVCodec* select_hardware_decoder(AVCodecID codec_id, const AVCodec* default_dec) {
+    if (codec_id == AV_CODEC_ID_AV1) {
+        // FFmpeg's built-in `av1` decoder exposes D3D12VA/D3D11VA/Vulkan hwaccel configs;
+        // `libdav1d` (often returned by av_find_best_stream) is software-only.
+        if (const AVCodec* av1_hw = avcodec_find_decoder_by_name("av1")) {
+            return av1_hw;
+        }
+    }
+    return (default_dec != nullptr) ? default_dec : avcodec_find_decoder(codec_id);
+}
+
+void fill_frame_metadata(const AVFrame* frame,
+                         const AVFrame* tag_src,
+                         const AVStream* vs,
+                         std::int64_t fallback_pts,
+                         AVPixelFormat pix_fmt,
+                         DecodedFrame& out) {
+    const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(pix_fmt);
+    std::int64_t pts = frame->pts;
+    if (pts == AV_NOPTS_VALUE) {
+        pts = frame->best_effort_timestamp;
+    }
+    if (pts == AV_NOPTS_VALUE && tag_src != nullptr) {
+        pts = tag_src->pts;
+    }
+    if (pts == AV_NOPTS_VALUE) {
+        pts = fallback_pts;
+    }
+    out.source_pts = pts;
+    out.pts_num = vs->time_base.num;
+    out.pts_den = vs->time_base.den > 0 ? vs->time_base.den : 1;
+    out.width = static_cast<std::uint32_t>(frame->width);
+    out.height = static_cast<std::uint32_t>(frame->height);
+    out.bit_depth = (desc != nullptr) ? static_cast<std::uint8_t>(std::max(0, desc->comp[0].depth)) : 8;
+    out.num_planes = static_cast<std::uint8_t>(std::min(4, std::max(0, av_pix_fmt_count_planes(pix_fmt))));
+    out.is_keyframe = (frame->flags & AV_FRAME_FLAG_KEY) != 0;
+    out.pixel_format = (desc != nullptr) ? safe_cstr(desc->name) : "";
+
+    const AVFrame* ts = (tag_src != nullptr) ? tag_src : frame;
+    const auto range = (frame->color_range != AVCOL_RANGE_UNSPECIFIED) ? frame->color_range
+                                                                        : ts->color_range;
+    if (range != AVCOL_RANGE_UNSPECIFIED) {
+        out.color_range = safe_cstr(av_color_range_name(range));
+    }
+    const auto primaries =
+        (frame->color_primaries != AVCOL_PRI_UNSPECIFIED) ? frame->color_primaries : ts->color_primaries;
+    out.color_primaries = safe_cstr(av_color_primaries_name(primaries));
+    const auto trc =
+        (frame->color_trc != AVCOL_TRC_UNSPECIFIED) ? frame->color_trc : ts->color_trc;
+    out.color_transfer = safe_cstr(av_color_transfer_name(trc));
+    const auto cs =
+        (frame->colorspace != AVCOL_SPC_UNSPECIFIED) ? frame->colorspace : ts->colorspace;
+    out.color_matrix = safe_cstr(av_color_space_name(cs));
+    const auto cloc = (frame->chroma_location != AVCHROMA_LOC_UNSPECIFIED)
+                          ? frame->chroma_location
+                          : ts->chroma_location;
+    out.chroma_location = safe_cstr(av_chroma_location_name(cloc));
 }
 
 Result<DecodedFrame> pack_av_frame(const AVFrame* frame,
@@ -306,8 +387,16 @@ using FramePtr = std::unique_ptr<AVFrame, FrameCloser>;
 }  // namespace
 
 struct VideoReader::Impl {
+    struct CachedFrame {
+        DecodedFrame meta;
+        std::shared_ptr<AVFrame> hw_frame;
+        std::optional<DecodedFrame> cpu_cached;
+    };
+
     MediaInfo info;
     DecodeOptions options;
+    std::shared_ptr<SharedHwDevice> shared_device;
+    bool using_shared_zero_copy = false;
     FormatPtr fmt;
     const AVCodec* base_dec = nullptr;
     CodecPtr codec;
@@ -327,7 +416,7 @@ struct VideoReader::Impl {
     bool eof_sent = false;
     bool eof_reached = false;
     bool is_image2 = false;
-    std::deque<DecodedFrame> window;
+    std::deque<CachedFrame> window;
     ReaderStats stats;
     std::int64_t last_requested_frame = 0;
 
@@ -360,19 +449,43 @@ struct VideoReader::Impl {
                 }
                 const std::int64_t fallback_pts =
                     window.empty() ? base_pts : (last_source_pts + fallback_step);
-                auto packed = pack_av_frame(frame.get(), vs, fallback_pts, sw_frame.get());
-                av_frame_unref(frame.get());
-                if (!packed.is_ok()) {
-                    return Result<bool>::fail(packed.status, std::move(packed.message));
+                CachedFrame entry;
+                if (using_shared_zero_copy && frame->hw_frames_ctx != nullptr &&
+                    (frame->format == AV_PIX_FMT_D3D12 || frame->format == AV_PIX_FMT_VULKAN)) {
+                    auto* hfc =
+                        reinterpret_cast<AVHWFramesContext*>(frame->hw_frames_ctx->data);
+                    const AVPixelFormat sw_fmt = hfc->sw_format;
+                    if (sw_fmt == AV_PIX_FMT_NONE || frame->width <= 0 || frame->height <= 0) {
+                        av_frame_unref(frame.get());
+                        return Result<bool>::fail(Status::DecodeError,
+                                                  "invalid zero-copy hw frame metadata");
+                    }
+                    fill_frame_metadata(frame.get(), nullptr, vs, fallback_pts, sw_fmt,
+                                        entry.meta);
+                    AVFrame* cloned = av_frame_clone(frame.get());
+                    av_frame_unref(frame.get());
+                    if (cloned == nullptr) {
+                        return Result<bool>::fail(Status::OutOfMemory,
+                                                  "av_frame_clone failed");
+                    }
+                    entry.hw_frame = std::shared_ptr<AVFrame>(cloned, FrameCloser{});
+                } else {
+                    auto packed = pack_av_frame(frame.get(), vs, fallback_pts, sw_frame.get());
+                    av_frame_unref(frame.get());
+                    if (!packed.is_ok()) {
+                        return Result<bool>::fail(packed.status, std::move(packed.message));
+                    }
+                    entry.meta = packed.value;
+                    entry.cpu_cached = std::move(packed.value);
                 }
-                last_source_pts = packed.value.source_pts;
+                last_source_pts = entry.meta.source_pts;
                 ++stats.decoded_frames;
                 if (stats.using_hardware) {
                     ++stats.hw_frames;
                 } else {
                     ++stats.sw_frames;
                 }
-                window.push_back(std::move(packed.value));
+                window.push_back(std::move(entry));
                 if (window.size() > kDefaultLookAheadFrames) {
                     window.pop_front();
                 }
@@ -470,7 +583,7 @@ struct VideoReader::Impl {
                 continue;
             }
             if (!window.empty() &&
-                (window.front().source_pts <= target_pts || req <= base_pts)) {
+                (window.front().meta.source_pts <= target_pts || req <= base_pts)) {
                 return Status::Ok;
             }
         }
@@ -481,14 +594,14 @@ struct VideoReader::Impl {
         if (window.empty()) {
             return std::nullopt;
         }
-        const bool covers_right = (target_pts <= window.back().source_pts) || eof_reached;
-        if (!covers_right || target_pts < window.front().source_pts) {
+        const bool covers_right = (target_pts <= window.back().meta.source_pts) || eof_reached;
+        if (!covers_right || target_pts < window.front().meta.source_pts) {
             return std::nullopt;
         }
         std::size_t best_idx = 0;
-        std::int64_t best_dist = pts_diff_abs(window[0].source_pts, target_pts);
+        std::int64_t best_dist = pts_diff_abs(window[0].meta.source_pts, target_pts);
         for (std::size_t i = 1; i < window.size(); ++i) {
-            const std::int64_t d = pts_diff_abs(window[i].source_pts, target_pts);
+            const std::int64_t d = pts_diff_abs(window[i].meta.source_pts, target_pts);
             if (d < best_dist) {
                 best_dist = d;
                 best_idx = i;
@@ -497,10 +610,97 @@ struct VideoReader::Impl {
         return best_idx;
     }
 
+    Result<DecodedFrame> materialize_cpu(std::size_t idx, std::int64_t timeline_frame) {
+        CachedFrame& entry = window[idx];
+        if (!entry.cpu_cached.has_value()) {
+            if (!entry.hw_frame) {
+                return Result<DecodedFrame>::fail(Status::DecodeError, "missing frame backing");
+            }
+            const AVStream* vs = fmt->streams[video_idx];
+            auto packed = pack_av_frame(entry.hw_frame.get(), vs, entry.meta.source_pts,
+                                        sw_frame.get());
+            if (!packed.is_ok()) {
+                return packed;
+            }
+            entry.cpu_cached = std::move(packed.value);
+        }
+        DecodedFrame copy = *entry.cpu_cached;
+        copy.timeline_frame = timeline_frame;
+        return Result<DecodedFrame>::ok(std::move(copy));
+    }
+
+    Result<GpuDecodedFrame> materialize_gpu(std::size_t idx, std::int64_t timeline_frame) {
+        CachedFrame& entry = window[idx];
+        if (entry.hw_frame && using_shared_zero_copy &&
+            (entry.hw_frame->format == AV_PIX_FMT_D3D12 ||
+             entry.hw_frame->format == AV_PIX_FMT_VULKAN)) {
+            GpuDecodedFrame out;
+            out.is_gpu_surface = true;
+            out.sw_pix_fmt = entry.meta.pixel_format;
+            out.frame_meta = entry.meta;
+            out.frame_meta.timeline_frame = timeline_frame;
+
+#ifdef _WIN32
+            if (entry.hw_frame->format == AV_PIX_FMT_D3D12) {
+                auto* d12_frame = reinterpret_cast<AVD3D12VAFrame*>(entry.hw_frame->data[0]);
+                auto* hfc =
+                    reinterpret_cast<AVHWFramesContext*>(entry.hw_frame->hw_frames_ctx->data);
+                auto* d12_fc = reinterpret_cast<AVD3D12VAFramesContext*>(hfc->hwctx);
+                if (d12_frame == nullptr || d12_frame->texture == nullptr) {
+                    return Result<GpuDecodedFrame>::fail(Status::DecodeError,
+                                                         "null AVD3D12VAFrame texture");
+                }
+                AVFrame* owned_clone = av_frame_clone(entry.hw_frame.get());
+                if (owned_clone == nullptr) {
+                    return Result<GpuDecodedFrame>::fail(Status::OutOfMemory,
+                                                         "av_frame_clone(d3d12) failed");
+                }
+                out.backend = SharedBackendKind::Dx12;
+                out.dxgi_format = (d12_fc != nullptr) ? static_cast<std::uint32_t>(d12_fc->format) : 0;
+                out.d3d12_resource = reinterpret_cast<std::uint64_t>(d12_frame->texture);
+                out.d3d12_subresource = static_cast<std::uint32_t>(d12_frame->subresource_index);
+                out.d3d12_fence = reinterpret_cast<std::uint64_t>(d12_frame->sync_ctx.fence);
+                out.d3d12_fence_value = d12_frame->sync_ctx.fence_value;
+                out.gpu_frame_owner = std::shared_ptr<void>(owned_clone, FrameCloser{});
+                return Result<GpuDecodedFrame>::ok(std::move(out));
+            }
+#endif
+            if (entry.hw_frame->format == AV_PIX_FMT_VULKAN) {
+                AVFrame* owned_clone = av_frame_clone(entry.hw_frame.get());
+                if (owned_clone == nullptr) {
+                    return Result<GpuDecodedFrame>::fail(Status::OutOfMemory,
+                                                         "av_frame_clone(vulkan) failed");
+                }
+                auto token = VulkanFrameToken::from_owned_av_frame(owned_clone);
+                if (!token) {
+                    return Result<GpuDecodedFrame>::fail(Status::OutOfMemory,
+                                                         "VulkanFrameToken allocation failed");
+                }
+                out.backend = SharedBackendKind::Vulkan;
+                out.vk_token = std::move(token);
+                return Result<GpuDecodedFrame>::ok(std::move(out));
+            }
+        }
+
+        // Software twin / Path B fallback: materialize CPU planes once.
+        auto cpu = materialize_cpu(idx, timeline_frame);
+        if (!cpu.is_ok()) {
+            return Result<GpuDecodedFrame>::fail(cpu.status, std::move(cpu.message));
+        }
+        GpuDecodedFrame out;
+        out.is_gpu_surface = false;
+        out.backend = SharedBackendKind::None;
+        out.sw_pix_fmt = cpu.value.pixel_format;
+        out.frame_meta = std::move(cpu.value);
+        return Result<GpuDecodedFrame>::ok(std::move(out));
+    }
+
     Status open_codec_session(AVHWDeviceType hw_type, std::string& reason_out) {
         codec.reset();
         hw_dev.reset();
         target_hw_pix_fmt = AV_PIX_FMT_NONE;
+        using_shared_zero_copy = false;
+        stats.zero_copy = false;
         window.clear();
         stats.cache_len = 0;
         eof_sent = false;
@@ -509,22 +709,41 @@ struct VideoReader::Impl {
 
         const AVStream* vs = fmt->streams[video_idx];
         if (hw_type != AV_HWDEVICE_TYPE_NONE) {
-            const AVPixelFormat hw_fmt = find_hw_config_pix_fmt(base_dec, hw_type);
+            const AVCodec* hw_dec = select_hardware_decoder(vs->codecpar->codec_id, base_dec);
+            const AVPixelFormat hw_fmt = find_hw_config_pix_fmt(hw_dec, hw_type);
             if (hw_fmt == AV_PIX_FMT_NONE) {
                 reason_out = "unsupported by hardware decoder config";
                 return Status::DecodeError;
             }
-            AVBufferRef* raw_hw = nullptr;
-            if (const int herr = av_hwdevice_ctx_create(&raw_hw, hw_type, nullptr, nullptr, 0);
-                herr < 0 || raw_hw == nullptr) {
-                if (raw_hw != nullptr) {
-                    av_buffer_unref(&raw_hw);
+            HwCtxPtr dev_guard;
+            bool attached_shared = false;
+            if (shared_device != nullptr && shared_device->decode_hw_device_ref() != nullptr) {
+                const bool matches_dx12 =
+                    shared_device->backend() == SharedBackendKind::Dx12 &&
+                    hw_type == AV_HWDEVICE_TYPE_D3D12VA;
+                const bool matches_vk =
+                    shared_device->backend() == SharedBackendKind::Vulkan &&
+                    hw_type == AV_HWDEVICE_TYPE_VULKAN;
+                if (matches_dx12 || matches_vk) {
+                    AVBufferRef* shared_raw =
+                        static_cast<AVBufferRef*>(shared_device->decode_hw_device_ref());
+                    dev_guard.reset(av_buffer_ref(shared_raw));
+                    attached_shared = (dev_guard != nullptr);
                 }
-                reason_out = make_ffmpeg_err("av_hwdevice_ctx_create", herr);
-                return Status::DecodeError;
             }
-            HwCtxPtr dev_guard(raw_hw);
-            CodecPtr c(avcodec_alloc_context3(base_dec));
+            if (!dev_guard) {
+                AVBufferRef* raw_hw = nullptr;
+                if (const int herr = av_hwdevice_ctx_create(&raw_hw, hw_type, nullptr, nullptr, 0);
+                    herr < 0 || raw_hw == nullptr) {
+                    if (raw_hw != nullptr) {
+                        av_buffer_unref(&raw_hw);
+                    }
+                    reason_out = make_ffmpeg_err("av_hwdevice_ctx_create", herr);
+                    return Status::DecodeError;
+                }
+                dev_guard.reset(raw_hw);
+            }
+            CodecPtr c(avcodec_alloc_context3(hw_dec));
             if (!c) {
                 reason_out = "avcodec_alloc_context3 failed";
                 return Status::OutOfMemory;
@@ -542,16 +761,20 @@ struct VideoReader::Impl {
                 reason_out = "av_buffer_ref(hw_device_ctx) failed";
                 return Status::OutOfMemory;
             }
-            if (const int oerr = avcodec_open2(c.get(), base_dec, nullptr); oerr < 0) {
+            if (const int oerr = avcodec_open2(c.get(), hw_dec, nullptr); oerr < 0) {
                 reason_out = make_ffmpeg_err("avcodec_open2(hw)", oerr);
                 return Status::DecodeError;
             }
             hw_dev = std::move(dev_guard);
             codec = std::move(c);
             stats.using_hardware = true;
+            using_shared_zero_copy = attached_shared;
+            stats.zero_copy = attached_shared;
             const char* tname = av_hwdevice_get_type_name(hw_type);
             stats.decode_backend = (tname != nullptr) ? tname : "hardware";
-            stats.decode_notice = "Decode: hardware (" + stats.decode_backend + ")";
+            stats.decode_notice = attached_shared
+                                      ? ("Decode: hardware zero-copy (" + stats.decode_backend + ")")
+                                      : ("Decode: hardware (" + stats.decode_backend + ")");
             return Status::Ok;
         }
 
@@ -597,25 +820,22 @@ struct VideoReader::Impl {
         return Status::Ok;
     }
 
-    Result<DecodedFrame> read_frame(std::int64_t timeline_frame) {
+    Result<std::size_t> resolve_window_index(std::int64_t timeline_frame) {
         if (timeline_frame < 0) {
-            return Result<DecodedFrame>::fail(Status::InvalidArgument,
-                                              "timeline_frame must be >= 0");
+            return Result<std::size_t>::fail(Status::InvalidArgument,
+                                             "timeline_frame must be >= 0");
         }
         if (conformed_duration_frames > 0 && timeline_frame >= conformed_duration_frames) {
-            return Result<DecodedFrame>::fail(Status::DecodeError,
-                                              "timeline_frame out of range for stream");
+            return Result<std::size_t>::fail(Status::DecodeError,
+                                             "timeline_frame out of range for stream");
         }
         last_requested_frame = timeline_frame;
         stats.last_frame = timeline_frame;
         const std::int64_t target_pts = timeline_to_target_pts(timeline_frame);
 
-        // 1. Check sliding 8-frame window first (cache hit).
         if (auto hit = find_best_in_window(target_pts)) {
             ++stats.cache_hits;
-            DecodedFrame copy = window[*hit];
-            copy.timeline_frame = timeline_frame;
-            return Result<DecodedFrame>::ok(std::move(copy));
+            return Result<std::size_t>::ok(*hit);
         }
 
         ++stats.cache_misses;
@@ -623,8 +843,8 @@ struct VideoReader::Impl {
             const std::int64_t frame_step =
                 std::max<std::int64_t>(1, av_rescale_q(1, target_frame_period, stream_tb));
             const bool can_step_forward =
-                !window.empty() && !eof_reached && target_pts > window.back().source_pts &&
-                ((target_pts - window.back().source_pts) <= frame_step * 16);
+                !window.empty() && !eof_reached && target_pts > window.back().meta.source_pts &&
+                ((target_pts - window.back().meta.source_pts) <= frame_step * 16);
 
             bool need_fallback = false;
             std::string fail_reason;
@@ -639,7 +859,7 @@ struct VideoReader::Impl {
             }
 
             while (!need_fallback && !window.empty() && !eof_reached &&
-                   window.back().source_pts < target_pts) {
+                   window.back().meta.source_pts < target_pts) {
                 auto r = step_one_frame();
                 if (!r.is_ok()) {
                     need_fallback = true;
@@ -658,13 +878,11 @@ struct VideoReader::Impl {
                         continue;
                     }
                 }
-                return Result<DecodedFrame>::fail(fail_status, std::move(fail_reason));
+                return Result<std::size_t>::fail(fail_status, std::move(fail_reason));
             }
 
             if (auto found = find_best_in_window(target_pts)) {
-                DecodedFrame copy = window[*found];
-                copy.timeline_frame = timeline_frame;
-                return Result<DecodedFrame>::ok(std::move(copy));
+                return Result<std::size_t>::ok(*found);
             }
             if (pass == 0 && stats.using_hardware) {
                 if (Status sw_st = switch_to_software("hardware frame missing at target PTS");
@@ -672,11 +890,27 @@ struct VideoReader::Impl {
                     continue;
                 }
             }
-            return Result<DecodedFrame>::fail(Status::DecodeError,
-                                              "failed to locate frame at target PTS");
+            return Result<std::size_t>::fail(Status::DecodeError,
+                                             "failed to locate frame at target PTS");
         }
-        return Result<DecodedFrame>::fail(Status::DecodeError,
-                                          "failed to decode frame after software fallback");
+        return Result<std::size_t>::fail(Status::DecodeError,
+                                         "failed to decode frame after software fallback");
+    }
+
+    Result<DecodedFrame> read_frame(std::int64_t timeline_frame) {
+        auto idx = resolve_window_index(timeline_frame);
+        if (!idx.is_ok()) {
+            return Result<DecodedFrame>::fail(idx.status, std::move(idx.message));
+        }
+        return materialize_cpu(idx.value, timeline_frame);
+    }
+
+    Result<GpuDecodedFrame> read_frame_gpu(std::int64_t timeline_frame) {
+        auto idx = resolve_window_index(timeline_frame);
+        if (!idx.is_ok()) {
+            return Result<GpuDecodedFrame>::fail(idx.status, std::move(idx.message));
+        }
+        return materialize_gpu(idx.value, timeline_frame);
     }
 
     Status prefetch(std::int64_t start_timeline_frame, std::uint32_t count) {
@@ -684,7 +918,7 @@ struct VideoReader::Impl {
             return Status::Ok;
         }
         const std::uint32_t capped = std::min(count, kDefaultLookAheadFrames);
-        auto first = read_frame(start_timeline_frame);
+        auto first = resolve_window_index(start_timeline_frame);
         if (!first.is_ok()) {
             return first.status;
         }
@@ -692,7 +926,7 @@ struct VideoReader::Impl {
         auto count_ahead = [&]() {
             std::uint32_t n = 0;
             for (const auto& f : window) {
-                if (f.source_pts >= start_pts) {
+                if (f.meta.source_pts >= start_pts) {
                     ++n;
                 }
             }
@@ -701,7 +935,7 @@ struct VideoReader::Impl {
         while (!eof_reached && count_ahead() < capped && window.size() <= kDefaultLookAheadFrames) {
             // Avoid evicting start frame if we already hold `capped` frames ahead.
             if (window.size() == kDefaultLookAheadFrames &&
-                window.front().source_pts >= start_pts) {
+                window.front().meta.source_pts >= start_pts) {
                 break;
             }
             auto r = step_one_frame();
@@ -732,6 +966,13 @@ Result<std::unique_ptr<VideoReader>> VideoReader::open(std::string_view path,
 
 Result<std::unique_ptr<VideoReader>> VideoReader::open(std::string_view path,
                                                        const DecodeOptions& options) {
+    return open_with_shared_device(path, options, nullptr);
+}
+
+Result<std::unique_ptr<VideoReader>> VideoReader::open_with_shared_device(
+    std::string_view path,
+    const DecodeOptions& options,
+    std::shared_ptr<SharedHwDevice> shared_device) {
     if (path.empty()) {
         return Result<std::unique_ptr<VideoReader>>::fail(Status::InvalidArgument, "empty path");
     }
@@ -772,6 +1013,7 @@ Result<std::unique_ptr<VideoReader>> VideoReader::open(std::string_view path,
     auto impl = std::make_unique<Impl>();
     impl->info = std::move(probed.value);
     impl->options = options;
+    impl->shared_device = std::move(shared_device);
     impl->fmt = std::move(fmt);
     impl->base_dec = dec;
     impl->pkt = std::move(pkt);
@@ -803,14 +1045,22 @@ Result<std::unique_ptr<VideoReader>> VideoReader::open(std::string_view path,
     bool decoded_first = false;
     bool attempted_hw = false;
     std::string hw_failure_reason;
-    const auto candidates = platform_hw_candidates(options);
+    const auto candidates = platform_hw_candidates(options, impl->shared_device.get());
+    const AVCodec* hw_dec = select_hardware_decoder(vs->codecpar->codec_id, dec);
     for (AVHWDeviceType hw_type : candidates) {
         // TODO(M2-13): probe Vulkan compute ProRes decoder when Vulkan compute codec path lands.
         if (hw_type == AV_HWDEVICE_TYPE_VULKAN && options.preference != DecodePreference::PreferVulkan &&
             (dec->id == AV_CODEC_ID_PRORES || dec->id == AV_CODEC_ID_DNXHD)) {
             continue;
         }
-        if (find_hw_config_pix_fmt(dec, hw_type) == AV_PIX_FMT_NONE) {
+        // PAR (EMAD §7.6): Vulkan Video AV1 decode crashes in vkCreateVideoSessionKHR / vk_av1 on
+        // drivers lacking VK_KHR_video_maintenance1 (observed on Intel 101.6737, -1073741819);
+        // route to D3D12VA (DX12) or libdav1d software twin cleanly.
+        if (hw_type == AV_HWDEVICE_TYPE_VULKAN && vs->codecpar->codec_id == AV_CODEC_ID_AV1 &&
+            impl->shared_device != nullptr && !impl->shared_device->has_vulkan_video_maintenance1()) {
+            continue;
+        }
+        if (find_hw_config_pix_fmt(hw_dec, hw_type) == AV_PIX_FMT_NONE) {
             continue;
         }
         if (options.force_hw_failure_after_frames == 0) {
@@ -867,7 +1117,7 @@ Result<std::unique_ptr<VideoReader>> VideoReader::open(std::string_view path,
         }
     }
 
-    impl->base_pts = impl->window.front().source_pts;
+    impl->base_pts = impl->window.front().meta.source_pts;
 
     // Compute duration at conformed target_fps so timeline bounds are exact.
     if (options.target_fps_num > 0 && options.target_fps_den > 0 && impl->info.fps_num > 0 &&
@@ -896,6 +1146,10 @@ Result<std::unique_ptr<VideoReader>> VideoReader::open(std::string_view path,
 
 Result<DecodedFrame> VideoReader::read_frame(std::int64_t timeline_frame) {
     return impl_->read_frame(timeline_frame);
+}
+
+Result<GpuDecodedFrame> VideoReader::read_frame_gpu(std::int64_t timeline_frame) {
+    return impl_->read_frame_gpu(timeline_frame);
 }
 
 Status VideoReader::prefetch(std::int64_t start_timeline_frame, std::uint32_t count) {
@@ -1089,8 +1343,21 @@ Result<std::unique_ptr<VideoReader>> VideoReader::open(std::string_view /*path*/
         "media backend not built (configure with UMBRA_WITH_FFMPEG=ON, TASKS.md M2-03)");
 }
 
+Result<std::unique_ptr<VideoReader>> VideoReader::open_with_shared_device(
+    std::string_view /*path*/,
+    const DecodeOptions& /*options*/,
+    std::shared_ptr<SharedHwDevice> /*shared_device*/) {
+    return Result<std::unique_ptr<VideoReader>>::fail(
+        Status::Unsupported,
+        "media backend not built (configure with UMBRA_WITH_FFMPEG=ON, TASKS.md M2-12)");
+}
+
 Result<DecodedFrame> VideoReader::read_frame(std::int64_t /*timeline_frame*/) {
     return Result<DecodedFrame>::fail(Status::Unsupported, "media backend not built (M2-02)");
+}
+
+Result<GpuDecodedFrame> VideoReader::read_frame_gpu(std::int64_t /*timeline_frame*/) {
+    return Result<GpuDecodedFrame>::fail(Status::Unsupported, "media backend not built (M2-12)");
 }
 
 Status VideoReader::prefetch(std::int64_t /*start_timeline_frame*/, std::uint32_t /*count*/) {

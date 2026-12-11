@@ -75,8 +75,17 @@ anyhow = "1.0.105"
 pollster = "1.0.3"
 sha2 = "0.10"
 
-# GPU (M1)
+# GPU (M1 / M2-12 zero-copy interop)
 wgpu = "30"
+wgpu-hal = "30"
+ash = "0.38.0"
+windows = { version = "0.62.2", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
 naga = { version = "30", features = ["wgsl-in", "spv-out"] }
 
 # UI (M1) — Dear ImGui docking + multi-viewport tear-off (ADR-0002)

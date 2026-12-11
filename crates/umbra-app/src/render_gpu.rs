@@ -10,16 +10,17 @@ use bytemuck::{Pod, Zeroable};
 use image::Rgba;
 use std::path::{Path, PathBuf};
 use umbra_app::media_color::{
-    WorkingColorTarget, enqueue_planes_to_working_rgb, extract_decoded_planes,
+    WorkingColorTarget, create_shared_hw_device, enqueue_gpu_frame_to_working_rgb,
+    enqueue_planes_to_working_rgb, extract_decoded_planes,
 };
-use umbra_app::media_source::{LoadedMediaFrame, load_clip_media_frame};
+use umbra_app::media_source::{LoadedMediaFrame, load_clip_media_frame_with_shared};
 use umbra_color::gamut::{self, DMat3, DVec3};
 use umbra_color::luma::BT709;
 use umbra_color::transfer::{acescct, bt1886, srgb, umbra_intermediate};
 use umbra_color::ycbcr::InputTransfer;
 use umbra_core::project::{ColorScience, Project};
 use umbra_core::timeline::{ClipSource, Generator};
-use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher};
+use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher, SharedHwDevice};
 use umbra_gpu::device::{GpuConfig, GpuDevice};
 use umbra_gpu::graph::{
     BindingResourceDesc, ComputePassDesc, ImageDesc, PassBindingDesc, RenderGraph, VirtualImageId,
@@ -64,12 +65,14 @@ struct XfParams {
 }
 
 /// Stateful GPU renderer holding the wgpu device, texture pool, shader cache, and DXGI budget watcher.
+/// `pool`, `shaders`, and `shared_hw` precede `gpu` so they drop before `wgpu::Device` tears down.
 pub struct GpuRenderer {
     config: GpuConfig,
     shaders_root: PathBuf,
-    gpu: GpuDevice,
     pool: TexturePool,
     shaders: ShaderCache,
+    shared_hw: Option<SharedHwDevice>,
+    gpu: GpuDevice,
     budget_watcher: DxgiBudgetWatcher,
     dxgi_info: DxgiAdapterMemoryInfo,
     recovery_count: u64,
@@ -79,6 +82,7 @@ pub struct GpuRenderer {
 impl GpuRenderer {
     pub fn new(config: &GpuConfig, shaders_root: PathBuf) -> Result<Self, RenderError> {
         let gpu = GpuDevice::new(config)?;
+        let shared_hw = create_shared_hw_device(&gpu).ok();
         let (dxgi_info, _, budgets) = hardware::query_adapter_memory(gpu.info());
         let budget_watcher =
             DxgiBudgetWatcher::open(gpu.info().vendor, gpu.info().device, &gpu.info().name);
@@ -88,6 +92,7 @@ impl GpuRenderer {
             config: config.clone(),
             shaders_root,
             gpu,
+            shared_hw,
             pool,
             shaders,
             budget_watcher,
@@ -130,17 +135,21 @@ impl GpuRenderer {
             "recovering headless GpuRenderer after device loss"
         );
         let new_gpu = GpuDevice::new(&self.config)?;
+        let new_shared_hw = create_shared_hw_device(&new_gpu).ok();
         let (dxgi_info, _, budgets) = hardware::query_adapter_memory(new_gpu.info());
         let watcher = DxgiBudgetWatcher::open(
             new_gpu.info().vendor,
             new_gpu.info().device,
             &new_gpu.info().name,
         );
-        self.gpu = new_gpu;
-        self.dxgi_info = dxgi_info;
-        self.budget_watcher = watcher;
+        // Drop old `shared_hw`, `pool`, and `shaders` before dropping the old `GpuDevice`.
+        self.shared_hw = None;
         self.pool = TexturePool::new(budgets.render_graph_bytes);
         self.shaders = ShaderCache::new(self.shaders_root.clone());
+        self.gpu = new_gpu;
+        self.shared_hw = new_shared_hw;
+        self.dxgi_info = dxgi_info;
+        self.budget_watcher = watcher;
         self.recovery_count += 1;
         Ok(())
     }
@@ -175,6 +184,7 @@ impl GpuRenderer {
         let build_res = (|| -> Result<VirtualImageId, RenderError> {
             let acc = add_scene_passes(
                 &self.gpu,
+                self.shared_hw.as_ref(),
                 &mut self.pool,
                 &mut graph,
                 project,
@@ -227,6 +237,7 @@ impl GpuRenderer {
 #[allow(clippy::too_many_arguments)]
 fn add_scene_passes(
     gpu: &GpuDevice,
+    shared_hw: Option<&SharedHwDevice>,
     pool: &mut TexturePool,
     graph: &mut RenderGraph,
     project: &Project,
@@ -298,8 +309,9 @@ fn add_scene_passes(
                 dst
             }
             ClipSource::Media(media_id) => {
-                let loaded =
-                    load_clip_media_frame(project, clip, *media_id, frame, base_dir, true)?;
+                let loaded = load_clip_media_frame_with_shared(
+                    project, clip, *media_id, frame, base_dir, true, shared_hw,
+                )?;
                 let (src_w, src_h, working_img) = enqueue_media_working(
                     gpu,
                     pool,
@@ -425,6 +437,18 @@ fn enqueue_media_working(
                 graph,
                 desc,
                 &planes,
+                &target,
+                frames_copied_cpu,
+            )?;
+            Ok((desc.width, desc.height, img))
+        }
+        LoadedMediaFrame::VideoGpu { decoded, desc } => {
+            let img = enqueue_gpu_frame_to_working_rgb(
+                gpu,
+                pool,
+                graph,
+                desc,
+                decoded,
                 &target,
                 frames_copied_cpu,
             )?;
@@ -691,6 +715,8 @@ pub fn cpu_transform_pixel(
 /// `Rgba8UnormSrgb` GPU texture (`M1-12`, `ARCH 7`).
 pub struct ViewerGpuSession {
     shaders_root: PathBuf,
+    shared_hw: Option<SharedHwDevice>,
+    shared_hw_attempted: bool,
     pool: TexturePool,
     shaders: ShaderCache,
     width: u32,
@@ -706,7 +732,10 @@ impl ViewerGpuSession {
     #[must_use]
     pub fn new(gpu: &GpuDevice, shaders_root: PathBuf, budget_bytes: Option<u64>) -> Self {
         let cap = budget_bytes.unwrap_or_else(|| gpu.default_pool_budget());
+        let shared_hw = create_shared_hw_device(gpu).ok();
         Self {
+            shared_hw,
+            shared_hw_attempted: true,
             pool: TexturePool::new(cap),
             shaders: ShaderCache::new(shaders_root.clone()),
             shaders_root,
@@ -732,6 +761,8 @@ impl ViewerGpuSession {
 
     /// Rebuild pools, shader cache, and viewer output texture on a recovered/new GPU device (`GV-9`).
     pub fn rebuild(&mut self, budget_bytes: u64) {
+        self.shared_hw = None;
+        self.shared_hw_attempted = false;
         self.pool = TexturePool::new(budget_bytes);
         self.shaders = ShaderCache::new(self.shaders_root.clone());
         self.width = 0;
@@ -765,6 +796,10 @@ impl ViewerGpuSession {
     ) -> Result<bool, RenderError> {
         let plan = prepare_frame_plan(project, frame)?;
         let (w, h) = (plan.width, plan.height);
+        if !self.shared_hw_attempted {
+            self.shared_hw = create_shared_hw_device(gpu).ok();
+            self.shared_hw_attempted = true;
+        }
 
         let mut recreated = false;
         if self.width != w || self.height != h || self.viewer_tex.is_none() {
@@ -806,6 +841,7 @@ impl ViewerGpuSession {
         self.pool.begin_frame();
         let scene_acc = match add_scene_passes(
             gpu,
+            self.shared_hw.as_ref(),
             &mut self.pool,
             &mut scene_graph,
             project,
@@ -835,6 +871,7 @@ impl ViewerGpuSession {
         self.pool.begin_frame();
         let disp_src = match add_scene_passes(
             gpu,
+            self.shared_hw.as_ref(),
             &mut self.pool,
             &mut disp_graph,
             project,

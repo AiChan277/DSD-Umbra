@@ -100,11 +100,78 @@ mod bridge {
         duration_frames: i64,
         last_frame: i64,
         using_hardware: bool,
+        zero_copy: bool,
         decode_backend: String,
         decode_notice: String,
         hw_frames: u64,
         sw_frames: u64,
         hw_fallbacks: u64,
+    }
+
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct FfiVulkanQueueFamily {
+        index: u32,
+        queue_count: u32,
+        flags: u32,
+        video_caps: u32,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiSharedDeviceDesc {
+        backend_kind: u8,
+        adapter_vendor_id: u32,
+        adapter_device_id: u32,
+        adapter_luid: i64,
+        d3d12_device: u64,
+        d3d12_queue: u64,
+        vk_instance: u64,
+        vk_physical_device: u64,
+        vk_device: u64,
+        vk_get_instance_proc_addr: u64,
+        vk_graphics_queue_family: u32,
+        vk_graphics_queue_index: u32,
+        vk_inst_extensions: Vec<String>,
+        vk_dev_extensions: Vec<String>,
+        vk_queue_families: Vec<FfiVulkanQueueFamily>,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiVulkanFrameSnapshot {
+        status: i32,
+        message: String,
+        vk_images: [u64; 4],
+        vk_layouts: [i32; 4],
+        vk_sems: [u64; 4],
+        vk_sem_values: [u64; 4],
+        vk_queue_families: [u32; 4],
+        vk_formats: [u32; 4],
+        num_images: u32,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiSharedEncodeHandles {
+        status: i32,
+        message: String,
+        resource_nt_handle: u64,
+        fence_nt_handle: u64,
+        dxgi_format: u32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct FfiGpuDecodedFrame {
+        status: i32,
+        message: String,
+        is_gpu_surface: bool,
+        backend_kind: u8,
+        sw_pix_fmt: String,
+        dxgi_format: u32,
+        d3d12_resource: u64,
+        d3d12_subresource: u32,
+        d3d12_fence: u64,
+        d3d12_fence_value: u64,
+        dx12_lease_id: u64,
+        vk_token_id: u64,
+        cpu_frame: DecodedVideoFrame,
     }
 
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -344,13 +411,42 @@ mod bridge {
 
         fn media_backend_info() -> MediaBackendInfo;
         fn probe_media(path: &str) -> ProbeResult;
+        fn create_shared_hw_device(
+            desc: &FfiSharedDeviceDesc,
+            out_status: &mut i32,
+            out_message: &mut String,
+        ) -> u64;
+        fn create_d3d11_shared_encode_handles(
+            shared_device_id: u64,
+            width: u32,
+            height: u32,
+            bit_depth: u8,
+        ) -> FfiSharedEncodeHandles;
+        fn release_shared_hw_device(id: u64);
+        fn release_dx12_frame_lease(id: u64);
+        fn release_vulkan_frame_token(id: u64);
+        fn vulkan_token_snapshot(token_id: u64) -> FfiVulkanFrameSnapshot;
+        fn vulkan_token_lock(token_id: u64) -> FfiVulkanFrameSnapshot;
+        fn vulkan_token_unlock(token_id: u64, layouts: [i32; 4], sem_values: [u64; 4]) -> i32;
+
         fn open_media_reader_with_options(
             path: &str,
             options: &FfiDecodeOptions,
             out_status: &mut i32,
             out_message: &mut String,
         ) -> UniquePtr<MediaReaderHandle>;
+        fn open_media_reader_shared(
+            path: &str,
+            options: &FfiDecodeOptions,
+            shared_device_id: u64,
+            out_status: &mut i32,
+            out_message: &mut String,
+        ) -> UniquePtr<MediaReaderHandle>;
         fn read_frame(self: Pin<&mut MediaReaderHandle>, timeline_frame: i64) -> DecodedVideoFrame;
+        fn read_frame_gpu(
+            self: Pin<&mut MediaReaderHandle>,
+            timeline_frame: i64,
+        ) -> FfiGpuDecodedFrame;
         fn prefetch(
             self: Pin<&mut MediaReaderHandle>,
             start_timeline_frame: i64,
@@ -403,6 +499,30 @@ mod bridge {
             out_status: &mut i32,
             out_message: &mut String,
         ) -> UniquePtr<MediaWriterHandle>;
+        fn open_media_writer_shared(
+            spec: &FfiEncodeJobSpec,
+            shared_device_id: u64,
+            out_status: &mut i32,
+            out_message: &mut String,
+        ) -> UniquePtr<MediaWriterHandle>;
+        fn accepts_gpu_encode_surfaces(self: &MediaWriterHandle) -> bool;
+        fn write_video_gpu_dx12_shared(
+            self: Pin<&mut MediaWriterHandle>,
+            res_nt_handle: u64,
+            fence_nt_handle: u64,
+            fence_wait_value: u64,
+            width: u32,
+            height: u32,
+            dxgi_format: u32,
+        ) -> FfiEncodeStatus;
+        fn acquire_vulkan_encode_frame(
+            self: Pin<&mut MediaWriterHandle>,
+            out_token_id: &mut u64,
+        ) -> FfiEncodeStatus;
+        fn submit_vulkan_encode_frame(
+            self: Pin<&mut MediaWriterHandle>,
+            token_id: u64,
+        ) -> FfiEncodeStatus;
         fn write_video_frame(
             self: Pin<&mut MediaWriterHandle>,
             width: u32,
@@ -456,9 +576,10 @@ mod bridge {
 
 pub use bridge::{
     AudioInfo, ColorBackendInfo, DecodedAudioBlock, DecodedVideoFrame, DxgiAdapterMemoryInfo,
-    DxgiMemorySegment, FfiEncodeSummary, FfiJoinSegmentsSummary, FramePlane, MediaBackendInfo,
-    MediaPoolStats, MediaReaderStats, Model3dBackendInfo, ProbeResult, ProxyTranscodeOptions,
-    ProxyTranscodeResult, Rgb,
+    DxgiMemorySegment, FfiEncodeSummary, FfiJoinSegmentsSummary, FfiSharedDeviceDesc,
+    FfiVulkanFrameSnapshot, FfiVulkanQueueFamily, FramePlane, MediaBackendInfo, MediaPoolStats,
+    MediaReaderStats, Model3dBackendInfo, ProbeResult, ProxyTranscodeOptions, ProxyTranscodeResult,
+    Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -766,6 +887,125 @@ fn check_status_code(code: i32, op: &str) -> Result<(), FfiError> {
     }
 }
 
+/// Shared FFmpeg hardware device context attached to the renderer's GPU device (`ARCH §9.4`).
+#[derive(Debug)]
+struct SharedHwDeviceInner(u64);
+
+impl Drop for SharedHwDeviceInner {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            bridge::release_shared_hw_device(self.0);
+        }
+    }
+}
+
+/// Thread-safe handle to the C++ `SharedHwDevice` (`ARCH §9.4`, M2-12).
+#[derive(Debug, Clone)]
+pub struct SharedHwDevice(std::sync::Arc<SharedHwDeviceInner>);
+
+impl SharedHwDevice {
+    /// Create a shared FFmpeg hardware device context referencing the renderer's live GPU handles.
+    pub fn create(desc: &FfiSharedDeviceDesc) -> Result<Self, FfiError> {
+        let mut status = 0i32;
+        let mut message = String::new();
+        let id = bridge::create_shared_hw_device(desc, &mut status, &mut message);
+        if id == 0 {
+            return Err(FfiError::Native { status: Status::from_i32(status), message });
+        }
+        Ok(Self(std::sync::Arc::new(SharedHwDeviceInner(id))))
+    }
+
+    #[must_use]
+    pub fn raw_id(&self) -> u64 {
+        self.0.0
+    }
+
+    /// Allocate a shared D3D11 `NV12`/`P010` surface + fence on the matching-LUID device and
+    /// return NT handles for D3D12 `OpenSharedHandle` (`ARCH §9.2`).
+    pub fn create_d3d11_shared_encode_handles(
+        &self,
+        width: u32,
+        height: u32,
+        bit_depth: u8,
+    ) -> Result<(u64, u64, u32), FfiError> {
+        let r = bridge::create_d3d11_shared_encode_handles(self.raw_id(), width, height, bit_depth);
+        match Status::from_i32(r.status) {
+            Status::Ok => Ok((r.resource_nt_handle, r.fence_nt_handle, r.dxgi_format)),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
+    }
+}
+
+/// Pinned ref-counted lease keeping a D3D12 decoded `AVFrame` alive until GPU completion signals.
+#[derive(Debug)]
+pub struct Dx12FrameLease(u64);
+
+impl Drop for Dx12FrameLease {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            bridge::release_dx12_frame_lease(self.0);
+        }
+    }
+}
+
+/// Thread-safe ref-counted handle to an FFmpeg `AVVkFrame` exposing lock/unlock around `vkQueueSubmit`.
+#[derive(Debug)]
+pub struct VulkanFrameLease(u64);
+
+impl VulkanFrameLease {
+    #[must_use]
+    pub fn raw_id(&self) -> u64 {
+        self.0
+    }
+
+    pub fn snapshot(&self) -> Result<FfiVulkanFrameSnapshot, FfiError> {
+        let r = bridge::vulkan_token_snapshot(self.0);
+        match Status::from_i32(r.status) {
+            Status::Ok => Ok(r),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
+    }
+
+    pub fn lock(&self) -> Result<FfiVulkanFrameSnapshot, FfiError> {
+        let r = bridge::vulkan_token_lock(self.0);
+        match Status::from_i32(r.status) {
+            Status::Ok => Ok(r),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
+    }
+
+    pub fn unlock(&self, layouts: [i32; 4], sem_values: [u64; 4]) -> Result<(), FfiError> {
+        check_status_code(
+            bridge::vulkan_token_unlock(self.0, layouts, sem_values),
+            "vulkan_token_unlock",
+        )
+    }
+}
+
+impl Drop for VulkanFrameLease {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            bridge::release_vulkan_frame_token(self.0);
+        }
+    }
+}
+
+/// Zero-copy GPU surface or CPU fallback decoded frame returned by [`MediaReader::read_frame_gpu`].
+#[derive(Debug)]
+pub struct GpuDecodedVideoFrame {
+    pub is_gpu_surface: bool,
+    pub backend_kind: u8,
+    pub sw_pix_fmt: String,
+    pub dxgi_format: u32,
+    pub d3d12_resource: u64,
+    pub d3d12_subresource: u32,
+    pub d3d12_fence: u64,
+    pub d3d12_fence_value: u64,
+    pub dx12_lease: Option<std::sync::Arc<Dx12FrameLease>>,
+    pub vk_lease: Option<std::sync::Arc<VulkanFrameLease>>,
+    pub cpu_frame: DecodedVideoFrame,
+}
+
 /// Stateful FFmpeg video decoder with 8-frame look-ahead and frame-accurate seeking (EMAD §7.1).
 pub struct MediaReader(cxx::UniquePtr<bridge::MediaReaderHandle>);
 
@@ -871,6 +1111,34 @@ impl MediaReader {
         Ok(Self(ptr))
     }
 
+    /// Open `path` sharing the renderer's hardware GPU device for Path A zero-copy (`ARCH §9.1`).
+    pub fn open_with_shared_device(
+        path: &str,
+        opts: DecodeOptions,
+        shared_device: &SharedHwDevice,
+    ) -> Result<Self, FfiError> {
+        let mut status = 0i32;
+        let mut message = String::new();
+        let ffi_opts = bridge::FfiDecodeOptions {
+            target_fps_num: opts.target_fps_num,
+            target_fps_den: opts.target_fps_den,
+            preference: opts.preference as u8,
+            prefer_vulkan_video: opts.prefer_vulkan_video,
+            force_hw_failure_after_frames: opts.force_hw_failure_after_frames,
+        };
+        let ptr = bridge::open_media_reader_shared(
+            path,
+            &ffi_opts,
+            shared_device.raw_id(),
+            &mut status,
+            &mut message,
+        );
+        if ptr.is_null() {
+            return Err(FfiError::Native { status: Status::from_i32(status), message });
+        }
+        Ok(Self(ptr))
+    }
+
     pub fn read_frame(&mut self, timeline_frame: i64) -> Result<DecodedVideoFrame, FfiError> {
         let Some(pin) = self.0.as_mut() else {
             return Err(FfiError::Native {
@@ -879,6 +1147,38 @@ impl MediaReader {
             });
         };
         check_decoded(pin.read_frame(timeline_frame))
+    }
+
+    /// Decode `timeline_frame` via zero-copy Path A when supported, or CPU fallback Path B (`M2-12`).
+    pub fn read_frame_gpu(
+        &mut self,
+        timeline_frame: i64,
+    ) -> Result<GpuDecodedVideoFrame, FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaReader".to_owned(),
+            });
+        };
+        let mut g = pin.read_frame_gpu(timeline_frame);
+        match Status::from_i32(g.status) {
+            Status::Ok => Ok(GpuDecodedVideoFrame {
+                is_gpu_surface: g.is_gpu_surface,
+                backend_kind: g.backend_kind,
+                sw_pix_fmt: g.sw_pix_fmt,
+                dxgi_format: g.dxgi_format,
+                d3d12_resource: g.d3d12_resource,
+                d3d12_subresource: g.d3d12_subresource,
+                d3d12_fence: g.d3d12_fence,
+                d3d12_fence_value: g.d3d12_fence_value,
+                dx12_lease: (g.dx12_lease_id != 0)
+                    .then(|| std::sync::Arc::new(Dx12FrameLease(g.dx12_lease_id))),
+                vk_lease: (g.vk_token_id != 0)
+                    .then(|| std::sync::Arc::new(VulkanFrameLease(g.vk_token_id))),
+                cpu_frame: g.cpu_frame,
+            }),
+            status => Err(FfiError::Native { status, message: std::mem::take(&mut g.message) }),
+        }
     }
 
     pub fn prefetch(&mut self, start_timeline_frame: i64, count: u32) -> Result<(), FfiError> {
@@ -1259,50 +1559,54 @@ impl std::fmt::Debug for MediaWriter {
     }
 }
 
+fn to_ffi_encode_spec(spec: &EncodeJobSpec) -> bridge::FfiEncodeJobSpec {
+    bridge::FfiEncodeJobSpec {
+        output_path: spec.output_path.clone(),
+        container: spec.container as u8,
+        width: spec.width,
+        height: spec.height,
+        fps_num: spec.fps_num,
+        fps_den: spec.fps_den,
+        video_codec: spec.video_codec as u8,
+        video_profile: spec.video_profile.clone(),
+        forced_encoder_name: spec.forced_encoder_name.clone(),
+        hw_preference: spec.hw_preference as u8,
+        allow_sw_fallback: spec.allow_sw_fallback,
+        bit_depth: spec.bit_depth,
+        bitrate_kbps: spec.bitrate_kbps,
+        quality_crf: spec.quality_crf,
+        gop_size: spec.gop_size,
+        rate_control: spec.rate_control as u8,
+        preset_step: spec.preset_step,
+        chroma_subsampling: spec.chroma_subsampling as u8,
+        b_frames: spec.b_frames,
+        look_ahead_frames: spec.look_ahead_frames,
+        video_level: spec.video_level.clone(),
+        closed_gop: spec.closed_gop,
+        encoder_device_index: spec.encoder_device_index,
+        color_range: spec.color_range.clone(),
+        color_primaries: spec.color_primaries.clone(),
+        color_transfer: spec.color_transfer.clone(),
+        color_matrix: spec.color_matrix.clone(),
+        start_timecode: spec.start_timecode.clone(),
+        hdr_has_mastering_display: spec.hdr.has_mastering_display,
+        hdr_primaries_xy: spec.hdr.display_primaries_xy,
+        hdr_white_point_xy: spec.hdr.white_point_xy,
+        hdr_max_luminance: spec.hdr.max_luminance,
+        hdr_min_luminance: spec.hdr.min_luminance,
+        hdr_max_cll: spec.hdr.max_cll,
+        hdr_max_fall: spec.hdr.max_fall,
+        audio_codec: spec.audio_codec as u8,
+        audio_sample_rate: spec.audio_sample_rate,
+        audio_channels: spec.audio_channels,
+        audio_bitrate_kbps: spec.audio_bitrate_kbps,
+    }
+}
+
 impl MediaWriter {
     /// Open an encode & mux session staging writes to `<output>.part`.
     pub fn open(spec: &EncodeJobSpec) -> Result<Self, FfiError> {
-        let ffi_spec = bridge::FfiEncodeJobSpec {
-            output_path: spec.output_path.clone(),
-            container: spec.container as u8,
-            width: spec.width,
-            height: spec.height,
-            fps_num: spec.fps_num,
-            fps_den: spec.fps_den,
-            video_codec: spec.video_codec as u8,
-            video_profile: spec.video_profile.clone(),
-            forced_encoder_name: spec.forced_encoder_name.clone(),
-            hw_preference: spec.hw_preference as u8,
-            allow_sw_fallback: spec.allow_sw_fallback,
-            bit_depth: spec.bit_depth,
-            bitrate_kbps: spec.bitrate_kbps,
-            quality_crf: spec.quality_crf,
-            gop_size: spec.gop_size,
-            rate_control: spec.rate_control as u8,
-            preset_step: spec.preset_step,
-            chroma_subsampling: spec.chroma_subsampling as u8,
-            b_frames: spec.b_frames,
-            look_ahead_frames: spec.look_ahead_frames,
-            video_level: spec.video_level.clone(),
-            closed_gop: spec.closed_gop,
-            encoder_device_index: spec.encoder_device_index,
-            color_range: spec.color_range.clone(),
-            color_primaries: spec.color_primaries.clone(),
-            color_transfer: spec.color_transfer.clone(),
-            color_matrix: spec.color_matrix.clone(),
-            start_timecode: spec.start_timecode.clone(),
-            hdr_has_mastering_display: spec.hdr.has_mastering_display,
-            hdr_primaries_xy: spec.hdr.display_primaries_xy,
-            hdr_white_point_xy: spec.hdr.white_point_xy,
-            hdr_max_luminance: spec.hdr.max_luminance,
-            hdr_min_luminance: spec.hdr.min_luminance,
-            hdr_max_cll: spec.hdr.max_cll,
-            hdr_max_fall: spec.hdr.max_fall,
-            audio_codec: spec.audio_codec as u8,
-            audio_sample_rate: spec.audio_sample_rate,
-            audio_channels: spec.audio_channels,
-            audio_bitrate_kbps: spec.audio_bitrate_kbps,
-        };
+        let ffi_spec = to_ffi_encode_spec(spec);
         let mut status = 0i32;
         let mut message = String::new();
         let ptr = bridge::open_media_writer(&ffi_spec, &mut status, &mut message);
@@ -1310,6 +1614,98 @@ impl MediaWriter {
             return Err(FfiError::Native { status: Status::from_i32(status), message });
         }
         Ok(Self(ptr))
+    }
+
+    /// Open an encode & mux session attached to the renderer's shared GPU device (`ARCH §9.2`).
+    pub fn open_with_shared_device(
+        spec: &EncodeJobSpec,
+        shared_device: &SharedHwDevice,
+    ) -> Result<Self, FfiError> {
+        let ffi_spec = to_ffi_encode_spec(spec);
+        let mut status = 0i32;
+        let mut message = String::new();
+        let ptr = bridge::open_media_writer_shared(
+            &ffi_spec,
+            shared_device.raw_id(),
+            &mut status,
+            &mut message,
+        );
+        if ptr.is_null() {
+            return Err(FfiError::Native { status: Status::from_i32(status), message });
+        }
+        Ok(Self(ptr))
+    }
+
+    #[must_use]
+    pub fn accepts_gpu_encode_surfaces(&self) -> bool {
+        self.0.as_ref().is_some_and(bridge::MediaWriterHandle::accepts_gpu_encode_surfaces)
+    }
+
+    /// Encode one frame from a D3D12 shared resource + shared fence NT handle (`ARCH §9.2`).
+    pub fn write_video_gpu_dx12_shared(
+        &mut self,
+        res_nt_handle: u64,
+        fence_nt_handle: u64,
+        fence_wait_value: u64,
+        width: u32,
+        height: u32,
+        dxgi_format: u32,
+    ) -> Result<(), FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaWriter".to_owned(),
+            });
+        };
+        let r = pin.write_video_gpu_dx12_shared(
+            res_nt_handle,
+            fence_nt_handle,
+            fence_wait_value,
+            width,
+            height,
+            dxgi_format,
+        );
+        match Status::from_i32(r.status) {
+            Status::Ok => Ok(()),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
+    }
+
+    /// Acquire a pooled `AVVkFrame` encode surface on the renderer's `VkDevice` (`ARCH §9.2`).
+    pub fn acquire_vulkan_encode_frame(
+        &mut self,
+    ) -> Result<std::sync::Arc<VulkanFrameLease>, FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaWriter".to_owned(),
+            });
+        };
+        let mut tok_id = 0u64;
+        let r = pin.acquire_vulkan_encode_frame(&mut tok_id);
+        match Status::from_i32(r.status) {
+            Status::Ok if tok_id != 0 => Ok(std::sync::Arc::new(VulkanFrameLease(tok_id))),
+            Status::Ok => Err(FfiError::Native {
+                status: Status::Internal,
+                message: "acquire_vulkan_encode_frame returned 0".to_owned(),
+            }),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
+    }
+
+    /// Submit a populated `AVVkFrame` encode surface to the Vulkan Video encoder.
+    pub fn submit_vulkan_encode_frame(&mut self, lease: &VulkanFrameLease) -> Result<(), FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaWriter".to_owned(),
+            });
+        };
+        let r = pin.submit_vulkan_encode_frame(lease.raw_id());
+        match Status::from_i32(r.status) {
+            Status::Ok => Ok(()),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
     }
 
     /// Encode one video frame from planar buffers (compatible with [`DecodedVideoFrame`]).

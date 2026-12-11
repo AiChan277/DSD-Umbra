@@ -9,6 +9,7 @@
 #include "rust/cxx.h"
 #include "umbra/cube_lut.hpp"
 #include "umbra/dxgi_memory.hpp"
+#include "umbra/hw_device.hpp"
 #include "umbra/media_io.hpp"
 
 namespace umbra::ffi {
@@ -36,6 +37,11 @@ struct DxgiAdapterMemoryInfo;
 struct FfiAdapterProbeTarget;
 struct FfiHardwareCodecEntry;
 struct FfiAdapterCodecReport;
+struct FfiVulkanQueueFamily;
+struct FfiSharedDeviceDesc;
+struct FfiSharedEncodeHandles;
+struct FfiVulkanFrameSnapshot;
+struct FfiGpuDecodedFrame;
 
 class MediaReaderHandle {
 public:
@@ -43,6 +49,7 @@ public:
         : reader_(std::move(reader)) {}
 
     [[nodiscard]] DecodedVideoFrame read_frame(std::int64_t timeline_frame);
+    [[nodiscard]] FfiGpuDecodedFrame read_frame_gpu(std::int64_t timeline_frame);
     [[nodiscard]] std::int32_t prefetch(std::int64_t start_timeline_frame, std::uint32_t count);
     [[nodiscard]] MediaReaderStats stats() const;
     [[nodiscard]] ProbeResult info() const;
@@ -100,6 +107,15 @@ public:
     explicit MediaWriterHandle(std::unique_ptr<umbra::media::MediaWriter> writer)
         : writer_(std::move(writer)) {}
 
+    [[nodiscard]] bool accepts_gpu_encode_surfaces() const;
+    [[nodiscard]] FfiEncodeStatus write_video_gpu_dx12_shared(std::uint64_t res_nt_handle,
+                                                               std::uint64_t fence_nt_handle,
+                                                               std::uint64_t fence_wait_value,
+                                                               std::uint32_t width,
+                                                               std::uint32_t height,
+                                                               std::uint32_t dxgi_format);
+    [[nodiscard]] FfiEncodeStatus acquire_vulkan_encode_frame(std::uint64_t& out_token_id);
+    [[nodiscard]] FfiEncodeStatus submit_vulkan_encode_frame(std::uint64_t token_id);
     [[nodiscard]] FfiEncodeStatus write_video_frame(std::uint32_t width,
                                                     std::uint32_t height,
                                                     rust::Str pixel_format,
@@ -148,10 +164,31 @@ private:
 
 MediaBackendInfo media_backend_info();
 ProbeResult probe_media(rust::Str path);
+std::uint64_t create_shared_hw_device(const FfiSharedDeviceDesc& desc,
+                                         std::int32_t& out_status,
+                                         rust::String& out_message);
+FfiSharedEncodeHandles create_d3d11_shared_encode_handles(std::uint64_t shared_device_id,
+                                                          std::uint32_t width,
+                                                          std::uint32_t height,
+                                                          std::uint8_t bit_depth);
+void release_shared_hw_device(std::uint64_t id);
+void release_dx12_frame_lease(std::uint64_t id);
+void release_vulkan_frame_token(std::uint64_t id);
+FfiVulkanFrameSnapshot vulkan_token_snapshot(std::uint64_t token_id);
+FfiVulkanFrameSnapshot vulkan_token_lock(std::uint64_t token_id);
+std::int32_t vulkan_token_unlock(std::uint64_t token_id,
+                                 std::array<std::int32_t, 4> layouts,
+                                 std::array<std::uint64_t, 4> sem_values);
+
 std::unique_ptr<MediaReaderHandle> open_media_reader_with_options(rust::Str path,
                                                                   const FfiDecodeOptions& options,
                                                                   std::int32_t& out_status,
                                                                   rust::String& out_message);
+std::unique_ptr<MediaReaderHandle> open_media_reader_shared(rust::Str path,
+                                                            const FfiDecodeOptions& options,
+                                                            std::uint64_t shared_device_id,
+                                                            std::int32_t& out_status,
+                                                            rust::String& out_message);
 std::unique_ptr<MediaReaderPoolHandle> new_media_reader_pool(std::uint32_t max_per_item,
                                                              std::uint32_t max_total_idle);
 std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
@@ -162,6 +199,10 @@ FfiAdapterCodecReport probe_adapter_codecs(const FfiAdapterProbeTarget& target);
 std::unique_ptr<MediaWriterHandle> open_media_writer(const FfiEncodeJobSpec& spec,
                                                      std::int32_t& out_status,
                                                      rust::String& out_message);
+std::unique_ptr<MediaWriterHandle> open_media_writer_shared(const FfiEncodeJobSpec& spec,
+                                                            std::uint64_t shared_device_id,
+                                                            std::int32_t& out_status,
+                                                            rust::String& out_message);
 FfiJoinSegmentsSummary remux_segments_idr_join(rust::Slice<const rust::String> segment_paths,
                                                rust::Str audio_source_path,
                                                rust::Str final_output_path,

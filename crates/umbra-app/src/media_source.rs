@@ -13,7 +13,8 @@ use umbra_core::project::{ColorScience, MediaItem, MediaKind, Project};
 use umbra_core::sequence::{resolve_sequence_files, resolve_sequence_pattern};
 use umbra_core::timeline::{Clip, Speed};
 use umbra_ffi::{
-    DecodeOptions, DecodePreference, DecodedVideoFrame, FfiError, MediaReader, Status,
+    DecodeOptions, DecodePreference, DecodedVideoFrame, FfiError, GpuDecodedVideoFrame,
+    MediaReader, SharedHwDevice, Status,
 };
 
 use crate::image_seq::{ExrChromaticities, PngPixels, SequenceFrameImage, read_image_frame};
@@ -41,6 +42,10 @@ impl std::error::Error for MediaLoadError {}
 pub enum LoadedMediaFrame {
     Video {
         decoded: Box<DecodedVideoFrame>,
+        desc: YuvFrameDesc,
+    },
+    VideoGpu {
+        decoded: Box<GpuDecodedVideoFrame>,
         desc: YuvFrameDesc,
     },
     PngRgba {
@@ -122,6 +127,27 @@ pub fn load_clip_media_frame(
     base_dir: Option<&Path>,
     prefer_hardware: bool,
 ) -> Result<LoadedMediaFrame, MediaLoadError> {
+    load_clip_media_frame_with_shared(
+        project,
+        clip,
+        media_id,
+        timeline_frame,
+        base_dir,
+        prefer_hardware,
+        None,
+    )
+}
+
+/// Decode one timeline clip frame, preferring zero-copy Path A via `shared_hw` when provided.
+pub fn load_clip_media_frame_with_shared(
+    project: &Project,
+    clip: &Clip,
+    media_id: MediaId,
+    timeline_frame: i64,
+    base_dir: Option<&Path>,
+    prefer_hardware: bool,
+    shared_hw: Option<&SharedHwDevice>,
+) -> Result<LoadedMediaFrame, MediaLoadError> {
     let item = project.media_pool.item(media_id).ok_or_else(|| {
         MediaLoadError::Failed(format!(
             "clip '{}' references missing media item {}",
@@ -147,7 +173,7 @@ pub fn load_clip_media_frame(
         return load_raster_image_frame(&resolved, item, None);
     }
 
-    load_ffmpeg_video_frame(project, item, &resolved, src_frame, prefer_hardware)
+    load_ffmpeg_video_frame(project, item, &resolved, src_frame, prefer_hardware, shared_hw)
 }
 
 fn load_sequence_frame(
@@ -296,6 +322,7 @@ fn load_ffmpeg_video_frame(
     resolved: &Path,
     src_frame: i64,
     prefer_hardware: bool,
+    shared_hw: Option<&SharedHwDevice>,
 ) -> Result<LoadedMediaFrame, MediaLoadError> {
     let opts = DecodeOptions {
         target_fps_num: project.settings.frame_rate.num,
@@ -309,10 +336,20 @@ fn load_ffmpeg_video_frame(
         force_hw_failure_after_frames: -1,
     };
     let path_str = resolved.to_string_lossy();
-    let mut reader = MediaReader::open_with_options(&path_str, opts).map_err(map_ffi_err)?;
+    let mut reader = if let (true, Some(hw)) = (prefer_hardware, shared_hw) {
+        MediaReader::open_with_shared_device(&path_str, opts, hw).map_err(map_ffi_err)?
+    } else {
+        MediaReader::open_with_options(&path_str, opts).map_err(map_ffi_err)?
+    };
 
     let total = reader.info().duration_frames;
     let clamped = if total > 0 { src_frame.clamp(0, total - 1) } else { src_frame.max(0) };
+    if prefer_hardware && shared_hw.is_some() {
+        let gpu_frame = reader.read_frame_gpu(clamped).map_err(map_ffi_err)?;
+        let desc = describe_decoded_frame(&gpu_frame.cpu_frame, &item.metadata.input_color_space)
+            .map_err(MediaLoadError::Failed)?;
+        return Ok(LoadedMediaFrame::VideoGpu { decoded: Box::new(gpu_frame), desc });
+    }
     let decoded = reader.read_frame(clamped).map_err(map_ffi_err)?;
     let desc = describe_decoded_frame(&decoded, &item.metadata.input_color_space)
         .map_err(MediaLoadError::Failed)?;
@@ -349,6 +386,24 @@ pub fn loaded_frame_to_cpu_working_rgba32f(
     match frame {
         LoadedMediaFrame::Video { decoded, desc } => {
             let planes = extract_decoded_planes(decoded).map_err(MediaLoadError::Failed)?;
+            let rgba = cpu_yuv_to_working_rgba32f(
+                desc,
+                &planes,
+                target.dst_primaries,
+                target.out_transfer,
+                target.ref_white_nits,
+            )
+            .map_err(MediaLoadError::Failed)?;
+            Ok((desc.width, desc.height, rgba))
+        }
+        LoadedMediaFrame::VideoGpu { decoded, desc } => {
+            if decoded.is_gpu_surface {
+                return Err(MediaLoadError::Failed(
+                    "GPU surface frame cannot be converted by CPU reference path".to_owned(),
+                ));
+            }
+            let planes =
+                extract_decoded_planes(&decoded.cpu_frame).map_err(MediaLoadError::Failed)?;
             let rgba = cpu_yuv_to_working_rgba32f(
                 desc,
                 &planes,

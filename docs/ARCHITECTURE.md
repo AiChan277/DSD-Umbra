@@ -467,10 +467,13 @@ instead of creating a second device.
 packet --> FFmpeg hwaccel on the renderer's device
    DX12 backend:   d3d12va  --> ID3D12Resource (NV12 / P010 / P016 / Y210 / Y410 / AYUV)
    Vulkan backend: vulkan (Vulkan Video) --> VkImage (multi-planar)
-   --> wrapped as wgpu textures through wgpu-hal (texture_from_raw), one view per plane
-       (R8Unorm / Rg8Unorm or R16Unorm / Rg16Unorm), decoder fence waited on the wgpu queue
+   --> direct texture_from_raw wrap OR GPU-VRAM copy into clean plane textures (D3D12
+       CopyTextureRegion when !ALLOW_SIMULTANEOUS_ACCESS / array slice != 0; Vulkan
+       vkCmdCopyImageToBuffer in TRANSFER_SRC_OPTIMAL -> copy_buffer_to_texture so decoder DPB
+       images on decode-only queues are never left in SHADER_READ_ONLY_OPTIMAL), decoder fence
+       or timeline semaphore synchronized on the renderer's queue, 0 CPU bytes copied
    --> yuv_to_rgb.wgsl reads the plane views --> Rgba32Float
-   --> the surface returns to the decoder pool when the fence of the frame that read it signals
+   --> the surface returns to the decoder pool via lease unlock / fence completion
 ```
 
 **Path B, upload.** Software decode (or a stream whose profile the video engine does not support):
@@ -489,9 +492,10 @@ ProRes decoder MAY be used instead when the probe finds it; both must pass the s
 
 Deliver renders into `Rgba32Float`, applies the output transform and `rgb_to_yuv.wgsl` (8/10/12-bit,
 4:2:0/4:2:2/4:4:4). The packed planes are written by the shader into a GPU buffer and copied on the
-GPU (`copy_buffer_to_texture`) into a surface of the hardware encoder's frame pool, which is
-allocated on the renderer's device (D3D12 resource, D3D11 texture opened from a D3D12 shared handle,
-or VkImage, whichever the encoder accepts on that adapter according to the probe). No read-back to
+GPU (`CopyTextureRegion` or `vkCmdCopyBufferToImage`) into a surface of the hardware encoder's frame
+pool, which is allocated on the renderer's adapter (`ID3D11Texture2D` opened on `ID3D12Device` via
+`OpenSharedHandle` + shared `ID3D12Fence` / `ID3D11Fence` for `NVENC`/`QSV`/`AMF`, or `AVVkFrame`
+`VkImage` on Vulkan, whichever the encoder accepts per the probe). No read-back to
 CPU memory on Path A. Software encoders and image sequences read back with `MAP_READ` buffers (one
 copy). EXR output reads back `Rgba32Float` (or `Rgba16Float` when the user selects half).
 

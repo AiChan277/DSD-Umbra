@@ -15,6 +15,7 @@ add_library(umbra_media_io STATIC
   media_io/src/media_io.cpp
   media_io/src/audio_reader.cpp
   media_io/src/codec_probe.cpp
+  media_io/src/hw_device.cpp
   media_io/src/media_writer.cpp
   media_io/src/proxy_writer.cpp
   media_io/src/video_reader.cpp)
@@ -22,6 +23,9 @@ target_include_directories(umbra_media_io PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/media_io/include>
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(umbra_media_io PUBLIC umbra_common)
+if(WIN32)
+  target_link_libraries(umbra_media_io PRIVATE d3d12 d3d11)
+endif()
 if(UMBRA_WITH_FFMPEG)
   find_package(FFMPEG QUIET)
   if(FFMPEG_FOUND)
