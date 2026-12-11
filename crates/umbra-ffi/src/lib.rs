@@ -218,6 +218,54 @@ mod bridge {
         notice: String,
     }
 
+    #[derive(Debug, Clone, Default)]
+    struct FfiAdapterProbeTarget {
+        vendor_id: u32,
+        device_id: u32,
+        luid: i64,
+        dxgi_adapter_index: u32,
+        name: String,
+        backend: String,
+        driver: String,
+        is_warp: bool,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiHardwareCodecEntry {
+        codec_key: String,
+        label: String,
+        codec: String,
+        profile: String,
+        bit_depth: u8,
+        chroma: String,
+        decode_supported: bool,
+        decode_backend: String,
+        decode_max_width: u32,
+        decode_max_height: u32,
+        encode_supported: bool,
+        encode_backend: String,
+        encode_max_width: u32,
+        encode_max_height: u32,
+        session_limit: u32,
+        session_limit_open_ended: bool,
+        zero_copy_surface_types: Vec<String>,
+        notes: String,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiAdapterCodecReport {
+        status: i32,
+        message: String,
+        vendor_id: u32,
+        device_id: u32,
+        luid: i64,
+        name: String,
+        backend: String,
+        driver: String,
+        is_warp: bool,
+        entries: Vec<FfiHardwareCodecEntry>,
+    }
+
     #[derive(Debug, Clone)]
     struct ColorBackendInfo {
         ocio_enabled: bool,
@@ -331,6 +379,7 @@ mod bridge {
         ) -> DecodedAudioBlock;
         fn info(self: &AudioReaderHandle) -> AudioInfo;
         fn transcode_proxy(options: &ProxyTranscodeOptions) -> ProxyTranscodeResult;
+        fn probe_adapter_codecs(target: &FfiAdapterProbeTarget) -> FfiAdapterCodecReport;
         fn open_media_writer(
             spec: &FfiEncodeJobSpec,
             out_status: &mut i32,
@@ -1248,5 +1297,105 @@ impl MediaWriter {
             Status::Ok => Ok(summary),
             status => Err(FfiError::Native { status, message: summary.message }),
         }
+    }
+}
+
+/// Parameters identifying a physical/API adapter for M2-10 hardware codec probing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdapterProbeTarget {
+    pub vendor_id: u32,
+    pub device_id: u32,
+    pub luid: i64,
+    pub dxgi_adapter_index: u32,
+    pub name: String,
+    pub backend: String,
+    pub driver: String,
+    pub is_warp: bool,
+}
+
+/// Safe 64x64 hardware decode/encode probe result for one `(codec, profile, depth, chroma)` entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HardwareCodecEntry {
+    pub codec_key: String,
+    pub label: String,
+    pub codec: String,
+    pub profile: String,
+    pub bit_depth: u8,
+    pub chroma: String,
+    pub decode_supported: bool,
+    pub decode_backend: String,
+    pub decode_max_width: u32,
+    pub decode_max_height: u32,
+    pub encode_supported: bool,
+    pub encode_backend: String,
+    pub encode_max_width: u32,
+    pub encode_max_height: u32,
+    pub session_limit: u32,
+    pub session_limit_open_ended: bool,
+    pub zero_copy_surface_types: Vec<String>,
+    pub notes: String,
+}
+
+/// Per-adapter hardware codec probe report returned by [`probe_adapter_codecs`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdapterCodecReport {
+    pub vendor_id: u32,
+    pub device_id: u32,
+    pub luid: i64,
+    pub name: String,
+    pub backend: String,
+    pub driver: String,
+    pub is_warp: bool,
+    pub entries: Vec<HardwareCodecEntry>,
+}
+
+/// Probe hardware video codecs, max sizes, session limits, and zero-copy surfaces for an adapter.
+pub fn probe_adapter_codecs(target: &AdapterProbeTarget) -> Result<AdapterCodecReport, FfiError> {
+    let ffi_target = bridge::FfiAdapterProbeTarget {
+        vendor_id: target.vendor_id,
+        device_id: target.device_id,
+        luid: target.luid,
+        dxgi_adapter_index: target.dxgi_adapter_index,
+        name: target.name.clone(),
+        backend: target.backend.clone(),
+        driver: target.driver.clone(),
+        is_warp: target.is_warp,
+    };
+    let r = bridge::probe_adapter_codecs(&ffi_target);
+    match Status::from_i32(r.status) {
+        Status::Ok => Ok(AdapterCodecReport {
+            vendor_id: r.vendor_id,
+            device_id: r.device_id,
+            luid: r.luid,
+            name: r.name,
+            backend: r.backend,
+            driver: r.driver,
+            is_warp: r.is_warp,
+            entries: r
+                .entries
+                .into_iter()
+                .map(|e| HardwareCodecEntry {
+                    codec_key: e.codec_key,
+                    label: e.label,
+                    codec: e.codec,
+                    profile: e.profile,
+                    bit_depth: e.bit_depth,
+                    chroma: e.chroma,
+                    decode_supported: e.decode_supported,
+                    decode_backend: e.decode_backend,
+                    decode_max_width: e.decode_max_width,
+                    decode_max_height: e.decode_max_height,
+                    encode_supported: e.encode_supported,
+                    encode_backend: e.encode_backend,
+                    encode_max_width: e.encode_max_width,
+                    encode_max_height: e.encode_max_height,
+                    session_limit: e.session_limit,
+                    session_limit_open_ended: e.session_limit_open_ended,
+                    zero_copy_surface_types: e.zero_copy_surface_types,
+                    notes: e.notes,
+                })
+                .collect(),
+        }),
+        status => Err(FfiError::Native { status, message: r.message }),
     }
 }

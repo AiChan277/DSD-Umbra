@@ -217,8 +217,19 @@ BackendInfo backend_info() {
     }
     void* it = nullptr;
     while (const AVCodec* c = av_codec_iterate(&it)) {
-        if (av_codec_is_encoder(c) && (c->capabilities & AV_CODEC_CAP_HARDWARE) != 0) {
-            info.hw_encoders.emplace_back(c->name);
+        if (!av_codec_is_encoder(c) || c->name == nullptr) {
+            continue;
+        }
+        const std::string_view n(c->name);
+        const bool has_hw_flag =
+            (c->capabilities & (AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_HYBRID)) != 0 ||
+            avcodec_get_hw_config(c, 0) != nullptr;
+        const bool known_hw_suffix =
+            n.ends_with("_nvenc") || n.ends_with("_qsv") || n.ends_with("_amf") ||
+            n.ends_with("_d3d12va") || n.ends_with("_mf") || n.ends_with("_vulkan") ||
+            n.ends_with("_vaapi") || n.ends_with("_videotoolbox");
+        if (has_hw_flag || known_hw_suffix) {
+            info.hw_encoders.emplace_back(n);
         }
     }
     return info;

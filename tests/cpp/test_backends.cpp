@@ -62,6 +62,18 @@ UMBRA_TEST(media_reader_and_pool_report_state) {
     auto writer = umbra::media::MediaWriter::open(wspec);
     CHECK(!writer.is_ok());
     CHECK(writer.status == umbra::Status::Unsupported);
+
+    umbra::media::AdapterProbeTarget probe_target;
+    probe_target.name = "WARP Test Adapter";
+    probe_target.is_warp = true;
+    auto probe_res = umbra::media::probe_adapter_codecs(probe_target);
+    if (!info.ffmpeg_enabled) {
+        CHECK(!probe_res.is_ok());
+        CHECK(probe_res.status == umbra::Status::Unsupported);
+    } else {
+        CHECK(probe_res.is_ok());
+        CHECK(!probe_res.value.entries.empty());
+    }
 }
 
 UMBRA_TEST(model_backend_reports_state) {

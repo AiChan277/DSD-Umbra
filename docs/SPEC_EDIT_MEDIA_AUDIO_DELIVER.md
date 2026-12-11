@@ -609,7 +609,7 @@ GPU Support Matrix, AMD AMF/VCN documentation, Intel media capability tables).
 | AV1 Main 8/10-bit | Probe (NVIDIA RTX 30+, AMD RX 6000+, Intel Gen12+) | Probe (NVIDIA RTX 40+, AMD RX 7000+, Intel Arc / Core Ultra) | decode dav1d through FFmpeg; encode SVT-AV1 |
 | VP9 Profile 0/2 | Probe (all three vendors, recent generations) | Probe (Intel only) | decode FFmpeg |
 | MPEG-2, VC-1 | Probe (D3D12VA/D3D11VA where exposed) | not offered | decode FFmpeg |
-| ProRes 422 Proxy to 4444 XQ | GPU compute (IDCT on GPU, entropy on T4); FFmpeg Vulkan compute decoder on the Vulkan backend when probed | GPU compute (DCT and quantisation on GPU, entropy on T4) | FFmpeg `prores`, `prores_ks` |
+| ProRes 422 Proxy to 4444 XQ | GPU compute (IDCT on GPU, entropy on T4); FFmpeg Vulkan compute decoder skipped under FFmpeg 9.1 due to upstream teardown deadlock on Windows Vulkan drivers | GPU compute (DCT and quantisation on GPU, entropy on T4) | FFmpeg `prores`, `prores_ks` |
 | DNxHR LB to 444, DNxHD | GPU compute (same split) | GPU compute (same split) | FFmpeg `dnxhd` |
 | JPEG 2000 (DCP/IMF, M8-21) | CPU (OpenJPEG) with GPU colour conversion | CPU (OpenJPEG) with GPU DWT as an optimisation task | same |
 | PNG, EXR, DPX, TIFF | CPU decode/encode, GPU colour | same | same |
@@ -619,7 +619,7 @@ Gates:
 
 | Gate | Check | Task |
 |---|---|---|
-| VG-HW-001 | `--info --codecs` on every machine of the vendor matrix lists the probed codecs; the JSON is recorded in the milestone report | M2-10 |
+| VG-HW-001 | `--info --codecs` on every machine of the vendor matrix lists the probed codecs; the JSON is recorded in the milestone report (`M2-10` probes `64x64` real sessions — retrying at `256x256` when a fixed-function codec's hardware `minExtent` exceeds `64x64` — per `(adapter, codec, profile, bit_depth, chroma)`, measures max resolution and concurrent session limit, reports accepted zero-copy surface types `d3d12`/`d3d11`/`cuda`/`qsv`/`vulkan`, and caches on disk keyed by `(vendor, device, backend, driver_version, ffmpeg_version)`) | M2-10 |
 | VG-HW-002 | for every probed hardware decoder: hardware planes equal software planes within 1 code value; Path A `Rgba32Float` equals Path B within 1e-6 | M2-03, M2-12 |
 | VG-HW-003 | zero-copy: `frames_copied_cpu` is 0 over 300 frames of H.264, HEVC and AV1 playback on Path A, on each vendor | M2-12 |
 | VG-HW-004 | hardware encode: 1080p `testsrc2` at the High preset has PSNR >= 45 dB against the source, decodes without errors in the software decoder, and runs >= 4x real time on discrete GPUs, >= 2x on integrated GPUs | M2-07, M2-11 |

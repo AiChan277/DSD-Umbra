@@ -84,6 +84,12 @@ struct Cli {
     /// Print versions and native backend capabilities.
     #[arg(long)]
     info: bool,
+    /// Include per-adapter hardware video codec probe matrix (`--info --codecs`).
+    #[arg(long)]
+    codecs: bool,
+    /// Emit `--info --codecs` matrix as machine-readable JSON (`VG-HW-001`).
+    #[arg(long)]
+    json: bool,
 
     /// Probe a media container/sequence via FFmpeg and print JSON (`EMAD 7`, M2-01).
     #[arg(long, value_name = "FILE")]
@@ -174,6 +180,9 @@ fn build_gpu_config(cli: &Cli) -> anyhow::Result<GpuConfig> {
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if cli.info {
+        if cli.codecs {
+            return run_info_codecs(cli.json);
+        }
         print_info();
         return Ok(ExitCode::SUCCESS);
     }
@@ -395,6 +404,71 @@ fn print_info() {
             a.supports_16bit_norm,
             budget_str,
         );
+    }
+}
+
+fn run_info_codecs(json_output: bool) -> anyhow::Result<ExitCode> {
+    match umbra_app::codec_matrix::probe_all_adapters_with_cache(None) {
+        Ok(report) => {
+            if json_output {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+            print_info();
+            println!("codec probe cache: {}", report.cache_dir);
+            for adapter in &report.adapters {
+                println!(
+                    "\nadapter [{}] \"{}\" ({}, driver=\"{}\", cache={})",
+                    adapter.adapter_index,
+                    adapter.name,
+                    adapter.backend,
+                    adapter.driver,
+                    if adapter.cached { "hit" } else { "fresh" }
+                );
+                for entry in &adapter.entries {
+                    let dec = if entry.decode_supported {
+                        format!(
+                            "{} ({}x{})",
+                            entry.decode_backend, entry.decode_max_width, entry.decode_max_height
+                        )
+                    } else {
+                        "none".to_owned()
+                    };
+                    let enc = if entry.encode_supported {
+                        format!(
+                            "{} ({}x{})",
+                            entry.encode_backend, entry.encode_max_width, entry.encode_max_height
+                        )
+                    } else {
+                        "none".to_owned()
+                    };
+                    let lim = if entry.session_limit == 0 {
+                        "0".to_owned()
+                    } else if entry.session_limit_open_ended {
+                        format!("{}+", entry.session_limit)
+                    } else {
+                        entry.session_limit.to_string()
+                    };
+                    let surfaces = if entry.zero_copy_surface_types.is_empty() {
+                        "-".to_owned()
+                    } else {
+                        entry.zero_copy_surface_types.join(",")
+                    };
+                    println!(
+                        "  - {:<34} dec={:<24} enc={:<28} sessions={:<4} surfaces=[{}] {}",
+                        entry.label, dec, enc, lim, surfaces, entry.notes
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(umbra_app::codec_matrix::CodecProbeError::Unsupported(msg)) => {
+            eprintln!("unsupported by media backend: {msg}");
+            Ok(ExitCode::from(EXIT_UNSUPPORTED))
+        }
+        Err(umbra_app::codec_matrix::CodecProbeError::Failed(msg)) => {
+            anyhow::bail!("hardware codec probe failed: {msg}")
+        }
     }
 }
 

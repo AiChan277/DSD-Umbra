@@ -492,6 +492,56 @@ rust::Vec<DxgiAdapterMemoryInfo> dxgi_enumerate_adapters() {
     return out;
 }
 
+FfiAdapterCodecReport probe_adapter_codecs(const FfiAdapterProbeTarget& target) {
+    umbra::media::AdapterProbeTarget native_target;
+    native_target.vendor_id = target.vendor_id;
+    native_target.device_id = target.device_id;
+    native_target.luid = target.luid;
+    native_target.dxgi_adapter_index = target.dxgi_adapter_index;
+    native_target.name = std::string(target.name.data(), target.name.size());
+    native_target.backend = std::string(target.backend.data(), target.backend.size());
+    native_target.driver = std::string(target.driver.data(), target.driver.size());
+    native_target.is_warp = target.is_warp;
+
+    auto r = umbra::media::probe_adapter_codecs(native_target);
+    FfiAdapterCodecReport out{};
+    out.status = static_cast<std::int32_t>(r.status);
+    out.message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return out;
+    }
+    out.vendor_id = r.value.vendor_id;
+    out.device_id = r.value.device_id;
+    out.luid = r.value.luid;
+    out.name = rust::String(r.value.name);
+    out.backend = rust::String(r.value.backend);
+    out.driver = rust::String(r.value.driver);
+    out.is_warp = r.value.is_warp;
+    for (const auto& e : r.value.entries) {
+        out.entries.push_back(FfiHardwareCodecEntry{
+            rust::String(e.codec_key),
+            rust::String(e.label),
+            rust::String(e.codec),
+            rust::String(e.profile),
+            e.bit_depth,
+            rust::String(e.chroma),
+            e.decode_supported,
+            rust::String(e.decode_backend),
+            e.decode_max_width,
+            e.decode_max_height,
+            e.encode_supported,
+            rust::String(e.encode_backend),
+            e.encode_max_width,
+            e.encode_max_height,
+            e.session_limit,
+            e.session_limit_open_ended,
+            to_rust(e.zero_copy_surface_types),
+            rust::String(e.notes),
+        });
+    }
+    return out;
+}
+
 DxgiAdapterMemoryInfo dxgi_query_adapter_memory(
     std::uint32_t vendor_id, std::uint32_t device_id, rust::Str preferred_name) {
     return to_dxgi_info(umbra::gpu_sys::query_dxgi_adapter_memory(

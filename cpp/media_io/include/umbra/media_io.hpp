@@ -24,6 +24,51 @@ struct BackendInfo {
     std::vector<std::string> hw_encoders;  // e.g. "h264_nvenc", "hevc_amf", "prores_videotoolbox"
 };
 
+struct AdapterProbeTarget {
+    std::uint32_t vendor_id = 0;
+    std::uint32_t device_id = 0;
+    std::int64_t luid = 0;
+    std::uint32_t dxgi_adapter_index = 0;
+    std::string name;
+    std::string backend;   // "Vulkan", "Dx12", etc.
+    std::string driver;
+    bool is_warp = false;
+};
+
+struct HardwareCodecEntry {
+    std::string codec_key;
+    std::string label;
+    std::string codec;
+    std::string profile;
+    std::uint8_t bit_depth = 8;
+    std::string chroma;
+    bool decode_supported = false;
+    std::string decode_backend;
+    std::uint32_t decode_max_width = 0;
+    std::uint32_t decode_max_height = 0;
+    bool encode_supported = false;
+    std::string encode_backend;
+    std::uint32_t encode_max_width = 0;
+    std::uint32_t encode_max_height = 0;
+    std::uint32_t session_limit = 0;
+    bool session_limit_open_ended = false;
+    std::vector<std::string> zero_copy_surface_types;
+    std::string notes;
+};
+
+struct AdapterCodecReport {
+    std::uint32_t adapter_index = 0;
+    std::uint32_t vendor_id = 0;
+    std::uint32_t device_id = 0;
+    std::int64_t luid = 0;
+    std::string name;
+    std::string backend;
+    std::string driver;
+    bool is_warp = false;
+    bool cached = false;
+    std::vector<HardwareCodecEntry> entries;
+};
+
 struct MediaInfo {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -197,6 +242,9 @@ private:
 };
 
 [[nodiscard]] BackendInfo backend_info();
+
+/// Probe 64x64 hardware codec sessions, limits, and zero-copy surfaces for an adapter (M2-10).
+[[nodiscard]] Result<AdapterCodecReport> probe_adapter_codecs(const AdapterProbeTarget& target);
 
 // Probe a file: container, first video and audio stream. Frame-accurate
 // duration uses the stream's nb_frames when present, otherwise duration * rate.

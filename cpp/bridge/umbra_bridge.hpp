@@ -32,6 +32,9 @@ struct Model3dBackendInfo;
 struct Rgb;
 struct DxgiMemorySegment;
 struct DxgiAdapterMemoryInfo;
+struct FfiAdapterProbeTarget;
+struct FfiHardwareCodecEntry;
+struct FfiAdapterCodecReport;
 
 class MediaReaderHandle {
 public:
@@ -154,6 +157,7 @@ std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
                                                      std::int32_t& out_status,
                                                      rust::String& out_message);
 ProxyTranscodeResult transcode_proxy(const ProxyTranscodeOptions& options);
+FfiAdapterCodecReport probe_adapter_codecs(const FfiAdapterProbeTarget& target);
 std::unique_ptr<MediaWriterHandle> open_media_writer(const FfiEncodeJobSpec& spec,
                                                      std::int32_t& out_status,
                                                      rust::String& out_message);
