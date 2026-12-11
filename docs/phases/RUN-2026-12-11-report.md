@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 07:08 +07:00 |
-| Start commit / last commit | `611a7d0` / `c8bb563` |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 07:25 +07:00 |
+| Start commit / last commit | `611a7d0` / `1c82246` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -27,9 +27,15 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M1-11 Workspace presets in the GUI - commit `c8bb563`
   - Changed: `crates/umbra-ui/src/{commands,panels,shell,workspace}.rs`, `crates/umbra-app/src/{gui,main}.rs}`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
   - What I thought: Replaced static per-frame dock lookup with `live_dock_trees` plus safe geometry observation (`PanelObservation::{pos, size}`) so `export_workspace_preset` reads live ImGui dock splits and torn-off/floating OS window rects without `unsafe` (`R-16`). Implemented `resolve_monitor_rect` / `desktop_rect_to_monitor` with missing-monitor fallback to primary, normalized theme stem inheritance (`--theme` defaults to preset's `theme` so `compact-laptop` selects `umbra-dark-compact`, eliminating per-frame disk theme reads `R-10`), `WorkspacePreset::normalize` + `load_with_user_fallback` (`I-WS-*` rejection -> default fallback), Save Workspace Preset modal (`Ctrl+Alt+S`), and Workspace -> Load Preset submenu. Verified `25/25` `umbra-ui` unit tests and `--gui-smoke --offscreen` round-trips across all four built-ins (`umbra-default`, `dual-monitor-grading`, `stage-animator`, `compact-laptop`) and across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, and WARP DX12 (`workspace_roundtrip=ok`).
-- [x] M1-12 Viewer and display transform - commit pending
+- [x] M1-12 Viewer and display transform - commit `4700536`
   - Changed: `shaders/color/viewer_blit.wgsl`, `crates/umbra-gpu/src/{graph,shader_cache}.rs`, `crates/umbra-ui/src/{lib,panels,shell,viewer}.rs`, `crates/umbra-app/src/{gui,main,render_gpu}.rs`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
   - What I thought: Kept all intermediate RenderGraph textures `Rgba32Float` (`HR-05`) and added `shaders/color/viewer_blit.wgsl` (`StorageWriteRgba8Unorm` compute pass using `textureLoad` -> `Rgba8UnormSrgb` `TextureView`, requiring neither `FLOAT32_FILTERABLE` nor CPU pixel round-trip `GV-5`) registered cleanly as an `ExternalTextureId` in Dear ImGui with pure white vertex tint so display pixels render unaltered. Added working-space + display transform switching (`UWG Lin`, `UWG/UI`, `ACEScct` to `Rec.709 2.4` / `sRGB`) via `color/csc.wgsl`, zoom (`Fit`, `100%`, `200%`, scroll wheel), pan (middle/Alt-drag), alpha checkerboard, SMPTE safe-area guides, and live scene-linear / display pixel picker. Verified GPU vs CPU `f64` parity across all 6 space combinations on `solid_grey` and `gradient_over_solid`, `30/30` naga shader validation, `26/26` `umbra-ui` tests, and `--gui-smoke --offscreen` center pixel pick (`scene=[0.180,0.180,0.180] disp=[125,125,125]`) across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, and WARP DX12.
+
+- [x] M1-13 GPU vendor matrix support - commit `1c82246`
+  - Changed: `cpp/CMakeLists.txt`, `cpp/common/{include/umbra/dxgi_memory.hpp,src/dxgi_memory.cpp}`, `tests/cpp/{CMakeLists.txt,test_dxgi_memory.cpp}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/{build.rs,src/lib.rs,tests/bridge.rs}`, `crates/umbra-gpu/src/{budget,device}.rs`, `crates/umbra-ui/src/{hardware,lib,shell,viewer}.rs`, `crates/umbra-app/{build.rs,src/{gui,hardware,main,render_gpu}.rs}`, `.github/workflows/ci.yml`, `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/STATUS.md`, `TASKS.md`.
+  - What I thought: Kept DXGI `QueryVideoMemoryInfo` and `RegisterVideoMemoryBudgetChangeNotificationEvent` inside C++20 `umbra_common` behind the `cxx` bridge (`GV-8`, zero `unsafe` in Rust), paired with `compute_adapter_budgets` in `umbra-gpu` using `u128` percentage math so WDDM integrated GPUs (`Intel(R) Graphics`, 17.92 GiB shared) automatically use the 50% shared cap / 30% graph pool / `proxies >1080p ON` policy while discrete GPUs (`RTX 5060`, 6.96 GiB local) use the 50% VRAM graph pool (`ARCH 9.3`). Exported `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance` via `crates/umbra-app/build.rs` (`/EXPORT:...,DATA`), extended `--info` with full limits and live DXGI budgets, added tabbed `Preferences > Hardware` live GPU switching and dismissible Viewer device-loss notices (`GV-9`), implemented full GUI + headless recovery (`--debug-lose-device-after 30`) reusing the `winit` OS window cleanly, and added the CI WARP GPU job.
+- [x] M1 Verification Gate (`docs/phases/M1-report.md` + `dist\latest\`)
+  - Verified all 8 Gate commands (`.\tools\ci.ps1` `ALL GATES PASSED`, `pool_reuses_textures` + `gpu_matches_cpu_reference`, `gradient_over_solid` `max_diff=0 mean=0.0`, visible `--gui-smoke` `p95=3.956ms` & `dual-monitor-grading` `p95=3.993ms`, `check_gates` 0 violations, `dumpbin` exports, `--info`) and the full NVIDIA/Intel/WARP vendor matrix (`docs/phases/M1-report.md`); AMD row marked "pending hardware".
 
 ## 2. What failed
 
@@ -54,13 +60,15 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 * M1-10: Unified `UiShellState::dispatch_command`, `CommandSpec` availability table (`Active` / `DisabledUntil`), context-aware `Keymap`, `<data>/keymap.toml` `KeymapOverlay`, `--keymap` / `--keymap-overlay` CLI flags, Command Palette (`Ctrl+Shift+P`), Preferences, Keyboard Customisation dialog with visual ANSI keyboard and conflict warnings, plus `Shift+6 -> Color` check in `--gui-smoke`
 * M1-11: Bidirectional `WorkspacePreset` ImGui dock/viewport translation (`live_dock_trees`, `export_workspace_preset`, `WorkspacePreset::normalize`), Save Workspace dialog (`window.save_workspace`, `<data>/workspaces/`), Load Preset submenu (four built-ins + user presets), `MonitorBounds` primary fallback, and `VG-UI-003` round-trip check in `--gui-smoke`
 * M1-12: `shaders/color/viewer_blit.wgsl`, `ViewerGpuSession`, shared `umbra-ui::viewer` widget (zoom Fit/100%/200%/wheel, pan, alpha checkerboard, safe areas, `UWG Lin`/`UWG/UI`/`ACEScct` -> `Rec.709 2.4`/`sRGB`, live scene-linear + display pixel picker) and `solid_grey` center pixel parity check in `--gui-smoke` & unit tests
+* M1-13: Native Windows DXGI `QueryVideoMemoryInfo` + `RegisterVideoMemoryBudgetChangeNotificationEvent` (`cpp/common`, `umbra-ffi`), `NvOptimusEnablement` & `AmdPowerXpressRequestHighPerformance` `/EXPORT` (`umbra-app/build.rs`), full adapter/limits/budget `--info`, `Preferences > Hardware` live GPU switching, device-loss recovery + Viewer notice (`--debug-lose-device-after <N>`), and CI WARP job (`.github/workflows/ci.yml`)
+* M1 milestone verification report (`docs/phases/M1-report.md`) and staged release build in `D:\Project\DSD-Umbra\dist\latest\` (`BUILD-INFO.txt`, `umbra-app.exe`, `shaders/`, `assets/`)
 
 ## 4. Where the build is
 
 | Artefact | Path | How to run |
 |---|---|---|
-| Release app (latest) | `D:\Project\DSD-Umbra\dist\latest\umbra-app.exe` | Not yet staged (staged at M1 milestone gate) |
-| Build info | `D:\Project\DSD-Umbra\dist\latest\BUILD-INFO.txt` | Created at M1 milestone gate |
+| Release app (latest) | `D:\Project\DSD-Umbra\dist\latest\umbra-app.exe` | `dist\latest\umbra-app.exe` (or `--info`) |
+| Build info | `D:\Project\DSD-Umbra\dist\latest\BUILD-INFO.txt` | Text summary of staged M1 release build |
 | Debug build | `D:\Project\DSD-Umbra\target\debug\umbra-app.exe` | `target\debug\umbra-app.exe --info` |
 | Installer / portable zip (after M7-18) | `D:\Project\DSD-Umbra\dist\installer\` | Pending M7-18 |
 | Milestone reports | `D:\Project\DSD-Umbra\docs\phases\` | `RUN-2026-12-11-report.md` |
@@ -76,8 +84,8 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
-| `M1` | 12 / 13 | Pending M1-13 | M1-07, M1-09..M1-12: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
-| M2 | 0 / 14 | Not started | - |
+| `M1` | 13 / 13 | Pass on local matrix (AMD pending hardware) | M1-07, M1-09..M1-13: NVIDIA ok (DX12/Vulkan), Intel ok (DX12/Vulkan), AMD pending hardware, WARP ok (DX12) |
+| M2 | 0 / 14 | In progress next | - |
 | M3 | 0 / 16 | Not started | - |
 | M4 | 0 / 14 | Not started | - |
 | M5 | 0 / 9 | Not started | - |
@@ -88,4 +96,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M1-13 GPU vendor matrix support and M1 Verification Gate
+* M2-01 FFmpeg backend and probe (`vcpkg`, `windows-full`) through M2-14
