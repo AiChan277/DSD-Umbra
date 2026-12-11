@@ -16,7 +16,17 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEXT_EXT = {".rs", ".toml", ".md", ".wgsl", ".hpp", ".cpp", ".cc", ".h", ".txt", ".json",
             ".yml", ".yaml", ".ps1", ".py", ".cmake", ".html", ".svg", ".css"}
-SKIP_DIRS = {"target", "build", ".git", "_external", "node_modules", "__pycache__"}
+SKIP_DIRS = {
+    "target",
+    "build",
+    "dist",
+    "vcpkg_installed",
+    ".git",
+    "_external",
+    "_upstream",
+    "node_modules",
+    "__pycache__",
+}
 
 # Emoji / pictograph ranges (Unicode 15): symbols & pictographs, transport, supplemental,
 # dingbats, misc symbols, regional indicators, variation selector 16, ZWJ sequences.
