@@ -325,6 +325,29 @@ std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
     return std::make_unique<AudioReaderHandle>(std::move(r.value));
 }
 
+ProxyTranscodeResult transcode_proxy(const ProxyTranscodeOptions& options) {
+    umbra::media::ProxyTranscodeOptions opts;
+    opts.source_path = std::string(options.source_path.data(), options.source_path.size());
+    opts.output_path = std::string(options.output_path.data(), options.output_path.size());
+    opts.codec = (options.codec == 1) ? umbra::media::ProxyCodec::H264Hw
+                                      : umbra::media::ProxyCodec::ProResProxy;
+    opts.target_width = options.target_width;
+    opts.target_height = options.target_height;
+    opts.allow_sw_fallback = options.allow_sw_fallback;
+
+    auto r = umbra::media::transcode_proxy(opts);
+    return ProxyTranscodeResult{static_cast<std::int32_t>(r.status),
+                                rust::String(r.message),
+                                r.value.width,
+                                r.value.height,
+                                r.value.frames_encoded,
+                                rust::String(r.value.codec),
+                                rust::String(r.value.profile),
+                                rust::String(r.value.pixel_format),
+                                r.value.used_hardware,
+                                rust::String(r.value.notice)};
+}
+
 ColorBackendInfo color_backend_info() {
     const auto r = umbra::color::ocio_load("builtin://umbra-studio-v1");
     return ColorBackendInfo{r.value.enabled, rust::String(r.value.version), rust::String(r.message)};

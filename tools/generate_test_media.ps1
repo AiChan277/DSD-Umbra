@@ -215,4 +215,20 @@ if ($Force -or -not (Test-Path $bt2020Out)) {
     )
 }
 
+$smoothProxySrc = Join-Path $OutDir 'proxy_smooth_hd.mov'
+if ($Force -or -not (Test-Path $smoothProxySrc)) {
+    $geqFilter = "format=yuv422p,geq=lum='128+80*sin((X+N*12)/80)*cos(Y/70)':cb='128+45*cos((X-N*8)/90)':cr='128+45*sin((Y+N*10)/85)',$colorSetparams"
+    Invoke-Ffmpeg @(
+        '-f', 'lavfi', '-i', 'color=c=gray:size=1280x720:rate=24:duration=1',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1',
+        '-vf', $geqFilter,
+        '-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le',
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+        '-movflags', '+write_colr',
+        '-timecode', '01:02:03:04',
+        '-c:a', 'pcm_s24le', '-ac', '2', '-ar', '48000',
+        $smoothProxySrc
+    )
+}
+
 Write-Output "Generated M2 test media cleanly into $OutDir"

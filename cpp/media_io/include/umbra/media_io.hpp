@@ -236,4 +236,33 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+enum class ProxyCodec : std::uint8_t {
+    ProResProxy = 0,
+    H264Hw = 1,
+};
+
+struct ProxyTranscodeOptions {
+    std::string source_path;
+    std::string output_path;
+    ProxyCodec codec = ProxyCodec::ProResProxy;
+    std::uint32_t target_width = 0;
+    std::uint32_t target_height = 0;
+    bool allow_sw_fallback = true;
+};
+
+struct ProxyTranscodeResult {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::int64_t frames_encoded = 0;
+    std::string codec;
+    std::string profile;
+    std::string pixel_format;
+    bool used_hardware = false;
+    std::string notice;
+};
+
+/// Transcode `options.source_path` atomically into `options.output_path` as a `.mov` proxy
+/// (`prores_proxy_half` default, `EMAD` §8, M2-06).
+[[nodiscard]] Result<ProxyTranscodeResult> transcode_proxy(const ProxyTranscodeOptions& options);
+
 }  // namespace umbra::media

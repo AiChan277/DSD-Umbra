@@ -37,6 +37,28 @@ pub enum OutputSpace {
     },
 }
 
+/// Controls whether playback decodes generated proxies instead of camera originals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ProxyMode {
+    /// Always decode camera/original media paths (`Playback > Prefer Camera Originals`).
+    #[default]
+    Off,
+    /// Decode generated proxies when available for playback (`Playback > Use Proxy Media`).
+    PreferProxies,
+}
+
+/// Content fingerprint used to keep proxies, thumbnails, waveforms, and relinking valid
+/// even after originals are moved across folders (`SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §2.3, §8).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MediaFingerprint {
+    /// Total byte size (or summed byte size across sequence frames).
+    pub byte_len: u64,
+    /// File modification timestamp in nanoseconds since the Unix epoch (advisory).
+    pub modified_unix_ns: Option<i128>,
+    /// Lowercase hex SHA-256 of `(byte_len, first <= 1 MiB, last <= 1 MiB)`.
+    pub sha256: String,
+}
+
 /// Project-wide settings. Values are normative defaults from
 /// `SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §2.2.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,6 +74,12 @@ pub struct ProjectSettings {
     pub ocio_config: String,
     /// Proxy generation preset name (`assets/proxies.toml`).
     pub proxy_preset: String,
+    /// Active playback proxy selection mode (`M2-06`).
+    #[serde(default)]
+    pub proxy_mode: ProxyMode,
+    /// Optional explicit project cache directory root (`M2-06`).
+    #[serde(default)]
+    pub cache_root: Option<String>,
 }
 
 impl Default for ProjectSettings {
@@ -66,6 +94,8 @@ impl Default for ProjectSettings {
             output_space: OutputSpace::Rec709Gamma24,
             ocio_config: "builtin://umbra-studio-v1".to_owned(),
             proxy_preset: "prores_proxy_half".to_owned(),
+            proxy_mode: ProxyMode::Off,
+            cache_root: None,
         }
     }
 }
@@ -117,6 +147,9 @@ pub struct MediaItem {
     pub proxy_path: Option<String>,
     /// Path to the waveform cache (`.peak`), if any.
     pub waveform_cache: Option<String>,
+    /// Content fingerprint for moved-media relink and proxy lookup (`M2-06`).
+    #[serde(default)]
+    pub fingerprint: Option<MediaFingerprint>,
     pub bin: BinId,
 }
 

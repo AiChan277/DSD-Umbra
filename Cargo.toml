@@ -73,7 +73,7 @@ ulid = { version = "3.0.0", features = ["serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
 anyhow = "1.0.105"
 pollster = "1.0.3"
-# sha2 = "0.10"
+sha2 = "0.10"
 
 # GPU (M1)
 wgpu = "30"

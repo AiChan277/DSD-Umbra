@@ -611,17 +611,37 @@ Gates:
 
 ## 8. Proxies and caches
 
-* **Proxies** (M2-06): generated on T6 to `<cache>/proxies/<fingerprint>.mov` with the project's proxy
-  preset (default ProRes 422 Proxy at half resolution, or H.264 hardware 1/4). Proxy mode
-  (Playback > Use Proxy Media) swaps decode sources; renders use originals unless the job says
-  otherwise. Proxies are keyed by the media fingerprint (SHA-256 via `sha2`), so moved originals keep
-  their proxies.
-* **Render cache** (Smart cache): caches frames of clips with expensive effects, Stage clips and
-  grades as `Rgba16Float` in RAM and optionally on disk (`<cache>/render/`, EXR half DWAA), keyed by
-  the content hash of everything that affects the pixels (ARCHITECTURE 6.6). Timeline ruler shows red
-  (not cached) and blue (cached) bars as in Resolve.
-* **Thumbnails and waveforms**: generated lazily on T6, stored in `<cache>/thumbs/` and
-  `<cache>/waveforms/`.
+* **Fingerprint (`sha2`, M2-06)**: `umbra-core::project::MediaFingerprint` stores
+  `{ byte_len, modified_unix_ns, sha256 }` where `sha256` is the lowercase hex SHA-256 over
+  `byte_len` (little-endian `u64`), the first `min(len, 1 MiB)`, and the last `min(len, 1 MiB)`
+  bytes (or for `%0Nd` image sequences: item count, frame byte count, and first/last frame header
+  chunks). Because `sha256` omits directory path and mtime, moved or copied originals retain their
+  content fingerprint for proxy lookup and offline relinking (`§3.2`).
+* **Proxies (M2-06)**: generated asynchronously on **T6** into
+  `<cache>/proxies/<fingerprint_sha256>.mov` via atomic temporary write + rename (`umbra::media::transcode_proxy`),
+  using presets from `assets/proxies.toml`:
+  * `prores_proxy_half` (default): `prores_ks` profile `0` (`apco`), `yuv422p10le`, `0.5` scale
+    (rounded down to even `>= 2`), `SWS_AREA` box downscale so proxy frame `N` matches original frame
+    `N` downscaled within `8`-bit tolerance `2` (`M2-06`), preserving container colour tags, start
+    timecode, and `pcm_s24le` audio when present.
+  * `h264_hw_quarter`: hardware H.264 (`nvenc`/`qsv`/`amf`/`mf`, or OpenH264 software twin when
+    permitted) at `0.25` scale (`yuv420p`, even `>= 2`).
+* **Proxy mode switch (`ProxyMode`)**: `Playback > Use Proxy Media` (`ProxyMode::PreferProxies` vs
+  `PreferOriginals`) swaps playback decode sources cleanly when `<cache>/proxies/<sha256>.mov` or
+  `item.proxy_path` exists on disk; Deliver renders always resolve the original media path unless the
+  render job explicitly opts into `use_proxies`.
+* **Render cache (`RenderCacheKey`, ARCH 6.6)**: `umbra-core::cache::RenderCacheKey` computes a
+  deterministic SHA-256 hash over immutable snapshots of all pixel-affecting inputs (timeline
+  dimensions, pixel aspect, frame rate, colour science, output space, OCIO config, playback proxy
+  scale, source `MediaFingerprint` + source frame + input colour override, `ClipTransform`,
+  opacity, composite mode, retime mode, evaluated effects, colour `Grade` graphs, and LUT file
+  hashes), with bounded in-memory `MemoryRenderCache` LRU eviction (`Rgba16Float` / disk `<cache>/render/`
+  EXR DWAA follows in `M2-08`/`M2-14`). Timeline ruler shows red (not cached) and blue (cached)
+  bars as in Resolve.
+* **Thumbnails and waveforms (M2-06)**: generated lazily on T6 into
+  `<cache>/thumbs/<sha256>_f<frame>_<w>x<h>.uthumb` (magic `UTHUMB01`, RGBA8) and
+  `<cache>/waveforms/<sha256>_b<block>.peak` (magic `UPEAK01`, per-channel `(min, max)` `f32` peak
+  pairs) with directory byte-budget pruning.
 
 ---
 

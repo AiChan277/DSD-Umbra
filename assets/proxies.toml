@@ -1,0 +1,17 @@
+# DSD Umbra built-in proxy generation presets (`SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §8).
+
+[presets.prores_proxy_half]
+label = "ProRes 422 Proxy (Half Resolution)"
+codec = "prores_proxy"
+profile = "apco"
+scale = 0.5
+container = "mov"
+pixel_format = "yuv422p10le"
+
+[presets.h264_hw_quarter]
+label = "H.264 Hardware (Quarter Resolution)"
+codec = "h264_hw"
+profile = "high"
+scale = 0.25
+container = "mov"
+pixel_format = "yuv420p"

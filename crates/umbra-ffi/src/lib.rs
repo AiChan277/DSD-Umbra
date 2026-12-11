@@ -131,6 +131,30 @@ mod bridge {
         planar_data: Vec<f32>,
     }
 
+    #[derive(Debug, Clone, Default)]
+    struct ProxyTranscodeOptions {
+        source_path: String,
+        output_path: String,
+        codec: u8,
+        target_width: u32,
+        target_height: u32,
+        allow_sw_fallback: bool,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct ProxyTranscodeResult {
+        status: i32,
+        message: String,
+        width: u32,
+        height: u32,
+        frames_encoded: i64,
+        codec: String,
+        profile: String,
+        pixel_format: String,
+        used_hardware: bool,
+        notice: String,
+    }
+
     #[derive(Debug, Clone)]
     struct ColorBackendInfo {
         ocio_enabled: bool,
@@ -242,6 +266,7 @@ mod bridge {
             num_frames: u32,
         ) -> DecodedAudioBlock;
         fn info(self: &AudioReaderHandle) -> AudioInfo;
+        fn transcode_proxy(options: &ProxyTranscodeOptions) -> ProxyTranscodeResult;
         fn color_backend_info() -> ColorBackendInfo;
         fn model3d_backend_info() -> Model3dBackendInfo;
         fn parse_cube_lut(text: &str) -> Result<UniquePtr<CubeLutHandle>>;
@@ -273,7 +298,7 @@ mod bridge {
 pub use bridge::{
     AudioInfo, ColorBackendInfo, DecodedAudioBlock, DecodedVideoFrame, DxgiAdapterMemoryInfo,
     DxgiMemorySegment, FramePlane, MediaBackendInfo, MediaPoolStats, MediaReaderStats,
-    Model3dBackendInfo, ProbeResult, Rgb,
+    Model3dBackendInfo, ProbeResult, ProxyTranscodeOptions, ProxyTranscodeResult, Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -850,5 +875,38 @@ impl AudioReader {
     #[must_use]
     pub fn info(&self) -> AudioInfo {
         self.0.as_ref().map_or_else(AudioInfo::default, bridge::AudioReaderHandle::info)
+    }
+}
+
+/// Proxy encoder selection (`SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §8, M2-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ProxyCodec {
+    #[default]
+    ProResProxy = 0,
+    H264Hw = 1,
+}
+
+/// Transcode `source_path` to a `.mov` proxy cleanly on the calling thread (normally T6).
+pub fn transcode_proxy(
+    source_path: &str,
+    output_path: &str,
+    codec: ProxyCodec,
+    target_width: u32,
+    target_height: u32,
+    allow_sw_fallback: bool,
+) -> Result<ProxyTranscodeResult, FfiError> {
+    let opts = ProxyTranscodeOptions {
+        source_path: source_path.to_owned(),
+        output_path: output_path.to_owned(),
+        codec: codec as u8,
+        target_width,
+        target_height,
+        allow_sw_fallback,
+    };
+    let res = bridge::transcode_proxy(&opts);
+    match Status::from_i32(res.status) {
+        Status::Ok => Ok(res),
+        status => Err(FfiError::Native { status, message: res.message }),
     }
 }

@@ -46,6 +46,16 @@ UMBRA_TEST(media_reader_and_pool_report_state) {
     } else {
         CHECK(areader.status == umbra::Status::IoError);
     }
+    umbra::media::ProxyTranscodeOptions popts;
+    popts.source_path = "this-file-does-not-exist.mov";
+    popts.output_path = "this-out-proxy.mov";
+    auto ptx = umbra::media::transcode_proxy(popts);
+    CHECK(!ptx.is_ok());
+    if (!info.ffmpeg_enabled) {
+        CHECK(ptx.status == umbra::Status::Unsupported);
+    } else {
+        CHECK(ptx.status == umbra::Status::IoError);
+    }
 }
 
 UMBRA_TEST(model_backend_reports_state) {

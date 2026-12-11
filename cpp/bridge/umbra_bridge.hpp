@@ -22,6 +22,8 @@ struct MediaReaderStats;
 struct MediaPoolStats;
 struct AudioInfo;
 struct DecodedAudioBlock;
+struct ProxyTranscodeOptions;
+struct ProxyTranscodeResult;
 struct ColorBackendInfo;
 struct Model3dBackendInfo;
 struct Rgb;
@@ -126,6 +128,7 @@ std::unique_ptr<MediaReaderPoolHandle> new_media_reader_pool(std::uint32_t max_p
 std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
                                                      std::int32_t& out_status,
                                                      rust::String& out_message);
+ProxyTranscodeResult transcode_proxy(const ProxyTranscodeOptions& options);
 ColorBackendInfo color_backend_info();
 Model3dBackendInfo model3d_backend_info();
 // Throws (-> Rust Err) on malformed LUT text.

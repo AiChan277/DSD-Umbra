@@ -12,7 +12,9 @@
 //! * [`color_graph`] — the Color page node graph data model (evaluated by `umbra-color`).
 //! * [`command`] — undoable command stack.
 //! * [`io`] — `.umbra` project file read/write.
+//! * [`cache`] — media fingerprints (`sha2`), proxy paths/relinking, thumb/waveform caches, and render cache keys.
 
+pub mod cache;
 pub mod color_graph;
 pub mod command;
 pub mod error;
