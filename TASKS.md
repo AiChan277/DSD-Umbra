@@ -6,7 +6,7 @@
 | Version | 1.1 |
 | Date | 2026-12-11 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Rules | `AGENTS.md` (R-01 to R-19). A box is checked only when the task's acceptance check and `.\tools\ci.ps1` pass. |
+| Rules | `AGENTS.md` (R-01 to R-20). A box is checked only when the task's acceptance check and `.\tools\ci.ps1` pass. |
 
 Conventions:
 

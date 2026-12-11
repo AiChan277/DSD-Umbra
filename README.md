@@ -152,30 +152,44 @@ zero-copy paths, error model, performance targets, hard rules HR-01 to HR-15).
 
 ## Project status
 
-Milestones M1 to M9 are defined in [`TASKS.md`](TASKS.md), each with a Verification Gate. Current
-state and every stubbed entry point: [`docs/STATUS.md`](docs/STATUS.md).
+Milestones M1 to M9 are defined in [`TASKS.md`](TASKS.md), each with a Verification Gate. Progress,
+open stubs and missing test hardware are tracked in one place only:
+[`docs/STATUS.md`](docs/STATUS.md).
 
-| Milestone | Scope | State |
-|---|---|---|
-| M1 | Workspace, native build, core model, shaders, CPU reference, GUI shell | In progress (M1-01 to M1-06 done) |
-| M2 | Media I/O: hardware-first decode and encode, zero-copy interop, GPU ProRes/DNxHR, memory budgets, EXR/PNG | Planned |
-| M3 | Media and Edit pages, playback, A/V sync | Planned |
-| M4 | Color page: colour management, node graph, primaries, LUTs, scopes | Planned |
-| M5 | Color page: secondaries, tracking, gallery, grade management | Planned |
-| M6 | Stage page: multiplane, shadow optics, atmosphere, keying | Planned |
-| M7 | Rigging, flattened 3D, Audio page, Deliver, hot reload, scripting | Planned |
-| M8 | Studio parity: classical Resolve Studio features (HDR, NR, Resolve FX, DCTL, immersive audio, IMF/DCP) | Planned |
-| M9 | Studio parity: Neural Engine features (Magic Mask, Depth Map, Super Scale, transcription, Voice Isolation) | Planned |
+| Milestone | Scope |
+|---|---|
+| M1 | Workspace, native build, core model, shaders, CPU reference, GUI shell |
+| M2 | Media I/O: hardware-first decode and encode, zero-copy interop, GPU ProRes/DNxHR, memory budgets, EXR/PNG |
+| M3 | Media and Edit pages, playback, A/V sync |
+| M4 | Color page: colour management, node graph, primaries, LUTs, scopes |
+| M5 | Color page: secondaries, tracking, gallery, grade management |
+| M6 | Stage page: multiplane, shadow optics, atmosphere, keying |
+| M7 | Rigging, flattened 3D, Audio page, Deliver, hot reload, scripting |
+| M8 | Studio parity: classical Resolve Studio features (HDR, NR, Resolve FX, DCTL, immersive audio, IMF/DCP) |
+| M9 | Studio parity: Neural Engine features (Magic Mask, Depth Map, Super Scale, transcription, Voice Isolation) |
 
 ## Getting started
 
-### Prerequisites (Windows)
+### Prerequisites and setup (Windows 11 x64)
 
-* Rust via rustup (the pinned toolchain 1.100.0 installs automatically from `rust-toolchain.toml`).
-* Visual Studio 2022 Build Tools with "Desktop development with C++" (MSVC 14.44 or newer).
-* CMake 3.28 or newer and Ninja.
-* Python 3.11 or newer (gate scripts).
-* Optional for media, OCIO and 3D backends: vcpkg with `VCPKG_ROOT` set (`windows-full` preset).
+This is the only setup guide; other documents link here.
+
+1. **Git**: `git clone https://github.com/AiChan277/DSD-Umbra.git`.
+2. **Rust** via rustup; the pinned toolchain in `rust-toolchain.toml` (1.100.0 with `rustfmt` and
+   `clippy`) installs itself on the first `cargo` call.
+3. **Visual Studio 2022 Build Tools** with "Desktop development with C++" (MSVC v143, Windows 11 SDK).
+4. **CMake 3.28 or newer** and Ninja (bundled with Visual Studio).
+5. **Python 3.12 or newer** for `tools/check_gates.py`; `pip install pymupdf` only for
+   `tools/render_reference_pages.py`. Run scripts with `python -I`.
+6. **vcpkg** for the full native build (M2 on): clone `https://github.com/microsoft/vcpkg`, run
+   `bootstrap-vcpkg.bat`, set `VCPKG_ROOT`; the `windows-full` preset uses `vcpkg.json`. FFmpeg is
+   built with LGPL features only (ADR-0005) plus the hardware features of ADR-0007.
+7. **GPU drivers**: current NVIDIA, Intel and AMD drivers; optional LunarG Vulkan SDK for validation
+   layers.
+8. **Reference documents**: `.\tools\fetch_references.ps1` downloads the Resolve manuals into the
+   gitignored `docs/reference/_external/` and checks SHA-256 against `docs/reference/MANIFEST.toml`.
+9. **First run**: `.\tools\ci.ps1` in Windows PowerShell prints `ALL GATES PASSED`; `-Full` adds the
+   vcpkg backends.
 
 ### Build and run
 
@@ -192,11 +206,9 @@ CLI exit codes: `0` success, `1` error, `2` usage, `3` not supported yet (the me
 
 ## Testing and verification
 
-`tools/ci.ps1` runs the gates in order: G0 static checks (no emoji, task-tagged to-do markers,
-STATUS coverage), G1 `cargo fmt --check`, G2 `cargo clippy -D warnings`, G3 `cargo test --workspace`,
-G4 naga validation of every WGSL file, G5 headless render test, G6 to G8 native CMake build and CTest;
-`-Full` adds the FFmpeg/OCIO/Assimp/ozz builds. Rendering is checked against golden images and against
-a CPU reference renderer; tolerances are in ARCHITECTURE section 11.3.
+`tools/ci.ps1` runs gates G0 to G8 (`-Full` adds G9 to G12); the list and what each checks is in
+AGENTS.md R-03, tolerances in ARCHITECTURE 11.3. Rendering is checked against golden images and a
+CPU reference renderer.
 
 ## Repository layout
 
@@ -234,6 +246,8 @@ docs/            architecture, page specs, ADRs, status, references, UI tokens, 
 | [`docs/adr/`](docs/adr) | Architecture decision records 0001 to 0008 |
 | [`TASKS.md`](TASKS.md) | Milestones M1 to M9 with verification gates |
 | [`AGENTS.md`](AGENTS.md) | Notice to AI systems and rules for the implementation agent |
+| [`docs/README.md`](docs/README.md) | Document map: which document owns which topic |
+| [`docs/showcase/`](docs/showcase) | Feature showcase PDF (informative) |
 
 ## Contributing
 
@@ -245,7 +259,7 @@ from a typical GitHub repository:
 2. **Wait for written approval.** Unapproved pull requests may be closed without review.
 3. Once approved, you may modify a private working copy only to prepare that contribution, and
    submit it to this repository. You may not publish the modified copy anywhere else.
-4. Follow [`AGENTS.md`](AGENTS.md) rules R-01 to R-19 and run `tools\ci.ps1`.
+4. Follow [`AGENTS.md`](AGENTS.md) rules R-01 to R-20 and run `tools\ci.ps1`.
 
 By submitting a contribution you agree to the contribution terms in [`LICENSE`](LICENSE) §5.
 

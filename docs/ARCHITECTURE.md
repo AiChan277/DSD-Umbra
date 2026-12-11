@@ -6,7 +6,7 @@
 | Version | 1.0 |
 | Date | 2026-12-10 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Status | Normative. Skeleton implemented (TASKS.md M1-01 to M1-06); everything else is a build contract |
+| Status | Normative build contract; implementation progress is tracked only in `docs/STATUS.md` |
 | Companion specs | `SPEC_COLOR_PAGE.md` (UMBRA-SPEC-COLOR), `SPEC_STAGE_PAGE.md` (UMBRA-SPEC-STAGE), `SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` (UMBRA-SPEC-EMAD) |
 | Licence | DSD Umbra Source-Available, No-Derivatives, No-AI License v1.0 |
 
@@ -661,26 +661,31 @@ NVMe SSD. All figures are targets to be validated in the milestone that introduc
 
 ## 15. Platform matrix
 
-| Platform | GPU backend | Hardware decode | Status |
+| Platform | GPU backend | Hardware video API | Status |
 |---|---|---|---|
-| Windows 10 22H2 / 11 x64 | DX12 (default), Vulkan | D3D12VA, D3D11VA (all vendors); NVDEC (NVIDIA), QSV (Intel) | primary, CI |
-| Linux x64 (Ubuntu 24.04+) | Vulkan | VAAPI, NVDEC | secondary (builds in M2) |
+| Windows 10 22H2 / 11 x64 | DX12 (default), Vulkan | D3D12 video (`d3d12va`), Vulkan Video; vendor encoders through FFmpeg (ADR-0007) | primary, CI |
+| Linux x64 (Ubuntu 24.04+) | Vulkan | Vulkan Video, VAAPI | secondary (builds in M2) |
 | macOS 14+ arm64 | Metal | VideoToolbox | tertiary (builds in M4) |
+
+Which codec runs on which vendor and generation is defined only in EMAD 7.6 (codec matrix and gates
+VG-HW-001 to VG-HW-006); support is probed at runtime, never derived from GPU names.
 
 ### 15.1 GPU vendor matrix (Windows)
 
-| Vendor | Minimum class (targets) | Decode path (in order) | Hardware encode (FFmpeg encoder) | Test machine |
-|---|---|---|---|---|
-| NVIDIA | GeForce GTX 10 series (Pascal) and newer, including laptop GPUs | D3D12VA, D3D11VA, NVDEC | NVENC: `h264_nvenc`, `hevc_nvenc`, `av1_nvenc` (AV1 on RTX 40 and newer) | developer laptop: GeForce RTX 5060 Laptop GPU (Blackwell) |
-| AMD | Radeon RX 5000 (RDNA 1) and newer; Radeon 680M/780M integrated | D3D12VA, D3D11VA | AMF: `h264_amf`, `hevc_amf`, `av1_amf` (AV1 on RX 7000 and newer) | **no local machine yet**: an RDNA 2 or newer GPU is required before a milestone with GPU work can be closed |
-| Intel | Iris Xe (Gen12) integrated, Arc discrete, Core Ultra integrated | D3D12VA, D3D11VA, QSV | QSV (oneVPL): `h264_qsv`, `hevc_qsv`, `av1_qsv` (AV1 on Arc and Core Ultra) | developer laptop: Intel integrated GPU (select with `--gpu-adapter intel`) |
-| Microsoft WARP | software DX12 rasteriser | software decode | software encoders only | GitHub Actions runners (no GPU) |
+| Vendor | Minimum class (targets) | Test machine |
+|---|---|---|
+| NVIDIA | GeForce GTX 10 series (Pascal) and newer, including laptop GPUs | developer laptop: GeForce RTX 5060 Laptop GPU (Blackwell) |
+| AMD | Radeon RX 5000 (RDNA 1) and newer; Radeon 680M/780M integrated | **no local machine yet**: an RDNA 2 or newer GPU is required before a milestone with GPU work can be closed (R-15) |
+| Intel | Iris Xe (Gen12) integrated, Arc discrete, Core Ultra integrated | developer laptop: Intel integrated GPU (`--gpu-adapter intel`) |
+| Microsoft WARP | software DX12 rasteriser | GitHub Actions runners (no GPU) |
 
-Any vendor: Media Foundation encoders (`h264_mf`, `hevc_mf`) use whichever hardware encoder the
-driver exposes; software fallbacks are OpenH264 and SVT-AV1 (ADR-0005). Encoder and decoder
-availability is **probed at runtime** (open a 64x64 test session per codec at startup on T6, cache the
-result per adapter and driver version); generation lists above are guidance only and never hard-coded.
-ProRes (`prores_ks`) and DNxHR (`dnxhd`) are CPU encoders and identical on every vendor.
+Test protocol for every task that touches the GPU (row V of each gate in TASKS.md):
+
+1. `cargo test` on the default adapter.
+2. Repeat with `--gpu-adapter nvidia`, `--gpu-adapter intel` and `--gpu-adapter amd` (when available),
+   each with `--gpu-backend dx12` and `--gpu-backend vulkan`.
+3. CI repeats the GPU tests on WARP (`--gpu-adapter warp`).
+4. The milestone report records adapter name, driver version and result per row.
 
 Performance targets for integrated GPUs (Intel Iris Xe / Core Ultra, AMD 680M/780M): UI <= 16.6 ms,
 1080p 24p playback of one H.264/HEVC track with 3 serial nodes in real time, all five scopes <= 4 ms.
