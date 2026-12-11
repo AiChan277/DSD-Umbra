@@ -50,6 +50,7 @@ pub enum ShellError {
 pub enum CommandOutcome {
     Executed(&'static str),
     DisabledUntil { id: &'static str, task: &'static str, reason: &'static str },
+    UnhandledActive(&'static str),
     Unknown(String),
 }
 
@@ -914,7 +915,11 @@ impl UiShellState {
             "view.show_page_navigation" => self.show_page_nav = !self.show_page_nav,
             "view.show_page_icons_and_labels" => self.show_page_labels = true,
             "view.show_page_icons_only" => self.show_page_labels = false,
-            _ => {}
+            other => {
+                self.last_command_status =
+                    Some((format!("Unhandled active command: {other}"), true));
+                return CommandOutcome::UnhandledActive(spec.id);
+            }
         }
 
         self.last_command_status = Some((spec.title.to_owned(), false));
@@ -3006,6 +3011,93 @@ mod tests {
         assert!(shell.viewer().notice.is_none());
         assert_eq!(shell.hardware_selected_backend, HardwareBackendChoice::Vulkan);
         assert_eq!(shell.hardware_selected_selector, "intel");
+        Ok(())
+    }
+
+    #[test]
+    fn every_active_command_has_real_handler_arm() -> Result<(), Box<dyn std::error::Error>> {
+        let theme = Theme::builtin("umbra-dark")?;
+        let strings = LocaleStrings::builtin_en()?;
+        let default_preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell = UiShellState::new(default_preset, theme, strings)?;
+
+        assert!(matches!(
+            shell.dispatch_command("nonexistent.command"),
+            CommandOutcome::Unknown(_)
+        ));
+
+        let mut active_count = 0usize;
+        for spec in COMMAND_SPECS {
+            match spec.availability {
+                CommandAvailability::Active => {
+                    active_count += 1;
+                    let nav_before = shell.show_page_nav;
+                    let reset_torn_panel = if spec.id == "window.reset_workspace" {
+                        let page = shell.active_page();
+                        let panel = shell.visible_dock_panels(page)[0];
+                        shell.tear_off_panel(page, panel, None);
+                        assert!(shell.is_panel_torn_off(page, panel));
+                        Some((page, panel))
+                    } else {
+                        None
+                    };
+                    let outcome = shell.dispatch_command(spec.id);
+                    assert_eq!(
+                        outcome,
+                        CommandOutcome::Executed(spec.id),
+                        "active command {} must have a real handler arm in dispatch_command",
+                        spec.id
+                    );
+                    let effect_ok = match spec.id {
+                        "page.media" => shell.active_page() == Page::Media,
+                        "page.edit" => shell.active_page() == Page::Edit,
+                        "page.stage" => shell.active_page() == Page::Stage,
+                        "page.color" => shell.active_page() == Page::Color,
+                        "page.audio" => shell.active_page() == Page::Audio,
+                        "page.deliver" => shell.active_page() == Page::Deliver,
+                        "app.preferences" => shell.preferences_open,
+                        "app.command_palette" => shell.command_palette_open,
+                        "app.keyboard_customization" => shell.keyboard_dialog_open,
+                        "app.quit" => shell.quit_requested(),
+                        "window.tear_off_panel" => !shell.pending_actions.is_empty(),
+                        "window.save_workspace" => shell.save_workspace_open,
+                        "window.reset_workspace" => {
+                            if let Some((page, panel)) = reset_torn_panel {
+                                !shell.is_panel_torn_off(page, panel)
+                            } else {
+                                false
+                            }
+                        }
+                        "window.load_workspace_default" => shell.preset.name == "Umbra Default",
+                        "window.load_workspace_dual" => shell.preset.name == "Dual Monitor Grading",
+                        "window.load_workspace_stage" => shell.preset.name == "Stage Animator",
+                        "window.load_workspace_compact" => shell.preset.name == "Compact Laptop",
+                        "window.keymap_default" => shell.keymap_preset() == KeymapPresetId::Davinci,
+                        "window.keymap_premiere" => {
+                            shell.keymap_preset() == KeymapPresetId::Premiere
+                        }
+                        "window.keymap_blender" => shell.keymap_preset() == KeymapPresetId::Blender,
+                        "view.show_page_navigation" => shell.show_page_nav != nav_before,
+                        "view.show_page_icons_and_labels" => shell.show_page_labels,
+                        "view.show_page_icons_only" => !shell.show_page_labels,
+                        _ => false,
+                    };
+                    assert!(
+                        effect_ok,
+                        "active command {} had no observable handler effect",
+                        spec.id
+                    );
+                }
+                CommandAvailability::DisabledUntil { task, reason } => {
+                    let outcome = shell.dispatch_command(spec.id);
+                    assert_eq!(
+                        outcome,
+                        CommandOutcome::DisabledUntil { id: spec.id, task, reason }
+                    );
+                }
+            }
+        }
+        assert!(active_count >= 23);
         Ok(())
     }
 }

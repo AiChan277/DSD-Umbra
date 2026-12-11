@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 11:58 +07:00 |
-| Start commit / last commit | `611a7d0` / `ab35b96` |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 12:06 +07:00 |
+| Start commit / last commit | `611a7d0` / `66fb4d5` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; D: 32.45 GiB free (`vcpkg_installed` resident); NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -45,9 +45,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M2-03 Hardware decode - commit `ab35b96`
   - Changed: `cpp/media_io/{include/umbra/media_io.hpp,src/video_reader.cpp}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-app/tests/media_hw_decode.rs`, `tests/cpp/test_backends.cpp`, `tools/generate_test_media.ps1`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER.md,STATUS.md}`, `TASKS.md`.
   - What I thought: Enabled hardware decode as default (`HR-13`, `DecodePreference::HardwareAuto`) across Windows (`D3D12VA`, `Vulkan` when `prefer_vulkan_video`, `D3D11VA`, `CUDA`, `QSV`), Linux (`Vulkan`, `VAAPI`, `CUDA` behind `#ifdef`), and macOS (`VideoToolbox` behind `#ifdef`), selecting `libdav1d` for software AV1 (`dav1d`). Handled `av_hwframe_transfer_data` cleanly while preserving original frame PTS/colorimetry, added `switch_to_software` recovery on init `get_format` rejection or mid-stream error (`force_hw_failure_after_frames` test hook) emitting `ReaderStats::{using_hardware, decode_backend, decode_notice, hw_frames, sw_frames, hw_fallbacks}`, and added `max_plane_code_delta` in `umbra-ffi` to compare `yuv420p`/`nv12` and LSB `yuv420p10le` vs MSB `p010le` code values within <= 1 code value per plane. Added `av1_8bit.mp4` (`libsvtav1`) fixture and verified H.264/HEVC 10-bit/AV1 HW vs SW parity (`<= 1`) and init/mid-stream forced-failure fallbacks (`tests/media_hw_decode.rs`), plus full 1,400-seek `VG-MED-002` running hardware-first where supported.
-- [x] M1-09 follow-up: GPU completion timing & non-zero idle p95 enforcement
+- [x] M1-09 follow-up: GPU completion timing & non-zero idle p95 enforcement - commit `66fb4d5`
   - Changed: `crates/umbra-app/src/{gui,main}.rs`, `docs/phases/M1-report.md`.
   - What I thought: Added `wait_for_gpu_completion` (`queue.on_submitted_work_done` + `device.poll(PollType::wait_indefinitely())` + channel receive) right after `queue.submit` during `--gui-smoke` so idle timing reflects real GPU execution instead of CPU command encoding alone, paired with `idle_p95_target_ms` (`8.0 ms` discrete, `16.6 ms` integrated, `None` for CPU WARP software rasteriser since WARP DX12 takes ~139-155 ms CPU rasterisation time) and `evaluate_idle_smoke_budget` causing non-zero exit when exceeded. Re-verified visible (`p95=4.386 ms` / dual-monitor `p95=5.736 ms` <= 8 ms), offscreen, and device-loss recovery across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, and WARP DX12.
+- [x] M1-10 follow-up: explicit unhandled-active variant & Active command coverage test
+  - Changed: `crates/umbra-ui/src/shell.rs`, `docs/phases/M1-report.md`.
+  - What I thought: Replaced the silent `_ => {}` fallback in `UiShellState::dispatch_command` with `CommandOutcome::UnhandledActive(&'static str)` so an unwired `Active` command cannot masquerade as `Executed`, and added `every_active_command_has_real_handler_arm` verifying every `Active` entry in `COMMAND_SPECS` executes cleanly with observable shell state changes (`28/28` `umbra-ui` tests pass).
 
 ## 2. What failed
 
@@ -111,4 +114,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M1-10 follow-up, M1-13 follow-up, then M2-04 Planes to RGBA32F on the GPU (`yuv_to_rgb.wgsl`, `VG-MED-003`) through M2-14
+* M1-13 follow-up, then M2-04 Planes to RGBA32F on the GPU (`yuv_to_rgb.wgsl`, `VG-MED-003`) through M2-14
