@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini 4 Hydrogen) |
-| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 08:56 +07:00 |
-| Start commit / last commit | `611a7d0` / `f6b567d` (plus local M2-03) |
+| Started / last update | 2026-12-11 05:59 +07:00 / 2026-12-11 11:58 +07:00 |
+| Start commit / last commit | `611a7d0` / `ab35b96` |
 | Machine | Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; D: 32.45 GiB free (`vcpkg_installed` resident); NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD GPU |
 | Final gate | Pending (in progress) |
 
@@ -42,9 +42,12 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 - [x] M2-02 Decode and frame-accurate seek - commit `f6b567d`
   - Changed: `cpp/CMakeLists.txt`, `cpp/media_io/{include/umbra/media_io.hpp,src/{media_io.cpp,video_reader.cpp}}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-app/{src/main.rs,tests/{media_probe.rs,media_seek.rs}}`, `tests/cpp/test_backends.cpp`, `tools/generate_test_media.ps1`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER.md,STATUS.md}`, `TASKS.md`.
   - What I thought: Kept packet demux, FFmpeg decode, keyframe-backoff seek (`AVSEEK_FLAG_BACKWARD`), B-frame `AV_FRAME_FLAG_DISCARD` filtering, 8-frame look-ahead window, and mutex-guarded LRU `ReaderPool` (`max 4 concurrent leases per (path, target_fps)` with `std::shared_ptr<State>` in RAII `Lease` so drop order is always memory-safe) in `cpp/media_io/src/video_reader.cpp`, exposing packed padding-free planes over `cxx` (`crates/umbra-ffi`) with zero `unsafe` in Rust. Anchored `base_pts` to the first presented decoded frame on `open()` so container `elst` offsets never drift PTS-to-frame mapping, trimmed B-frame pyramid tail slots during `probe()` packet-delta VFR detection so `hevc_nvenc` Main10 B-frames never false-trigger `vfr`, and generated true variable-frame-rate H.264 (`vfr_h264.mp4` via `settb=1/1000` + `setpts` + `-enc_time_base 1/1000` + `-fps_mode passthrough`) alongside CFR fixtures. Verified 1,400 bit-exact random seeks across ProRes HQ 10-bit, DNxHR HQX 10-bit, H.264, HEVC 10-bit, PNG image sequence, and VFR H.264 conformed to 24 fps and 30 fps (`VG-MED-002` passed in 94.92s), 8/8 look-ahead prefetch hits, and `ReaderPool` 4-reader limit + reuse.
-- [x] M2-03 Hardware decode
+- [x] M2-03 Hardware decode - commit `ab35b96`
   - Changed: `cpp/media_io/{include/umbra/media_io.hpp,src/video_reader.cpp}`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `crates/umbra-app/tests/media_hw_decode.rs`, `tests/cpp/test_backends.cpp`, `tools/generate_test_media.ps1`, `docs/{SPEC_EDIT_MEDIA_AUDIO_DELIVER.md,STATUS.md}`, `TASKS.md`.
   - What I thought: Enabled hardware decode as default (`HR-13`, `DecodePreference::HardwareAuto`) across Windows (`D3D12VA`, `Vulkan` when `prefer_vulkan_video`, `D3D11VA`, `CUDA`, `QSV`), Linux (`Vulkan`, `VAAPI`, `CUDA` behind `#ifdef`), and macOS (`VideoToolbox` behind `#ifdef`), selecting `libdav1d` for software AV1 (`dav1d`). Handled `av_hwframe_transfer_data` cleanly while preserving original frame PTS/colorimetry, added `switch_to_software` recovery on init `get_format` rejection or mid-stream error (`force_hw_failure_after_frames` test hook) emitting `ReaderStats::{using_hardware, decode_backend, decode_notice, hw_frames, sw_frames, hw_fallbacks}`, and added `max_plane_code_delta` in `umbra-ffi` to compare `yuv420p`/`nv12` and LSB `yuv420p10le` vs MSB `p010le` code values within <= 1 code value per plane. Added `av1_8bit.mp4` (`libsvtav1`) fixture and verified H.264/HEVC 10-bit/AV1 HW vs SW parity (`<= 1`) and init/mid-stream forced-failure fallbacks (`tests/media_hw_decode.rs`), plus full 1,400-seek `VG-MED-002` running hardware-first where supported.
+- [x] M1-09 follow-up: GPU completion timing & non-zero idle p95 enforcement
+  - Changed: `crates/umbra-app/src/{gui,main}.rs`, `docs/phases/M1-report.md`.
+  - What I thought: Added `wait_for_gpu_completion` (`queue.on_submitted_work_done` + `device.poll(PollType::wait_indefinitely())` + channel receive) right after `queue.submit` during `--gui-smoke` so idle timing reflects real GPU execution instead of CPU command encoding alone, paired with `idle_p95_target_ms` (`8.0 ms` discrete, `16.6 ms` integrated, `None` for CPU WARP software rasteriser since WARP DX12 takes ~139-155 ms CPU rasterisation time) and `evaluate_idle_smoke_budget` causing non-zero exit when exceeded. Re-verified visible (`p95=4.386 ms` / dual-monitor `p95=5.736 ms` <= 8 ms), offscreen, and device-loss recovery across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, and WARP DX12.
 
 ## 2. What failed
 
@@ -108,4 +111,4 @@ Prior to this autonomous run, M1-01 to M1-06 were completed in `ec51826`, M1-07 
 
 ## 7. Next steps
 
-* M2-04 Planes to RGBA32F on the GPU (`yuv_to_rgb.wgsl`, `VG-MED-003`) through M2-14
+* M1-10 follow-up, M1-13 follow-up, then M2-04 Planes to RGBA32F on the GPU (`yuv_to_rgb.wgsl`, `VG-MED-003`) through M2-14

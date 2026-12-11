@@ -279,8 +279,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Some(false) => "fail",
             None => "n/a",
         };
+        let target_str =
+            report.idle_target_ms.map_or_else(|| "n/a".to_owned(), |t| format!("{t:.1}"));
         println!(
-            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) workspace_roundtrip={} viewer_pick={} ({}) monitors={} missing_monitor_fallback={} tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} recoveries={} dxgi_watcher={} post_loss_golden={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+            "gui-smoke: adapter=\"{}\" backend={} pages_visited={} ({}) workspace_roundtrip={} viewer_pick={} ({}) monitors={} missing_monitor_fallback={} tear_off_os_windows={} redocked_os_windows={} shortcut_shift_6={} recoveries={} dxgi_watcher={} post_loss_golden={} idle_frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3} target_ms={}",
             report.adapter_name,
             report.backend,
             report.pages_visited.len(),
@@ -299,7 +301,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             report.idle_frames,
             report.idle_p50_ms,
             report.idle_p95_ms,
-            report.idle_max_ms
+            report.idle_max_ms,
+            target_str
         );
     }
     Ok(ExitCode::SUCCESS)

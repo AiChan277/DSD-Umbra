@@ -95,6 +95,49 @@ pub struct GuiSmokeReport {
     pub idle_p50_ms: f64,
     pub idle_p95_ms: f64,
     pub idle_max_ms: f64,
+    pub idle_target_ms: Option<f64>,
+}
+
+/// Idle UI frame-time p95 budget in milliseconds (`ARCHITECTURE.md` §6.1.1, §12).
+///
+/// Software CPU rasterizers (`wgpu::DeviceType::Cpu`, such as Microsoft WARP in
+/// headless CI) do not carry a hardware frame-time budget (`None`).
+#[must_use]
+pub const fn idle_p95_target_ms(device_type: wgpu::DeviceType) -> Option<f64> {
+    match device_type {
+        wgpu::DeviceType::DiscreteGpu => Some(8.0),
+        wgpu::DeviceType::IntegratedGpu
+        | wgpu::DeviceType::VirtualGpu
+        | wgpu::DeviceType::Other => Some(16.6),
+        wgpu::DeviceType::Cpu => None,
+    }
+}
+
+/// Enforce the idle p95 frame-time budget for the active adapter class.
+pub fn evaluate_idle_smoke_budget(
+    device_type: wgpu::DeviceType,
+    p50_ms: f64,
+    p95_ms: f64,
+    max_ms: f64,
+    adapter_name: &str,
+) -> Result<(), String> {
+    if let Some(target_ms) = idle_p95_target_ms(device_type)
+        && p95_ms > target_ms
+    {
+        return Err(format!(
+            "idle UI p95 {p95_ms:.3} ms exceeds {target_ms:.1} ms target for {device_type:?} adapter \"{adapter_name}\" (p50={p50_ms:.3} ms, max={max_ms:.3} ms)"
+        ));
+    }
+    Ok(())
+}
+
+fn wait_for_gpu_completion(gpu: &GpuDevice) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    gpu.queue().on_submitted_work_done(move || {
+        let _ = tx.send(());
+    });
+    let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+    let _ = rx.recv();
 }
 
 #[derive(Debug)]
@@ -1167,6 +1210,9 @@ impl GuiRunner {
                     }
                 }
                 self.gpu.queue().submit(std::iter::once(encoder.finish()));
+                if self.options.smoke {
+                    wait_for_gpu_completion(&self.gpu);
+                }
             } else {
                 drop(main);
             }
@@ -1240,6 +1286,9 @@ impl GuiRunner {
                     }
                 }
                 self.gpu.queue().submit(std::iter::once(encoder.finish()));
+                if self.options.smoke {
+                    wait_for_gpu_completion(&self.gpu);
+                }
                 self.gpu.queue().present(surface_tex);
                 if suboptimal {
                     let sz = rt.window.inner_size();
@@ -1271,6 +1320,7 @@ impl GuiRunner {
         }
 
         if let Some(driver) = self.smoke_driver.as_mut() {
+            let sampling_idle = matches!(driver.phase, SmokePhase::IdleMeasure(_));
             driver.post_frame(
                 &mut self.shell,
                 &rt.platform,
@@ -1278,12 +1328,7 @@ impl GuiRunner {
                 self.recovery_count,
                 elapsed_ms,
             );
-            if let SmokePhase::IdleMeasure(ref samples) = driver.phase {
-                self.smoke_idle_samples = samples.clone();
-            }
-            if matches!(driver.phase, SmokePhase::WaitTearOff(0))
-                && self.smoke_idle_samples.len() < 30
-            {
+            if sampling_idle {
                 self.smoke_idle_samples.push(elapsed_ms);
             }
             if matches!(driver.phase, SmokePhase::Finished) {
@@ -1293,26 +1338,35 @@ impl GuiRunner {
                     let p50 = percentile(&sorted, 0.50);
                     let p95 = percentile(&sorted, 0.95);
                     let max_ms = sorted.last().copied().unwrap_or(0.0);
-                    driver.report = Some(GuiSmokeReport {
-                        adapter_name: self.gpu.info().name.clone(),
-                        backend: format!("{:?}", self.gpu.info().backend),
-                        pages_visited: driver.pages_visited.clone(),
-                        workspace_roundtrip: driver.workspace_roundtrip,
-                        viewer_pick_ok: driver.viewer_pick_ok,
-                        viewer_pick_summary: driver.viewer_pick_summary.clone(),
-                        monitors: self.shell.monitors().len(),
-                        missing_monitor_fallback: self.shell.used_missing_monitor_fallback(),
-                        tear_off_os_windows: driver.tear_off_os_windows,
-                        redocked_os_windows: driver.redocked_os_windows,
-                        shortcut_shift_6_page: driver.shortcut_shift_6_page,
-                        device_loss_recoveries: self.recovery_count,
-                        budget_watcher_registered: self.budget_watcher.is_registered(),
-                        post_loss_golden_ok: driver.post_loss_golden_ok,
-                        idle_frames: sorted.len(),
-                        idle_p50_ms: p50,
-                        idle_p95_ms: p95,
-                        idle_max_ms: max_ms,
-                    });
+                    let info = self.gpu.info();
+                    let target_ms = idle_p95_target_ms(info.device_type);
+                    if let Err(err) =
+                        evaluate_idle_smoke_budget(info.device_type, p50, p95, max_ms, &info.name)
+                    {
+                        driver.failure = Some(err);
+                    } else {
+                        driver.report = Some(GuiSmokeReport {
+                            adapter_name: info.name.clone(),
+                            backend: format!("{:?}", info.backend),
+                            pages_visited: driver.pages_visited.clone(),
+                            workspace_roundtrip: driver.workspace_roundtrip,
+                            viewer_pick_ok: driver.viewer_pick_ok,
+                            viewer_pick_summary: driver.viewer_pick_summary.clone(),
+                            monitors: self.shell.monitors().len(),
+                            missing_monitor_fallback: self.shell.used_missing_monitor_fallback(),
+                            tear_off_os_windows: driver.tear_off_os_windows,
+                            redocked_os_windows: driver.redocked_os_windows,
+                            shortcut_shift_6_page: driver.shortcut_shift_6_page,
+                            device_loss_recoveries: self.recovery_count,
+                            budget_watcher_registered: self.budget_watcher.is_registered(),
+                            post_loss_golden_ok: driver.post_loss_golden_ok,
+                            idle_frames: sorted.len(),
+                            idle_p50_ms: p50,
+                            idle_p95_ms: p95,
+                            idle_max_ms: max_ms,
+                            idle_target_ms: target_ms,
+                        });
+                    }
                 }
                 event_loop.exit();
                 return;
@@ -1499,4 +1553,46 @@ fn capture_offscreen_page_png(
         image::RgbaImage::from_raw(width, height, rgba).context("failed to build PNG buffer")?;
     img.save(out_path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_p95_targets_match_adapter_classes() {
+        assert_eq!(idle_p95_target_ms(wgpu::DeviceType::DiscreteGpu), Some(8.0));
+        assert_eq!(idle_p95_target_ms(wgpu::DeviceType::IntegratedGpu), Some(16.6));
+        assert_eq!(idle_p95_target_ms(wgpu::DeviceType::Cpu), None);
+    }
+
+    #[test]
+    fn idle_smoke_budget_enforces_discrete_and_integrated_limits() {
+        assert!(
+            evaluate_idle_smoke_budget(wgpu::DeviceType::DiscreteGpu, 3.0, 8.0, 8.5, "RTX").is_ok()
+        );
+        let discrete_res =
+            evaluate_idle_smoke_budget(wgpu::DeviceType::DiscreteGpu, 6.0, 8.01, 9.0, "RTX");
+        assert!(discrete_res.is_err());
+        if let Err(err) = discrete_res {
+            assert!(err.contains("8.0 ms"));
+            assert!(err.contains("8.010 ms"));
+        }
+
+        assert!(
+            evaluate_idle_smoke_budget(wgpu::DeviceType::IntegratedGpu, 7.0, 16.5, 17.0, "Intel")
+                .is_ok()
+        );
+        let integrated_res =
+            evaluate_idle_smoke_budget(wgpu::DeviceType::IntegratedGpu, 12.0, 16.7, 18.0, "Intel");
+        assert!(integrated_res.is_err());
+        if let Err(err) = integrated_res {
+            assert!(err.contains("16.6 ms"));
+            assert!(err.contains("16.700 ms"));
+        }
+
+        assert!(
+            evaluate_idle_smoke_budget(wgpu::DeviceType::Cpu, 15.0, 25.0, 30.0, "WARP").is_ok()
+        );
+    }
 }

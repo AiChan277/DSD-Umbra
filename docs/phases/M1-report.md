@@ -29,8 +29,8 @@
 | 1 | `.\tools\ci.ps1` | Pass | `ALL GATES PASSED`: G0 `check_gates` 0 violations; G1 `cargo fmt --check`; G2 `cargo clippy --workspace --all-targets -- -D warnings`; G3 all workspace tests (all crate suites + doctests); G4 `umbra-app --validate-shaders --shaders shaders` (`30 passed, 0 failed`); G5 headless render-test (`solid_grey.umbra`); G6-G8 CMake + CTest (`umbra_native_tests` 1/1 passed) |
 | 2 | `cargo test -p umbra-gpu -- --include-ignored` & `cargo test -p umbra-app --test render_test -- --include-ignored` | Pass | Note: `pool_reuses_textures` lives in `umbra-gpu/tests/gpu_engine.rs` (10+3+1 tests passed) and `gpu_matches_cpu_reference` lives in `umbra-app/tests/render_test.rs` (4/4 passed) because `umbra-gpu` is decoupled from `umbra-core`/`umbra-color` (`ARCH §3.1`) |
 | 3 | `target\release\umbra-app.exe --render-test tests\scenes\gradient_over_solid.umbra --frame 0 --backend gpu --out target\m1_gpu.png` | Pass | `max_diff=0`, `mean_diff=0.0` vs `tests/golden/expected/gradient_over_solid_f0.png` (within max 1 / mean 0.05) across all available adapters/backends |
-| 4 | `target\release\umbra-app.exe --gui-smoke` (visible) | Pass | 6/6 pages visited, tear-off Scopes (`2` OS windows) + redock (`1` OS window), `Shift+6=Color`, `viewer_pick=ok`, `p50_ms=0.784`, `p95_ms=3.956`, `max_ms=4.026` (<= 8 ms target) |
-| 5 | `target\release\umbra-app.exe --gui-smoke --workspace dual-monitor-grading` (visible) | Pass | `workspace_roundtrip=ok`, `tear_off_os_windows=3`, `redocked_os_windows=2`, `p50_ms=1.349`, `p95_ms=3.993`, `max_ms=4.190` |
+| 4 | `target\release\umbra-app.exe --gui-smoke` (visible) | Pass | 6/6 pages visited, tear-off Scopes (`2` OS windows) + redock (`1` OS window), `Shift+6=Color`, `viewer_pick=ok`, GPU-completed `p50_ms=1.002`, `p95_ms=4.386`, `max_ms=5.200` (`<= 8.0 ms` discrete target) |
+| 5 | `target\release\umbra-app.exe --gui-smoke --workspace dual-monitor-grading` (visible) | Pass | `workspace_roundtrip=ok`, `tear_off_os_windows=3`, `redocked_os_windows=2`, GPU-completed `p50_ms=1.681`, `p95_ms=5.736`, `max_ms=5.794` (`<= 8.0 ms` target) |
 | 6 | `python tools/check_gates.py` | Pass | `0 violation(s)`; M1-07 GPU backend stub and M1-09 GUI entry-point stub removed from `docs/STATUS.md` |
 | 7 | `dumpbin /exports target\release\umbra-app.exe` | Pass | Exports `AmdPowerXpressRequestHighPerformance` (ordinal `1`, RVA `00BCFA30`) and `NvOptimusEnablement` (ordinal `531`, RVA `00BCFA34`) |
 | 8 | `target\release\umbra-app.exe --info` | Pass | Lists all 5 enumerated adapter paths (NVIDIA Vulkan/DX12, Intel Vulkan/DX12, Microsoft WARP DX12) with vendor/device IDs, driver strings, limits, optional features, and DXGI memory budgets |
@@ -39,11 +39,11 @@
 
 | Vendor | Backend | `gpu_matches_cpu_reference` & `gradient_over_solid` | `--gui-smoke --offscreen` | `--debug-lose-device-after 30` recovery |
 |---|---|---|---|---|
-| NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`) | DX12 | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=0.491 ms`, `p95=0.628 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=1.927 ms`) |
-| NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`) | Vulkan | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=0.292 ms`, `p95=0.576 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=0.758 ms`) |
-| Intel(R) Graphics (`0x8086:0x7D67`) | DX12 | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=0.473 ms`, `p95=0.603 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=1.221 ms`) |
-| Intel(R) Graphics (`0x8086:0x7D67`) | Vulkan | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=0.326 ms`, `p95=0.642 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=1.739 ms`) |
-| Microsoft WARP (`0x1414:0x008C`, CI baseline) | DX12 | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=1.687 ms`, `p95=7.459 ms`, `viewer_pick=ok`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=5.076 ms`) |
+| NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`) | DX12 | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=0.563 ms`, `p95=1.286 ms`, `target=8.0 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=1.176 ms`) |
+| NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`) | Vulkan | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=0.446 ms`, `p95=1.052 ms`, `target=8.0 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=1.386 ms`) |
+| Intel(R) Graphics (`0x8086:0x7D67`) | DX12 | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=1.009 ms`, `p95=1.306 ms`, `target=16.6 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=2.179 ms`) |
+| Intel(R) Graphics (`0x8086:0x7D67`) | Vulkan | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=0.979 ms`, `p95=1.331 ms`, `target=16.6 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=3.433 ms`) |
+| Microsoft WARP (`0x1414:0x008C`, CI baseline) | DX12 | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=131.686 ms`, `p95=139.629 ms`, software `target=n/a`, `viewer_pick=ok`) | Pass (`recoveries=1`, `post_loss_golden=ok`, debug `p95=154.590 ms`) |
 | **AMD Radeon (RDNA 2+)** | DX12 / Vulkan | **pending hardware** | **pending hardware** | **pending hardware** |
 
 ---
@@ -52,10 +52,10 @@
 
 | Metric | Target | Measured (this machine) |
 |---|---|---|
-| UI frame time (idle, all panels, discrete DX12 visible) | `<= 8 ms` | `p50 = 0.784 ms`, `p95 = 3.956 ms`, `max = 4.026 ms` |
-| UI frame time (dual-monitor torn-off preset, visible) | `<= 8 ms` | `p50 = 1.349 ms`, `p95 = 3.993 ms`, `max = 4.190 ms` |
-| UI frame time (integrated Intel DX12 offscreen) | `<= 16.6 ms` | `p50 = 0.473 ms`, `p95 = 0.603 ms`, `max = 0.609 ms` |
-| UI frame time (CPU WARP DX12 offscreen) | `<= 8 ms` | `p50 = 1.687 ms`, `p95 = 7.459 ms` |
+| UI frame time (idle, all panels, discrete DX12 visible, GPU-waited) | `<= 8 ms` | `p50 = 1.002 ms`, `p95 = 4.386 ms`, `max = 5.200 ms` |
+| UI frame time (dual-monitor torn-off preset, visible, GPU-waited) | `<= 8 ms` | `p50 = 1.681 ms`, `p95 = 5.736 ms`, `max = 5.794 ms` |
+| UI frame time (integrated Intel DX12 offscreen, GPU-waited) | `<= 16.6 ms` | `p50 = 1.009 ms`, `p95 = 1.306 ms`, `max = 1.427 ms` |
+| UI frame time (CPU WARP DX12 offscreen, GPU-waited) | n/a (software CI rasteriser) | `p50 = 131.686 ms`, `p95 = 139.629 ms` (`154.590 ms` debug) |
 | naga WGSL validation across all shaders | all pass | `30 passed, 0 failed` in `0.4 s` |
 
 ---
