@@ -92,14 +92,17 @@ pub fn stage_plane_upload(
         )));
     }
 
-    let handle = pool.acquire(gpu.device(), TextureKey::plane(width, height, format), label)?;
+    let handle = pool.acquire(gpu, TextureKey::plane(width, height, format), label)?;
     let staging_bytes = (dst_pitch * h) as u64;
-    let buffer = gpu.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("umbra-plane-staging"),
-        size: staging_bytes,
-        usage: wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: true,
-    });
+    let buffer = gpu.alloc_buffer(
+        crate::memory::MemPool::Staging,
+        &wgpu::BufferDescriptor {
+            label: Some("umbra-plane-staging"),
+            size: staging_bytes,
+            usage: wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        },
+    );
 
     {
         let mut mapped = buffer.slice(..).get_mapped_range_mut().map_err(|e| {

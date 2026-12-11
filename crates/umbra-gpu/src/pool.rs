@@ -2,7 +2,9 @@
 //! enforcement (`docs/ARCHITECTURE.md` §6.2, §6.5, §9.3, §9.5 ME-1/ME-2/ME-10).
 
 use crate::budget;
+use crate::device::GpuDevice;
 use crate::error::GpuError;
+use crate::memory::{GpuTexture, MemPool};
 use slotmap::{SlotMap, new_key_type};
 
 new_key_type! {
@@ -54,7 +56,7 @@ impl TextureKey {
 /// Physical GPU texture plus cached view held in [`TexturePool`].
 #[derive(Debug)]
 pub struct PooledTexture {
-    pub texture: wgpu::Texture,
+    pub texture: GpuTexture,
     pub view: wgpu::TextureView,
     pub key: TextureKey,
     pub bytes: u64,
@@ -82,6 +84,7 @@ pub struct PoolStats {
 #[derive(Debug)]
 pub struct TexturePool {
     textures: SlotMap<TextureHandle, PooledTexture>,
+    mem_pool: MemPool,
     budget_bytes: u64,
     allocated_bytes: u64,
     live_bytes: u64,
@@ -96,8 +99,15 @@ impl TexturePool {
     /// Create a texture pool capped at `budget_bytes`.
     #[must_use]
     pub fn new(budget_bytes: u64) -> Self {
+        Self::for_pool(MemPool::RenderGraph, budget_bytes)
+    }
+
+    /// Create a texture pool whose textures are accounted in ledger pool `mem_pool`.
+    #[must_use]
+    pub fn for_pool(mem_pool: MemPool, budget_bytes: u64) -> Self {
         Self {
             textures: SlotMap::with_key(),
+            mem_pool,
             budget_bytes,
             allocated_bytes: 0,
             live_bytes: 0,
@@ -126,26 +136,26 @@ impl TexturePool {
     /// matching texture if one exists; otherwise allocates within budget.
     pub fn acquire(
         &mut self,
-        device: &wgpu::Device,
+        gpu: &GpuDevice,
         key: TextureKey,
         label: &str,
     ) -> Result<TextureHandle, GpuError> {
-        self.acquire_inner(device, key, label, true)
+        self.acquire_inner(gpu, key, label, true)
     }
 
     /// Acquire a texture that remains leased across `end_frame()` until explicitly released.
     pub fn acquire_persistent(
         &mut self,
-        device: &wgpu::Device,
+        gpu: &GpuDevice,
         key: TextureKey,
         label: &str,
     ) -> Result<TextureHandle, GpuError> {
-        self.acquire_inner(device, key, label, false)
+        self.acquire_inner(gpu, key, label, false)
     }
 
     fn acquire_inner(
         &mut self,
-        device: &wgpu::Device,
+        gpu: &GpuDevice,
         key: TextureKey,
         label: &str,
         frame_scoped: bool,
@@ -183,16 +193,25 @@ impl TexturePool {
             });
         }
 
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d { width: key.width, height: key.height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: key.format,
-            usage: key.usages,
-            view_formats: &[],
-        });
+        // Ledger labels carry the `umbra-` prefix (ME-10); graph image names do not.
+        let label = format!("umbra-graph-{label}");
+        let texture = gpu.alloc_texture(
+            self.mem_pool,
+            &wgpu::TextureDescriptor {
+                label: Some(&label),
+                size: wgpu::Extent3d {
+                    width: key.width,
+                    height: key.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: key.format,
+                usage: key.usages,
+                view_formats: &[],
+            },
+        );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         self.allocated_bytes += bytes;

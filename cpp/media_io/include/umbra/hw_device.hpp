@@ -118,6 +118,10 @@ public:
 
     [[nodiscard]] SharedBackendKind backend() const noexcept;
     [[nodiscard]] bool has_vulkan_video_maintenance1() const noexcept;
+    /// Vulkan device can import D3D12 resources and fences (`VK_KHR_external_memory_win32`,
+    /// `VK_KHR_external_semaphore_win32`): D3D12VA frames reach the renderer without a CPU copy
+    /// (`PAR-MED-HW-VK10`, ARCH 9.1).
+    [[nodiscard]] bool can_import_d3d12_into_vulkan() const noexcept;
     [[nodiscard]] std::int64_t adapter_luid() const noexcept;
     [[nodiscard]] std::uint32_t adapter_vendor_id() const noexcept;
 

@@ -391,6 +391,15 @@ mod bridge {
         current_reservation_bytes: u64,
     }
 
+    /// Resident and committed memory of this process (`--mem-report`, ME-10).
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct ProcessMemoryInfo {
+        queried: bool,
+        working_set_bytes: u64,
+        peak_working_set_bytes: u64,
+        private_bytes: u64,
+    }
+
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
     struct DxgiAdapterMemoryInfo {
         found: bool,
@@ -581,6 +590,7 @@ mod bridge {
         fn size_1d(self: &CubeLutHandle) -> u32;
         fn title(self: &CubeLutHandle) -> String;
 
+        fn process_memory_info() -> ProcessMemoryInfo;
         fn dxgi_enumerate_adapters() -> Vec<DxgiAdapterMemoryInfo>;
         fn dxgi_query_adapter_memory(
             vendor_id: u32,
@@ -604,7 +614,7 @@ pub use bridge::{
     DxgiMemorySegment, FfiEncodeSummary, FfiEncodedVideoPacket, FfiJoinSegmentsSummary,
     FfiSharedDeviceDesc, FfiVulkanFrameSnapshot, FfiVulkanQueueFamily, FramePlane,
     MediaBackendInfo, MediaPoolStats, MediaReaderStats, Model3dBackendInfo, ProbeResult,
-    ProxyTranscodeOptions, ProxyTranscodeResult, Rgb,
+    ProcessMemoryInfo, ProxyTranscodeOptions, ProxyTranscodeResult, Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -721,6 +731,12 @@ impl CubeLut {
     pub fn title(&self) -> String {
         self.handle().map_or_else(String::new, bridge::CubeLutHandle::title)
     }
+}
+
+/// Working set, peak working set and private bytes of this process (Windows; zeros elsewhere).
+#[must_use]
+pub fn process_memory_info() -> ProcessMemoryInfo {
+    bridge::process_memory_info()
 }
 
 /// Enumerate every Windows DXGI adapter with local/shared memory budgets (empty off Windows).

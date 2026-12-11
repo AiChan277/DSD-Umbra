@@ -436,6 +436,21 @@ SharedBackendKind SharedHwDevice::backend() const noexcept {
     return impl_ ? impl_->desc.backend : SharedBackendKind::None;
 }
 
+bool SharedHwDevice::can_import_d3d12_into_vulkan() const noexcept {
+#ifdef _WIN32
+    if (!impl_ || impl_->desc.backend != SharedBackendKind::Vulkan) {
+        return false;
+    }
+    const auto& ext = impl_->desc.vk_dev_extensions;
+    const auto has = [&](const char* name) {
+        return std::find(ext.begin(), ext.end(), name) != ext.end();
+    };
+    return has("VK_KHR_external_memory_win32") && has("VK_KHR_external_semaphore_win32");
+#else
+    return false;
+#endif
+}
+
 bool SharedHwDevice::has_vulkan_video_maintenance1() const noexcept {
     if (!impl_ || impl_->desc.backend != SharedBackendKind::Vulkan) {
         return false;
@@ -778,6 +793,7 @@ SharedBackendKind SharedHwDevice::backend() const noexcept {
     return SharedBackendKind::None;
 }
 bool SharedHwDevice::has_vulkan_video_maintenance1() const noexcept { return false; }
+bool SharedHwDevice::can_import_d3d12_into_vulkan() const noexcept { return false; }
 std::int64_t SharedHwDevice::adapter_luid() const noexcept { return 0; }
 std::uint32_t SharedHwDevice::adapter_vendor_id() const noexcept { return 0; }
 void* SharedHwDevice::decode_hw_device_ref() const noexcept { return nullptr; }

@@ -14,6 +14,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #include <dxgi1_4.h>
 #endif
 
@@ -214,6 +215,21 @@ MatchedAdapter find_matching_adapter(
 
 }  // namespace
 
+ProcessMemoryInfo query_process_memory() {
+    ProcessMemoryInfo out;
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    if (::K32GetProcessMemoryInfo(::GetCurrentProcess(),
+                                  reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                                  sizeof(counters)) != 0) {
+        out.queried = true;
+        out.working_set_bytes = counters.WorkingSetSize;
+        out.peak_working_set_bytes = counters.PeakWorkingSetSize;
+        out.private_bytes = counters.PrivateUsage;
+    }
+    return out;
+}
+
 std::vector<DxgiAdapterMemoryInfo> enumerate_dxgi_adapters() {
     std::vector<DxgiAdapterMemoryInfo> out;
     ComPtr<IDXGIFactory4> factory;
@@ -326,6 +342,8 @@ struct DxgiBudgetWatcher::Impl {};
 DxgiBudgetWatcher::~DxgiBudgetWatcher() = default;
 DxgiBudgetWatcher::DxgiBudgetWatcher(DxgiBudgetWatcher&& other) noexcept = default;
 DxgiBudgetWatcher& DxgiBudgetWatcher::operator=(DxgiBudgetWatcher&& other) noexcept = default;
+
+ProcessMemoryInfo query_process_memory() { return ProcessMemoryInfo{}; }
 
 std::vector<DxgiAdapterMemoryInfo> enumerate_dxgi_adapters() { return {}; }
 

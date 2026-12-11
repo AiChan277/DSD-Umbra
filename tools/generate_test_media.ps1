@@ -90,6 +90,29 @@ if ($Force -or -not (Test-Path $hevcOut)) {
     Invoke-Ffmpeg $allArgs
 }
 
+# 4K UHD HEVC Main10 for the M2 gate rows 4 and 9 (`--decode-bench`, ARCHITECTURE 9.5 targets).
+$hevc4kOut = Join-Path $OutDir 'hevc_4k_10bit.mp4'
+if ($Force -or -not (Test-Path $hevc4kOut)) {
+    $hevc4kArgs = if ($encoders -match 'hevc_nvenc') {
+        @('-c:v', 'hevc_nvenc', '-profile:v', 'main10', '-pix_fmt', 'p010le', '-b:v', '40M')
+    } elseif ($encoders -match 'hevc_qsv') {
+        @('-c:v', 'hevc_qsv', '-profile:v', 'main10', '-pix_fmt', 'p010le', '-b:v', '40M')
+    } elseif ($encoders -match 'hevc_amf') {
+        @('-c:v', 'hevc_amf', '-profile:v', 'main10', '-pix_fmt', 'p010le', '-b:v', '40M')
+    } else {
+        @('-c:v', 'hevc_mf', '-pix_fmt', 'yuv420p', '-b:v', '40M')
+    }
+    $allArgs = @(
+        '-f', 'lavfi', '-i', 'testsrc2=size=3840x2160:rate=24:duration=5',
+        '-vf', $colorSetparams
+    ) + $hevc4kArgs + @(
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+        '-tag:v', 'hvc1', '-an',
+        $hevc4kOut
+    )
+    Invoke-Ffmpeg $allArgs
+}
+
 $proresOut = Join-Path $OutDir 'prores_hq_10bit.mov'
 if ($Force -or -not (Test-Path $proresOut)) {
     Invoke-Ffmpeg @(

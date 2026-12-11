@@ -34,6 +34,17 @@ struct DxgiAdapterMemoryInfo {
     DxgiMemorySegment non_local;
 };
 
+/// Resident and committed memory of the current process (`--mem-report`, ARCHITECTURE ME-10).
+struct ProcessMemoryInfo {
+    bool queried{false};
+    std::uint64_t working_set_bytes{0};
+    std::uint64_t peak_working_set_bytes{0};
+    std::uint64_t private_bytes{0};
+};
+
+/// Query `GetProcessMemoryInfo` for this process (Windows only; `queried == false` elsewhere).
+[[nodiscard]] ProcessMemoryInfo query_process_memory();
+
 /// Enumerate every DXGI adapter visible to the process (Windows only; empty on other OSes).
 [[nodiscard]] std::vector<DxgiAdapterMemoryInfo> enumerate_dxgi_adapters();
 

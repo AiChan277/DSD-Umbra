@@ -21,10 +21,12 @@ use umbra_color::ycbcr::InputTransfer;
 use umbra_core::project::{ColorScience, Project};
 use umbra_core::timeline::{ClipSource, Generator};
 use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher, SharedHwDevice};
+use umbra_gpu::budget::{AdapterMemoryBudgets, OsMemorySnapshot};
 use umbra_gpu::device::{GpuConfig, GpuDevice};
 use umbra_gpu::graph::{
     BindingResourceDesc, ComputePassDesc, ImageDesc, PassBindingDesc, RenderGraph, VirtualImageId,
 };
+use umbra_gpu::memory::{GpuTexture, MemPool};
 use umbra_gpu::pool::{TextureHandle, TexturePool};
 use umbra_gpu::shader_cache::ShaderCache;
 use umbra_gpu::upload::{PlanePacking, PlaneUploadSpec, stage_plane_upload};
@@ -77,6 +79,8 @@ pub struct GpuRenderer {
     dxgi_info: DxgiAdapterMemoryInfo,
     recovery_count: u64,
     frames_copied_cpu: u64,
+    forced_tiles: u32,
+    last_tiles: u32,
 }
 
 impl GpuRenderer {
@@ -86,6 +90,7 @@ impl GpuRenderer {
         let (dxgi_info, _, budgets) = hardware::query_adapter_memory(gpu.info());
         let budget_watcher =
             DxgiBudgetWatcher::open(gpu.info().vendor, gpu.info().device, &gpu.info().name);
+        gpu.ledger().apply_budgets(&budgets);
         let pool = TexturePool::new(budgets.render_graph_bytes);
         let shaders = ShaderCache::new(shaders_root.clone());
         Ok(Self {
@@ -99,7 +104,37 @@ impl GpuRenderer {
             dxgi_info,
             recovery_count: 0,
             frames_copied_cpu: 0,
+            forced_tiles: 0,
+            last_tiles: 1,
         })
+    }
+
+    /// Render every frame in `tiles` vertical strips (`--debug-force-tiles`, VG-MEM-002); `0` or
+    /// `1` restores automatic tiling (ME-4).
+    pub fn set_forced_tiles(&mut self, tiles: u32) {
+        self.forced_tiles = tiles;
+    }
+
+    /// Set only the render graph pool budget (tests of automatic tiling, ME-4).
+    #[cfg(test)]
+    pub fn set_render_graph_budget(&mut self, bytes: u64) {
+        self.pool.set_budget(bytes);
+    }
+
+    /// Strips the last rendered frame used (1 when untiled).
+    #[must_use]
+    pub const fn last_tile_count(&self) -> u32 {
+        self.last_tiles
+    }
+
+    /// Apply a new OS memory budget: ledger pool budgets (caches watch its generation) and the
+    /// render graph pool (`ARCH 9.3`, ME-6). Called on DXGI budget-change notifications and by
+    /// tests that halve the budget at runtime (VG-MEM-003).
+    pub fn apply_os_budget(&mut self, os: OsMemorySnapshot) -> AdapterMemoryBudgets {
+        let budgets = self.gpu.budgets_with_os(os);
+        self.gpu.ledger().apply_budgets(&budgets);
+        self.pool.set_budget(budgets.render_graph_bytes);
+        budgets
     }
 
     #[must_use]
@@ -144,6 +179,7 @@ impl GpuRenderer {
         );
         // Drop old `shared_hw`, `pool`, and `shaders` before dropping the old `GpuDevice`.
         self.shared_hw = None;
+        new_gpu.ledger().apply_budgets(&budgets);
         self.pool = TexturePool::new(budgets.render_graph_bytes);
         self.shaders = ShaderCache::new(self.shaders_root.clone());
         self.gpu = new_gpu;
@@ -157,9 +193,7 @@ impl GpuRenderer {
     /// Check OS DXGI budget changes and recover automatically if the GPU device was lost.
     pub fn poll_budget_and_recover(&mut self) -> Result<bool, RenderError> {
         if let Some(updated) = self.budget_watcher.poll_changed() {
-            let os = hardware::dxgi_to_os_snapshot(&updated);
-            let budgets = self.gpu.budgets_with_os(os);
-            self.pool.set_budget(budgets.render_graph_bytes);
+            let _ = self.apply_os_budget(hardware::dxgi_to_os_snapshot(&updated));
             self.dxgi_info = updated;
         }
         if self.gpu.is_lost() {
@@ -175,11 +209,33 @@ impl GpuRenderer {
         frame: i64,
         base_dir: Option<&Path>,
     ) -> Result<Image, RenderError> {
+        let (w, h, pixels) = self.render_frame_rgba32f(project, frame, base_dir)?;
+        let mut img = Image::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let px = pixels[(y * w + x) as usize];
+                let r = (f64::from(px[0]).clamp(0.0, 1.0) * 255.0).round() as u8;
+                let g = (f64::from(px[1]).clamp(0.0, 1.0) * 255.0).round() as u8;
+                let b = (f64::from(px[2]).clamp(0.0, 1.0) * 255.0).round() as u8;
+                img.put_pixel(x, y, Rgba([r, g, b, 255]));
+            }
+        }
+        Ok(img)
+    }
+
+    /// Render `frame` and read back the display-encoded `Rgba32Float` pixels, row-major.
+    pub fn render_frame_rgba32f(
+        &mut self,
+        project: &Project,
+        frame: i64,
+        base_dir: Option<&Path>,
+    ) -> Result<(u32, u32, Vec<[f32; 4]>), RenderError> {
         let _ = self.poll_budget_and_recover()?;
         let plan = prepare_frame_plan(project, frame)?;
         let (w, h) = (plan.width, plan.height);
 
         let mut graph = RenderGraph::new();
+        graph.set_forced_tiles(self.forced_tiles);
         self.pool.begin_frame();
         let build_res = (|| -> Result<VirtualImageId, RenderError> {
             let acc = add_scene_passes(
@@ -218,19 +274,9 @@ impl GpuRenderer {
             out_img,
         );
         self.pool.end_frame();
+        self.last_tiles = graph.last_tile_count();
         let pixels = res?;
-
-        let mut img = Image::new(w, h);
-        for y in 0..h {
-            for x in 0..w {
-                let px = pixels[(y * w + x) as usize];
-                let r = (f64::from(px[0]).clamp(0.0, 1.0) * 255.0).round() as u8;
-                let g = (f64::from(px[1]).clamp(0.0, 1.0) * 255.0).round() as u8;
-                let b = (f64::from(px[2]).clamp(0.0, 1.0) * 255.0).round() as u8;
-                img.put_pixel(x, y, Rgba([r, g, b, 255]));
-            }
-        }
-        Ok(img)
+        Ok((w, h, pixels))
     }
 }
 
@@ -267,6 +313,7 @@ fn add_scene_passes(
                 binding: 0,
                 resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&bg_params).to_vec()),
             },
+            PassBindingDesc::tile_info(),
         ],
     })?;
 
@@ -304,6 +351,7 @@ fn add_scene_passes(
                                 bytemuck::bytes_of(&gen_params).to_vec(),
                             ),
                         },
+                        PassBindingDesc::tile_info(),
                     ],
                 })?;
                 dst
@@ -337,7 +385,8 @@ fn add_scene_passes(
                         PassBindingDesc {
                             group: 0,
                             binding: 0,
-                            resource: BindingResourceDesc::SampledTexture(working_img),
+                            // Resampled at arbitrary positions: computed whole, never per tile.
+                            resource: BindingResourceDesc::SampledTextureWhole(working_img),
                         },
                         PassBindingDesc {
                             group: 0,
@@ -351,6 +400,7 @@ fn add_scene_passes(
                                 bytemuck::bytes_of(&xf).to_vec(),
                             ),
                         },
+                        PassBindingDesc::tile_info(),
                     ],
                 })?;
                 dst
@@ -723,7 +773,7 @@ pub struct ViewerGpuSession {
     height: u32,
     scene_pixels: Vec<[f32; 4]>,
     display_pixels: Vec<[f32; 4]>,
-    viewer_tex: Option<wgpu::Texture>,
+    viewer_tex: Option<GpuTexture>,
     viewer_storage_view: Option<wgpu::TextureView>,
     viewer_srgb_view: Option<wgpu::TextureView>,
 }
@@ -803,18 +853,21 @@ impl ViewerGpuSession {
 
         let mut recreated = false;
         if self.width != w || self.height != h || self.viewer_tex.is_none() {
-            let tex = gpu.device().create_texture(&wgpu::TextureDescriptor {
-                label: Some("umbra-viewer-display-tex"),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
-            });
+            let tex = gpu.alloc_texture(
+                MemPool::Viewer,
+                &wgpu::TextureDescriptor {
+                    label: Some("umbra-viewer-display-tex"),
+                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+                },
+            );
             let storage_view = tex.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("umbra-viewer-storage-view"),
                 format: Some(wgpu::TextureFormat::Rgba8Unorm),

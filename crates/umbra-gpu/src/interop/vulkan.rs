@@ -12,6 +12,7 @@ use super::{
 };
 use crate::device::{AdapterSummary, GpuDevice};
 use crate::error::GpuError;
+use crate::memory::{GpuBuffer, MemPool};
 
 static ONE_QUEUE_PRIORITY: [f32; 1] = [1.0];
 
@@ -272,11 +273,28 @@ pub(crate) fn extract_vulkan_shared_desc(
         |extra| extra.queue_families,
     );
 
+    // The adapter LUID lets the media layer open a D3D12VA decoder on the same adapter when the
+    // Vulkan driver has no Vulkan Video profile for a stream (PAR-MED-HW-VK10).
+    let mut id_props = vk::PhysicalDeviceIDProperties::default();
+    let mut props2 = vk::PhysicalDeviceProperties2::default().push_next(&mut id_props);
+    // SAFETY: `raw_physical_device` belongs to this live instance; Vulkan 1.1 core query that only
+    // writes into the caller-owned structure chain.
+    unsafe {
+        shared_inst
+            .raw_instance()
+            .get_physical_device_properties2(hal_dev.raw_physical_device(), &mut props2);
+    }
+    let adapter_luid = if id_props.device_luid_valid == vk::TRUE {
+        i64::from_le_bytes(id_props.device_luid)
+    } else {
+        0
+    };
+
     Some(SharedDeviceDesc {
         backend_kind: 2,
         adapter_vendor_id: info.vendor,
         adapter_device_id: info.device,
-        adapter_luid: 0,
+        adapter_luid,
         d3d12_device: 0,
         d3d12_queue: 0,
         vk_instance: raw_inst,
@@ -344,7 +362,7 @@ fn raw_vk_buffer_handle(buf: &wgpu::Buffer, label: &str) -> Result<vk::Buffer, G
 /// Per-device Vulkan command pool used for GPU-local `AVVkFrame` interop copies (`ARCH §9.1`).
 pub struct VkSubmitState {
     inner: Mutex<VkSubmitInner>,
-    scratch_bufs: std::sync::Arc<Mutex<Vec<wgpu::Buffer>>>,
+    scratch_bufs: std::sync::Arc<Mutex<Vec<GpuBuffer>>>,
 }
 
 impl std::fmt::Debug for VkSubmitState {
@@ -396,7 +414,7 @@ impl VkSubmitState {
         })
     }
 
-    fn acquire_scratch_buffer(&self, gpu: &GpuDevice, size: u64, label: &str) -> wgpu::Buffer {
+    fn acquire_scratch_buffer(&self, gpu: &GpuDevice, size: u64, label: &str) -> GpuBuffer {
         {
             let mut bufs =
                 self.scratch_bufs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -404,12 +422,15 @@ impl VkSubmitState {
                 return bufs.swap_remove(pos);
             }
         }
-        let buf = gpu.device().create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size,
-            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let buf = gpu.alloc_buffer(
+            MemPool::VideoSurfaces,
+            &wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         // Mark the full buffer initialized in wgpu-core's tracker once on allocation so subsequent
         // `copy_buffer_to_texture` calls will not insert `vkCmdFillBuffer(0)` over VRAM DMA writes.
         let mut init_enc = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -768,21 +789,29 @@ pub(crate) fn import_vulkan_yuv_frame(
         vk_state.copy_vk_planes_to_buffers(&plane_specs, &raw_bufs, &frame_ops)?;
 
     let mut textures = Vec::with_capacity(plane_specs.len());
+    let mut ledger = Vec::with_capacity(plane_specs.len());
     let mut encoder = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("umbra-vk-dec-b2t"),
     });
     for (p, buf) in plane_specs.iter().zip(bufs.iter()) {
         let size = wgpu::Extent3d { width: p.width, height: p.height, depth_or_array_layers: 1 };
-        let tex = Arc::new(gpu.device().create_texture(&wgpu::TextureDescriptor {
-            label: Some(p.label),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: p.tex_fmt,
-            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        }));
+        let (tex, entry) = gpu
+            .alloc_texture(
+                MemPool::VideoSurfaces,
+                &wgpu::TextureDescriptor {
+                    label: Some(p.label),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: p.tex_fmt,
+                    usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+            )
+            .into_parts();
+        let tex = Arc::new(tex);
+        ledger.push(Arc::new(entry));
         encoder.copy_buffer_to_texture(
             wgpu::TexelCopyBufferInfo {
                 buffer: buf,
@@ -834,6 +863,7 @@ pub(crate) fn import_vulkan_yuv_frame(
         plane2: view2,
         submit_guard: Arc::new(NoopVkSubmitSync),
         _keep_alive_textures: textures,
+        _ledger: ledger,
     })
 }
 

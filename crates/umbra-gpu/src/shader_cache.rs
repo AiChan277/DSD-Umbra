@@ -16,6 +16,8 @@ pub enum BindingKind {
     StorageWriteRgba32f,
     /// Write-only `texture_storage_2d<rgba8unorm, write>` for final GUI viewer display.
     StorageWriteRgba8Unorm,
+    /// Write-only `texture_storage_2d<rgba16float, write>` for frame cache entries (ME-2).
+    StorageWriteRgba16Float,
     /// `var<uniform>` buffer binding.
     UniformBuffer,
 }
@@ -151,6 +153,11 @@ impl ShaderCache {
                     BindingKind::StorageWriteRgba8Unorm => wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
                         format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    BindingKind::StorageWriteRgba16Float => wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         view_dimension: wgpu::TextureViewDimension::D2,
                     },
                     BindingKind::UniformBuffer => wgpu::BindingType::Buffer {

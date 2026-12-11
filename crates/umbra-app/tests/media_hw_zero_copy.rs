@@ -184,6 +184,7 @@ fn render_gradient_into_pool(
                     binding: 0,
                     resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&params).to_vec()),
                 },
+                PassBindingDesc::tile_info(),
             ],
         })
         .expect("add gradient pass");

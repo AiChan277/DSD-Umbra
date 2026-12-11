@@ -23,6 +23,7 @@ use windows::core::Interface;
 use super::{Dx12SharedEncodeSurface, ImportedYuvFrame, InteropSubmitGuard, SharedDeviceDesc};
 use crate::device::{AdapterSummary, GpuDevice};
 use crate::error::GpuError;
+use crate::memory::{MemPool, texture_desc_bytes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SlotKey {
@@ -493,6 +494,11 @@ pub(crate) fn import_dx12_yuv_frame(
             plane2: None,
             submit_guard: guard,
             _keep_alive_textures: vec![tex],
+            _ledger: vec![Arc::new(gpu.ledger().register(
+                MemPool::VideoSurfaces,
+                "umbra-dx12-decoded-yuv",
+                texture_desc_bytes(&desc),
+            ))],
         });
     }
 
@@ -576,6 +582,18 @@ pub(crate) fn import_dx12_yuv_frame(
         plane2: None,
         submit_guard: guard,
         _keep_alive_textures: vec![tex0, tex1],
+        _ledger: vec![
+            Arc::new(gpu.ledger().register(
+                MemPool::VideoSurfaces,
+                "umbra-dx12-plane0",
+                texture_desc_bytes(&desc0),
+            )),
+            Arc::new(gpu.ledger().register(
+                MemPool::VideoSurfaces,
+                "umbra-dx12-plane1",
+                texture_desc_bytes(&desc1),
+            )),
+        ],
     })
 }
 
@@ -721,6 +739,18 @@ pub fn open_shared_encode_surface(
         signal_fence_value: 0,
         raw_fence_ptr,
         _keep_alive_com: com_keep_alive,
+        _ledger: vec![
+            gpu.ledger().register(
+                MemPool::VideoSurfaces,
+                "umbra-dx12-enc-y",
+                texture_desc_bytes(&y_desc),
+            ),
+            gpu.ledger().register(
+                MemPool::VideoSurfaces,
+                "umbra-dx12-enc-uv",
+                texture_desc_bytes(&uv_desc),
+            ),
+        ],
     })
 }
 

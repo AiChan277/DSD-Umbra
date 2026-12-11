@@ -351,6 +351,21 @@ The pool is bounded by the render graph budget (section 9.3, rules ME-1 and ME-4
 When the budget would be exceeded the graph is split into tiles (vertical strips with an overlap equal
 to the largest filter radius in the graph) instead of failing.
 
+Tiling rules (M2-14):
+
+* A pass binds an input as `SampledTexture` when it reads at its own pixel (within the filter radius
+  the graph declares through `note_filter_radius`), or as `SampledTextureWhole` when it resamples at
+  arbitrary positions (layer transforms). Images read whole, images of another size than the output,
+  and every image they are computed from are computed once at full size; all other passes run once
+  per strip on strip-sized textures, and each finished strip is copied into the assembled output.
+* Passes whose result depends on frame coordinates (generators, transforms) include
+  `shaders/common/tile.wgsl` and bind `TileInfo` at `@group(2) @binding(0)`: the strip origin and
+  the frame size. Untiled, the origin is zero, so tiled and untiled renders compute every pixel from
+  the same coordinates and are bit-identical (VG-MEM-002).
+* Automatic tiling starts when the compiled peak does not fit the pool's free budget; the strip count
+  leaves room for one strip plus the assembled output. `--debug-force-tiles N` (and
+  `RenderGraph::set_forced_tiles`) forces N strips for tests.
+
 ### 6.6 Caches
 
 | Cache | Key | Location | Eviction |
@@ -476,6 +491,21 @@ packet --> FFmpeg hwaccel on the renderer's device
    --> the surface returns to the decoder pool via lease unlock / fence completion
 ```
 
+**Path A cross-API (Vulkan renderer, stream without a Vulkan Video profile).** When the Vulkan
+driver cannot decode the stream (no Vulkan Video profile, or AV1 without
+`VK_KHR_video_maintenance1`), the reader opens D3D12VA on the **same adapter**, selected by the
+renderer's LUID (`VkPhysicalDeviceIDProperties::deviceLUID` mapped to the DXGI adapter index), with
+FFmpeg's own `ID3D12Device`. `umbra-gpu/src/interop/dx12_vk.rs` copies both planes of each decoded
+texture GPU to GPU (`CopyTextureRegion` into placed footprints) into a shared D3D12 buffer that is
+imported into the renderer's `VkDevice` (`VK_KHR_external_memory_win32`, handle type
+`D3D12_RESOURCE`), ordered by a shared `ID3D12Fence` imported as a Vulkan timeline semaphore
+(`VK_KHR_external_semaphore_win32`, `D3D12_FENCE`); the renderer then runs `copy_buffer_to_texture`
+into the plane textures. At most 8 shared buffers per layout, recycled when the renderer's
+submission completes; the module keeps its own reference to `d3d12.dll` because FFmpeg unloads the
+library when its device context is freed. 0 CPU bytes copied; the clip shows "Decode: hardware
+zero-copy (d3d12va to vulkan)". Condition to use it: the device enables both win32 external
+extensions (`can_import_d3d12_into_vulkan`), otherwise Path B.
+
 **Path B, upload.** Software decode (or a stream whose profile the video engine does not support):
 planes are written with `av_image_copy_plane` directly into a mapped wgpu staging buffer slice lent
 by Rust (row pitch 256), `copy_buffer_to_texture`, then the same `yuv_to_rgb.wgsl`. Exactly one copy,
@@ -542,7 +572,7 @@ Umbra must stay usable on an 8 GB laptop with an integrated GPU and scale to 8K 
 | ME-7 | Streaming I/O: media files are never loaded whole; demuxers read with bounded buffers; audio waveforms use pre-computed peak files; still images above 64 MP are decoded in tiles. | code review |
 | ME-8 | No per-frame heap allocation on the playback hot path (T1, T3 audio callback): frame-scoped arenas and pre-allocated parameter buffers; GPU uniform data uses a ring buffer. | `assert_no_alloc` tests (HR-02) and allocation counter test on 300 played frames |
 | ME-9 | Neural Engine models run on tiles with overlap and feathered blending, load weights lazily, and unload after the job; at most one model is resident unless the budget allows more. | VG-STU-003 |
-| ME-10 | Accounting: every GPU allocation goes through the pool with a label; `umbra-app --mem-report` and the Help > Memory panel show per-pool usage, peak, and budget. | VG-MEM-001 |
+| ME-10 | Accounting: every GPU allocation goes through the pool with a label; `umbra-app --mem-report` and the Help > Memory panel show per-pool usage, peak, and budget. Allocations are made only through `GpuDevice::alloc_buffer` / `alloc_texture` (or registered in the ledger for imported hardware surfaces and imported external-memory buffers), with a `umbra-` label, checked by `check_gates.py`. The device uses wgpu `MemoryHints::MemoryUsage` so allocator blocks track the pooled textures instead of reserving large blocks. | VG-MEM-001 |
 | ME-11 | Project data is compact: clips reference media by id, keyframes store only changed parameters, undo stores command diffs, analysis results (tracking, transcripts, depth) live in the project's cache folder, not in the project file. | project file of a 1 000 clip timeline <= 5 MB |
 
 Memory targets (validated in M3 and M8 on the vendor matrix):

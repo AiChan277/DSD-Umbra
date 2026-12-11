@@ -27,7 +27,18 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     `QueryVideoMemoryInfo` & `RegisterVideoMemoryBudgetChangeNotificationEvent` across `cpp/common`
     + `umbra-ffi`, live device-loss recovery with Viewer notice + `--debug-lose-device-after 30`,
     and CI WARP job).
-- **M2 — Media I/O**: In progress (`M2-01`..`M2-13` done; `M2-14` remaining).
+- **M2 — Media I/O**: Done (`M2-01`..`M2-14`) on NVIDIA, Intel and WARP, DX12 and Vulkan; closed by
+  the Licensor's decision of 2026-12-11 with the flag **not certified for AMD hardware, no test unit**
+  (R-15; `docs/phases/M2-report.md`).
+  - M2-14: `MemoryLedger` with seven labelled pools (`umbra-gpu/src/memory.rs`); every buffer and
+    texture through `GpuDevice::alloc_buffer` / `alloc_texture` (checked by `check_gates.py`), imported
+    decoder surfaces registered as `video_surfaces`; budgets from the OS budget applied on change;
+    `umbra-app --mem-report` and Help > Memory panel; `GpuFrameCache` (`Rgba16Float`, LRU, pinning,
+    budget-following) and `RamFrameCache` (`umbra-gpu/src/cache.rs`); tiled render graph executor
+    (`TileInfo`, `--debug-force-tiles N`, automatic tiling under budget pressure); wgpu
+    `MemoryHints::MemoryUsage`. 4K HEVC Main 10 playback (60 s, 3 frames in flight): NVIDIA DX12 VRAM
+    761 MB, NVIDIA Vulkan 1536 MB, Intel DX12 774 MB (target 1.6 GB). `RamFrameCache` has no playback
+    consumer yet; the viewer playback of M3-02 wires it in.
   - M2-13: ProRes and DNxHD/DNxHR split codec (`crates/umbra-app/src/codec/`, adapted from
     FilmCraft under MIT OR Apache-2.0): T4 slice entropy decode and encode, `shaders/codec/`
     (`idct8x8`, `fdct8x8`, `prores_dequant`, `dnx_dequant`, `prores_slice_bits`) with CPU twins on
@@ -48,6 +59,8 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
 Test hardware (R-15): NVIDIA GeForce RTX 5060 Laptop GPU and Intel integrated graphics are available
 on the developer laptop. **No AMD GPU is available yet**: AMD rows of every vendor-matrix gate are
 "pending hardware" until the Licensor provides an RDNA 2 or newer GPU (discrete or Radeon 680M/780M).
+M2 is closed without AMD rows by the Licensor's decision ("not certified for AMD hardware, no test
+unit"); the AMD rows stay open and are run when a unit is available.
 
 Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 
@@ -109,5 +122,9 @@ Not implemented until the Licensor holds the licence; the UI states that the fea
 
 ## Deviations from the specs
 
-None recorded. Any deviation found during implementation is recorded here with the spec section, the
-reason and the ADR or PAR task that resolves it.
+Any deviation found during implementation is recorded here with the spec section, the reason and the
+ADR or PAR task that resolves it.
+
+| Spec | Deviation | Reason | Resolution |
+|---|---|---|---|
+| R-15 | M2 closed without AMD verification | No AMD test unit | Licensor decision 2026-12-11: "not certified for AMD hardware, no test unit" |

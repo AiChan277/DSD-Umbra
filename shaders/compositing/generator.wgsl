@@ -1,5 +1,7 @@
 // DSD Umbra — Edit/Stage compositing: solid and linear-gradient generators.
 // Output is premultiplied scene-linear RGBA32F into dst_img (ARCHITECTURE §6.2).
+// Gradients use frame coordinates from TILE, so tiled renders match untiled ones (ME-4).
+//!include "common/tile.wgsl"
 
 struct GenParams {
     from_rgba: vec4f,
@@ -19,7 +21,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     if (i32(G.opts.x) == 0) {
         col = G.from_rgba;
     } else {
-        let uv = (vec2f(id.xy) + vec2f(0.5)) / vec2f(dims);
+        let uv = (vec2f(tile_frame_px(id)) + vec2f(0.5)) / vec2f(tile_frame_size());
         let t = clamp((uv.x - 0.5) * G.opts.y + (uv.y - 0.5) * G.opts.z + 0.5, 0.0, 1.0);
         col = mix(G.from_rgba, G.to_rgba, t);
     }

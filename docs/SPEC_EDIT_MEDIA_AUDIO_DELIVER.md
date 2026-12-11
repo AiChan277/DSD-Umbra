@@ -601,7 +601,7 @@ GPU Support Matrix, AMD AMF/VCN documentation, Intel media capability tables).
 |---|---|---|---|
 | H.264 High 8-bit 4:2:0 | Fixed, all three vendors | Fixed, all three vendors (NVENC, AMF, QSV, MF) | decode FFmpeg; encode OpenH264 |
 | H.264 High 10 / High 4:2:2 10-bit | Probe (NVIDIA Blackwell, RTX 50 series) | Probe (NVIDIA Blackwell) | decode FFmpeg; encode none (codec greyed out) |
-| HEVC Main / Main 10 4:2:0 | Fixed, all three vendors | Fixed, all three vendors | decode FFmpeg; encode none |
+| HEVC Main / Main 10 4:2:0 | Fixed, all three vendors. On a Vulkan renderer whose driver has no Vulkan Video profile for the stream (Intel `101.6737`: HEVC Main 10) the reader decodes on D3D12VA on the same adapter and imports the planes into Vulkan without a CPU copy (ARCHITECTURE 9.1, "Path A cross-API"; the clip shows "Decode: hardware zero-copy (d3d12va to vulkan)", `frames_copied_cpu` stays 0; `PAR-MED-HW-VK10`, resolved in M2-14) | Fixed, all three vendors | decode FFmpeg; encode none |
 | HEVC 4:2:2 10-bit | Probe (Intel Gen12 and newer, NVIDIA Blackwell) | Probe (Intel Arc and newer, NVIDIA Blackwell) | decode FFmpeg |
 | HEVC 4:4:4 8/10-bit | Probe (NVIDIA Turing and newer, Intel Gen11 and newer) | Probe (same) | decode FFmpeg |
 | MV-HEVC (stereo, spatial) | Probe | Probe (NVENC, SPEC_STUDIO 1.1) | decode FFmpeg (base view) |
@@ -841,9 +841,9 @@ base theme named by `extends`).
 | VG-MED-002 | frame-accurate seek (7.1) | M2-02 |
 | VG-MED-003 | decode-to-RGBA golden frames for 8-bit 4:2:0, 10-bit 4:2:2, 4:4:4 BT.709 and BT.2020 | M2-04 |
 | VG-HW-001..006 | hardware codec matrix (7.6) | M2-10 to M2-13 |
-| VG-MEM-001 | `--mem-report` per-pool accounting equals the sum of live allocations; idle and 4K playback targets of ARCHITECTURE 9.5 met on each vendor | M2-14 |
-| VG-MEM-002 | forced tiling render equals the untiled render bit-exactly (golden scenes) | M2-14 |
-| VG-MEM-003 | budget halved at runtime during 4K playback: caches shrink, playback continues (lower proxy resolution allowed), no out-of-memory error | M2-14 |
+| VG-MEM-001 | `--mem-report` per-pool accounting equals the sum of live allocations; idle and 4K playback targets of ARCHITECTURE 9.5 met on each vendor. RAM is the process working set, VRAM the OS (DXGI local segment) usage of the process, which includes hardware decoder surfaces and driver memory outside the ledger. The 4K row is measured by `--decode-bench target/test-media/hevc_4k_10bit.mp4 --seconds 60 --mem-report` (decode, upload and RGBA32F conversion with at most 3 frames in flight on the GPU, the playback pipeline depth; the 6-node timeline part of the 9.5 scenario is re-measured in M3). Test: `mem_vg_mem_001_ledger_matches_live_allocations` | M2-14 |
+| VG-MEM-002 | forced tiling render equals the untiled render bit-exactly (golden scenes, `Rgba32Float` readback compared bit by bit at 3, 4 and 7 strips; automatic tiling under a reduced budget on the generator scenes). Test: `mem_vg_mem_002_forced_tiling_is_bit_exact` | M2-14 |
+| VG-MEM-003 | budget halved at runtime during 4K playback: caches shrink, playback continues (lower proxy resolution allowed), no out-of-memory error. Test: `mem_vg_mem_003_budget_halved_during_4k_playback` (48 frames filling the `Rgba16Float` clip cache, OS budget halved, 48 more frames) | M2-14 |
 | VG-EDT-001 | property test: random sequences of edit/trim commands keep I-TL-1 and undo restores the exact prior timeline | M3-04..M3-06 |
 | VG-EDT-002 | composite modes CPU vs GPU, 29 modes x 1 000 random pixel pairs | M3-09 |
 | VG-EDT-003 | A/V sync (10) | M3-10 |

@@ -20,6 +20,7 @@ use umbra_core::project::Project;
 use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher};
 use umbra_gpu::device::{AdapterSelector, GpuBackend, GpuConfig, GpuDevice};
 use umbra_gpu::error::GpuError;
+use umbra_gpu::memory::{GpuTexture, MemPool};
 use umbra_gpu::wgpu;
 use umbra_ui::commands::{KeymapPresetId, default_user_overlay_path};
 use umbra_ui::hardware::HardwareBackendChoice;
@@ -512,6 +513,7 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
     };
     let gpu = GpuDevice::new(&options.gpu_config)?;
     let (dxgi_info, _, budgets) = hardware::query_adapter_memory(gpu.info());
+    gpu.ledger().apply_budgets(&budgets);
     let budget_watcher =
         DxgiBudgetWatcher::open(gpu.info().vendor, gpu.info().device, &gpu.info().name);
     let viewer_gpu = ViewerGpuSession::new(&gpu, shaders_dir, Some(budgets.render_graph_bytes));
@@ -577,6 +579,7 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         smoke_idle_samples: Vec::new(),
         smoke_driver: None,
         exit_error: None,
+        memory_refreshed: None,
     };
     if app.options.smoke {
         app.smoke_driver = Some(SmokeDriver::new(
@@ -631,26 +634,27 @@ fn select_present_mode(
     wgpu::PresentMode::Fifo
 }
 
-fn upload_icon_atlas(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-) -> (wgpu::Texture, wgpu::TextureView) {
+fn upload_icon_atlas(gpu: &GpuDevice) -> (GpuTexture, wgpu::TextureView) {
+    let queue = gpu.queue();
     let rgba = icons::atlas_rgba_aa(1.0);
     let size = wgpu::Extent3d {
         width: icons::ATLAS_WIDTH,
         height: icons::ATLAS_HEIGHT,
         depth_or_array_layers: 1,
     };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("umbra-icon-atlas"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
+    let texture = gpu.alloc_texture(
+        MemPool::Viewer,
+        &wgpu::TextureDescriptor {
+            label: Some("umbra-icon-atlas"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &texture,
@@ -677,8 +681,8 @@ struct LiveRuntime {
     imgui: Context,
     platform: WinitPlatform,
     route: WinitViewportRoute,
-    offscreen_tex: Option<wgpu::Texture>,
-    _icon_texture: wgpu::Texture,
+    offscreen_tex: Option<GpuTexture>,
+    _icon_texture: GpuTexture,
     _icon_view: wgpu::TextureView,
     _icon_ext_id: ExternalTextureId,
     icon_tex_id: TextureId,
@@ -715,6 +719,7 @@ struct GuiRunner {
     smoke_idle_samples: Vec<f64>,
     smoke_driver: Option<SmokeDriver>,
     exit_error: Option<String>,
+    memory_refreshed: Option<std::time::Instant>,
 }
 
 fn backend_to_ui(b: GpuBackend) -> HardwareBackendChoice {
@@ -812,6 +817,7 @@ impl GuiRunner {
         });
         let new_gpu = GpuDevice::new(&new_cfg)?;
         let (dxgi_info, _, budgets) = hardware::query_adapter_memory(new_gpu.info());
+        new_gpu.ledger().apply_budgets(&budgets);
         let watcher = DxgiBudgetWatcher::open(
             new_gpu.info().vendor,
             new_gpu.info().device,
@@ -964,7 +970,7 @@ impl GuiRunner {
         let route = WinitViewportRoute::attach(&mut imgui, &platform, renderer)
             .map_err(|e| anyhow::anyhow!("WinitViewportRoute::attach failed: {e}"))?;
 
-        let (icon_texture, icon_view) = upload_icon_atlas(self.gpu.device(), self.gpu.queue());
+        let (icon_texture, icon_view) = upload_icon_atlas(&self.gpu);
         let icon_ext_id =
             route.register_external_texture(&icon_view).context("register SDF icon atlas")?;
         let icon_tex_id = icon_ext_id.texture_id();
@@ -1026,6 +1032,7 @@ impl GuiRunner {
         if let Some(updated) = self.budget_watcher.poll_changed() {
             let os = hardware::dxgi_to_os_snapshot(&updated);
             let budgets = self.gpu.budgets_with_os(os);
+            self.gpu.ledger().apply_budgets(&budgets);
             self.viewer_gpu.set_budget(budgets.render_graph_bytes);
             self.dxgi_info = updated;
             self.budget_change_events += 1;
@@ -1114,6 +1121,15 @@ impl GuiRunner {
             driver.pre_frame(&mut self.shell, &mut rt.imgui);
         }
 
+        // Help > Memory refreshes twice a second while open (ME-10).
+        if self.shell.memory_panel_open()
+            && self.memory_refreshed.is_none_or(|t| t.elapsed().as_millis() >= 500)
+        {
+            let snap = crate::mem_report::MemSnapshot::capture(&self.gpu);
+            self.shell.set_memory_snapshot(snap.to_panel());
+            self.memory_refreshed = Some(std::time::Instant::now());
+        }
+
         let frame = rt.imgui.begin_frame();
         self.shell.draw(frame.ui());
         if let Err(e) = rt.platform.prepare_render(frame.ui(), &rt.window) {
@@ -1174,8 +1190,9 @@ impl GuiRunner {
             let needs_alloc =
                 rt.offscreen_tex.as_ref().is_none_or(|t| t.width() != cw || t.height() != ch);
             if needs_alloc {
-                rt.offscreen_tex =
-                    Some(self.gpu.device().create_texture(&wgpu::TextureDescriptor {
+                rt.offscreen_tex = Some(self.gpu.alloc_texture(
+                    MemPool::Viewer,
+                    &wgpu::TextureDescriptor {
                         label: Some("umbra-ui-offscreen-target"),
                         size: wgpu::Extent3d { width: cw, height: ch, depth_or_array_layers: 1 },
                         mip_level_count: 1,
@@ -1185,7 +1202,8 @@ impl GuiRunner {
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                             | wgpu::TextureUsages::COPY_SRC,
                         view_formats: &[],
-                    }));
+                    },
+                ));
             }
             if let Some(ref tex) = rt.offscreen_tex {
                 let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1478,16 +1496,19 @@ fn capture_offscreen_page_png(
     if let Some(parent) = out_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("umbra-ui-par-capture"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let tex = gpu.alloc_texture(
+        MemPool::Viewer,
+        &wgpu::TextureDescriptor {
+            label: Some("umbra-ui-par-capture"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        },
+    );
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("umbra-ui-par-capture-encoder"),
@@ -1514,12 +1535,15 @@ fn capture_offscreen_page_png(
             .map_err(|e| anyhow::anyhow!("{e}"))?;
     }
     let bytes_per_row = (width * 4).div_ceil(256) * 256;
-    let buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("umbra-ui-par-readback"),
-        size: u64::from(bytes_per_row) * u64::from(height),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
+    let buf = gpu.alloc_buffer(
+        MemPool::Staging,
+        &wgpu::BufferDescriptor {
+            label: Some("umbra-ui-par-readback"),
+            size: u64::from(bytes_per_row) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        },
+    );
     encoder.copy_texture_to_buffer(
         tex.as_image_copy(),
         wgpu::TexelCopyBufferInfo {

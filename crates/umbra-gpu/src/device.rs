@@ -466,6 +466,7 @@ pub struct GpuDevice {
     device_lost: Arc<AtomicBool>,
     lost_reason: Arc<Mutex<Option<String>>>,
     uncaptured_error: Arc<Mutex<Option<String>>>,
+    ledger: crate::memory::MemoryLedger,
 }
 
 impl fmt::Debug for GpuDevice {
@@ -537,7 +538,9 @@ impl GpuDevice {
             required_features,
             required_limits,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            memory_hints: wgpu::MemoryHints::Performance,
+            // Size device-memory blocks to need: frame-sized textures are pooled by the graph, so large
+            // blocks only add reserved slack to the VRAM footprint (ARCH 9.5 targets, ME-10).
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             trace: wgpu::Trace::Off,
         };
 
@@ -592,7 +595,42 @@ impl GpuDevice {
             device_lost,
             lost_reason,
             uncaptured_error,
+            ledger: crate::memory::MemoryLedger::new(),
         })
+    }
+
+    /// Memory ledger of this device: every GPU allocation, per pool (ME-10).
+    #[must_use]
+    pub const fn ledger(&self) -> &crate::memory::MemoryLedger {
+        &self.ledger
+    }
+
+    /// Create a buffer accounted in `pool` under the descriptor's label (HR-14).
+    #[must_use]
+    pub fn alloc_buffer(
+        &self,
+        pool: crate::memory::MemPool,
+        desc: &wgpu::BufferDescriptor<'_>,
+    ) -> crate::memory::GpuBuffer {
+        let buffer = self.device.create_buffer(desc);
+        let alloc = self.ledger.register(pool, desc.label.unwrap_or("umbra-unlabelled"), desc.size);
+        crate::memory::GpuBuffer::new(buffer, alloc)
+    }
+
+    /// Create a texture accounted in `pool` under the descriptor's label (HR-14).
+    #[must_use]
+    pub fn alloc_texture(
+        &self,
+        pool: crate::memory::MemPool,
+        desc: &wgpu::TextureDescriptor<'_>,
+    ) -> crate::memory::GpuTexture {
+        let texture = self.device.create_texture(desc);
+        let alloc = self.ledger.register(
+            pool,
+            desc.label.unwrap_or("umbra-unlabelled"),
+            crate::memory::texture_desc_bytes(desc),
+        );
+        crate::memory::GpuTexture::new(texture, alloc)
     }
 
     /// Raw backend device/queue handles exported for zero-copy hardware video interop (`ARCH §9.4`).

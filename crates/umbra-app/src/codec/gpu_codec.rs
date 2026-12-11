@@ -15,6 +15,7 @@ use std::sync::{Arc, mpsc};
 use bytemuck::{Pod, Zeroable};
 use umbra_gpu::device::GpuDevice;
 use umbra_gpu::error::GpuError;
+use umbra_gpu::memory::{GpuBuffer, MemPool};
 use umbra_gpu::pool::{TextureHandle, TextureKey, TexturePool};
 use umbra_gpu::shader_cache::ShaderCache;
 use umbra_gpu::upload::aligned_row_bytes;
@@ -142,17 +143,17 @@ struct CachedPipelines {
 #[derive(Default)]
 pub struct GpuCodecContext {
     pipelines: Option<CachedPipelines>,
-    uniform_dequant: Option<wgpu::Buffer>,
-    uniform_dct: Option<wgpu::Buffer>,
-    packed_levels_buf: Option<(u64, wgpu::Buffer)>,
-    metas_buf: Option<(u64, wgpu::Buffer)>,
-    coeffs_buf: Option<(u64, wgpu::Buffer)>,
-    planes_io_buf: Option<(u64, wgpu::Buffer)>,
-    readback_buf: Option<(u64, wgpu::Buffer)>,
-    uniform_bits: Option<wgpu::Buffer>,
-    slice_ranges_buf: Option<(u64, wgpu::Buffer)>,
-    slice_bits_buf: Option<(u64, wgpu::Buffer)>,
-    slice_bits_readback: Option<(u64, wgpu::Buffer)>,
+    uniform_dequant: Option<GpuBuffer>,
+    uniform_dct: Option<GpuBuffer>,
+    packed_levels_buf: Option<(u64, GpuBuffer)>,
+    metas_buf: Option<(u64, GpuBuffer)>,
+    coeffs_buf: Option<(u64, GpuBuffer)>,
+    planes_io_buf: Option<(u64, GpuBuffer)>,
+    readback_buf: Option<(u64, GpuBuffer)>,
+    uniform_bits: Option<GpuBuffer>,
+    slice_ranges_buf: Option<(u64, GpuBuffer)>,
+    slice_bits_buf: Option<(u64, GpuBuffer)>,
+    slice_bits_readback: Option<(u64, GpuBuffer)>,
     /// First-round slice counts recorded with the FDCT (`candidates`, `counts`).
     slice_bits_precount: Option<(Vec<u8>, Vec<u64>)>,
     /// Second FDCT block buffer of [`Self::encode_prores_frames`].
@@ -267,8 +268,8 @@ impl GpuCodecContext {
     }
 
     fn ensure_storage_buf(
-        slot: &mut Option<(u64, wgpu::Buffer)>,
-        device: &wgpu::Device,
+        slot: &mut Option<(u64, GpuBuffer)>,
+        gpu: &GpuDevice,
         label: &str,
         bytes: u64,
         usage: wgpu::BufferUsages,
@@ -282,32 +283,41 @@ impl GpuCodecContext {
             let usage = slot.as_ref().map_or(usage, |(_, buf)| buf.usage() | usage);
             let cap =
                 slot.as_ref().map_or(0, |(cap, _)| *cap).max(needed.next_power_of_two().max(4096));
-            let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: cap,
-                usage,
-                mapped_at_creation: false,
-            });
+            let buf = gpu.alloc_buffer(
+                MemPool::Codec,
+                &wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: cap,
+                    usage,
+                    mapped_at_creation: false,
+                },
+            );
             *slot = Some((cap, buf));
         }
     }
 
-    fn ensure_uniform_bufs(&mut self, device: &wgpu::Device) {
+    fn ensure_uniform_bufs(&mut self, gpu: &GpuDevice) {
         if self.uniform_dequant.is_none() {
-            self.uniform_dequant = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("umbra-codec-u-dequant"),
-                size: 256,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+            self.uniform_dequant = Some(gpu.alloc_buffer(
+                MemPool::Codec,
+                &wgpu::BufferDescriptor {
+                    label: Some("umbra-codec-u-dequant"),
+                    size: 256,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            ));
         }
         if self.uniform_dct.is_none() {
-            self.uniform_dct = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("umbra-codec-u-dct"),
-                size: 256,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+            self.uniform_dct = Some(gpu.alloc_buffer(
+                MemPool::Codec,
+                &wgpu::BufferDescriptor {
+                    label: Some("umbra-codec-u-dct"),
+                    size: 256,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            ));
         }
     }
 
@@ -482,21 +492,21 @@ impl GpuCodecContext {
         let plane_spec = PlanePackSpec::tex_256_aligned(width, height, cw, height);
         let h_y = pool
             .acquire(
-                gpu.device(),
+                gpu,
                 TextureKey::plane(width, height, wgpu::TextureFormat::R16Unorm),
                 "prores-gpu-y",
             )
             .map_err(|e| e.to_string())?;
         let h_cb = pool
             .acquire(
-                gpu.device(),
+                gpu,
                 TextureKey::plane(cw, height, wgpu::TextureFormat::R16Unorm),
                 "prores-gpu-cb",
             )
             .map_err(|e| e.to_string())?;
         let h_cr = pool
             .acquire(
-                gpu.device(),
+                gpu,
                 TextureKey::plane(cw, height, wgpu::TextureFormat::R16Unorm),
                 "prores-gpu-cr",
             )
@@ -575,24 +585,16 @@ impl GpuCodecContext {
 
         let h_y = pool
             .acquire(
-                gpu.device(),
+                gpu,
                 TextureKey::plane(width, height, wgpu::TextureFormat::R16Unorm),
                 "dnx-gpu-y",
             )
             .map_err(|e| e.to_string())?;
         let h_cb = pool
-            .acquire(
-                gpu.device(),
-                TextureKey::plane(cw, ch, wgpu::TextureFormat::R16Unorm),
-                "dnx-gpu-cb",
-            )
+            .acquire(gpu, TextureKey::plane(cw, ch, wgpu::TextureFormat::R16Unorm), "dnx-gpu-cb")
             .map_err(|e| e.to_string())?;
         let h_cr = pool
-            .acquire(
-                gpu.device(),
-                TextureKey::plane(cw, ch, wgpu::TextureFormat::R16Unorm),
-                "dnx-gpu-cr",
-            )
+            .acquire(gpu, TextureKey::plane(cw, ch, wgpu::TextureFormat::R16Unorm), "dnx-gpu-cr")
             .map_err(|e| e.to_string())?;
 
         let textures = [
@@ -996,7 +998,7 @@ impl GpuCodecContext {
             return Err("empty block list".to_owned());
         }
         let device = gpu.device();
-        self.ensure_uniform_bufs(device);
+        self.ensure_uniform_bufs(gpu);
         let levels_bytes = (entropy.packed_levels.len() * 4) as u64;
         let metas_bytes = std::mem::size_of_val(entropy.blocks.as_slice()) as u64;
         let chunk_cap_blocks = total_blocks.min(CHUNK_BLOCKS);
@@ -1005,28 +1007,28 @@ impl GpuCodecContext {
 
         Self::ensure_storage_buf(
             &mut self.packed_levels_buf,
-            device,
+            gpu,
             "umbra-prores-levels",
             levels_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
         Self::ensure_storage_buf(
             &mut self.metas_buf,
-            device,
+            gpu,
             "umbra-prores-metas",
             metas_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
         Self::ensure_storage_buf(
             &mut self.coeffs_buf,
-            device,
+            gpu,
             "umbra-prores-coeffs",
             coeffs_bytes,
             wgpu::BufferUsages::STORAGE,
         );
         Self::ensure_storage_buf(
             &mut self.planes_io_buf,
-            device,
+            gpu,
             "umbra-prores-out-planes",
             out_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
@@ -1034,7 +1036,7 @@ impl GpuCodecContext {
         if let Some(rb_bytes) = readback_bytes {
             Self::ensure_storage_buf(
                 &mut self.readback_buf,
-                device,
+                gpu,
                 "umbra-codec-readback",
                 rb_bytes,
                 wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
@@ -1179,7 +1181,7 @@ impl GpuCodecContext {
             return Err("empty block list".to_owned());
         }
         let device = gpu.device();
-        self.ensure_uniform_bufs(device);
+        self.ensure_uniform_bufs(gpu);
         let levels_bytes = (entropy.packed_levels.len() * 4) as u64;
         let metas_bytes = std::mem::size_of_val(entropy.blocks.as_slice()) as u64;
         let chunk_cap_blocks = total_blocks.min(CHUNK_BLOCKS);
@@ -1188,28 +1190,28 @@ impl GpuCodecContext {
 
         Self::ensure_storage_buf(
             &mut self.packed_levels_buf,
-            device,
+            gpu,
             "umbra-dnx-levels",
             levels_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
         Self::ensure_storage_buf(
             &mut self.metas_buf,
-            device,
+            gpu,
             "umbra-dnx-metas",
             metas_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
         Self::ensure_storage_buf(
             &mut self.coeffs_buf,
-            device,
+            gpu,
             "umbra-dnx-coeffs",
             coeffs_bytes,
             wgpu::BufferUsages::STORAGE,
         );
         Self::ensure_storage_buf(
             &mut self.planes_io_buf,
-            device,
+            gpu,
             "umbra-dnx-out-planes",
             out_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
@@ -1217,7 +1219,7 @@ impl GpuCodecContext {
         if let Some(rb_bytes) = readback_bytes {
             Self::ensure_storage_buf(
                 &mut self.readback_buf,
-                device,
+                gpu,
                 "umbra-codec-readback",
                 rb_bytes,
                 wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
@@ -1356,11 +1358,10 @@ impl GpuCodecContext {
         let Ok(ranges) = prores::slice_block_ranges(cfg) else {
             return false;
         };
-        let device = gpu.device();
         let bytes = std::mem::size_of_val(ranges.as_slice()) as u64;
         Self::ensure_storage_buf(
             &mut self.slice_ranges_buf,
-            device,
+            gpu,
             "umbra-prores-slice-ranges",
             bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -1417,24 +1418,27 @@ impl GpuCodecContext {
         }
         let device = gpu.device();
         if self.uniform_bits.is_none() {
-            self.uniform_bits = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("umbra-codec-u-slice-bits"),
-                size: std::mem::size_of::<SliceBitsUniform>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+            self.uniform_bits = Some(gpu.alloc_buffer(
+                MemPool::Codec,
+                &wgpu::BufferDescriptor {
+                    label: Some("umbra-codec-u-slice-bits"),
+                    size: std::mem::size_of::<SliceBitsUniform>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            ));
         }
         let out_bytes = (slice_count * qs.len() * 4) as u64;
         Self::ensure_storage_buf(
             &mut self.slice_bits_buf,
-            device,
+            gpu,
             "umbra-prores-slice-bits",
             out_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
         Self::ensure_storage_buf(
             &mut self.slice_bits_readback,
-            device,
+            gpu,
             "umbra-prores-slice-bits-readback",
             out_bytes,
             wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
@@ -1530,7 +1534,7 @@ impl GpuCodecContext {
             return Err("empty FDCT block list".to_owned());
         }
         let device = gpu.device();
-        self.ensure_uniform_bufs(device);
+        self.ensure_uniform_bufs(gpu);
 
         let in_bytes = (plane_spec.total_u32 as u64) * 4;
         let metas_bytes = std::mem::size_of_val(self.encode_metas_host.as_slice()) as u64;
@@ -1539,28 +1543,28 @@ impl GpuCodecContext {
 
         Self::ensure_storage_buf(
             &mut self.planes_io_buf,
-            device,
+            gpu,
             "umbra-fdct-in-planes",
             in_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
         Self::ensure_storage_buf(
             &mut self.metas_buf,
-            device,
+            gpu,
             "umbra-fdct-metas",
             metas_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
         Self::ensure_storage_buf(
             &mut self.coeffs_buf,
-            device,
+            gpu,
             "umbra-fdct-coeffs",
             coeffs_bytes,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
         Self::ensure_storage_buf(
             &mut self.readback_buf,
-            device,
+            gpu,
             "umbra-fdct-readback",
             coeffs_bytes,
             wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
@@ -1827,21 +1831,21 @@ fn upload_raw_planes_to_pool(
 ) -> Result<DecodedCodecGpuPlanes, String> {
     let h_y = pool
         .acquire(
-            gpu.device(),
+            gpu,
             TextureKey::plane(w, h, wgpu::TextureFormat::R16Unorm),
             &format!("{prefix}-y"),
         )
         .map_err(|e| e.to_string())?;
     let h_cb = pool
         .acquire(
-            gpu.device(),
+            gpu,
             TextureKey::plane(cw, ch, wgpu::TextureFormat::R16Unorm),
             &format!("{prefix}-cb"),
         )
         .map_err(|e| e.to_string())?;
     let h_cr = pool
         .acquire(
-            gpu.device(),
+            gpu,
             TextureKey::plane(cw, ch, wgpu::TextureFormat::R16Unorm),
             &format!("{prefix}-cr"),
         )

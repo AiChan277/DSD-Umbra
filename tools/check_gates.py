@@ -6,6 +6,12 @@ HR-09  Every TODO/FIXME must carry a task id, e.g. `TODO(M4-07): ...`.
 HR-09  `docs/STATUS.md` must exist and list every `Status::Unsupported` source file.
 HR-03  No `todo!()`, `unimplemented!()` or `dbg!()` in Rust sources (also enforced by clippy).
 VG-STU-001  Every task id (`M4-07`) cited in `docs/**/*.md`, `AGENTS.md` or `README.md` exists in `TASKS.md`.
+HR-14  GPU memory is allocated only through the ledger (`crates/umbra-gpu/src/memory.rs` via
+       `GpuDevice::alloc_buffer` / `alloc_texture`); textures and buffers imported with
+       `create_texture_from_hal` / `create_buffer_from_hal` are registered in the same file that
+       imports them (ME-10, VG-MEM-001). The raw Vulkan `vkCreateBuffer` of such an import (ash
+       call with an allocation-callbacks argument, `create_buffer(&info, None)`) is allowed only in
+       `crates/umbra-gpu/src/interop/` and only in a file that registers the import.
 """
 from __future__ import annotations
 
@@ -35,6 +41,12 @@ EMOJI = re.compile(
 )
 TODO = re.compile(r"\b(TODO|FIXME|XXX)\b(?!\([A-Z0-9]+-[A-Z0-9-]+\))")
 RUST_BANNED = re.compile(r"\b(todo|unimplemented|dbg)!\s*\(")
+RAW_GPU_ALLOC = re.compile(r"\.(create_buffer|create_buffer_init|create_texture)\s*\(")
+# ash `Device::create_buffer(&info, allocation_callbacks)`: the VkBuffer of an external-memory import.
+VK_IMPORT_BUFFER = re.compile(r"\.create_buffer\s*\(&\w+,\s*None\)")
+INTEROP_DIR = "crates/umbra-gpu/src/interop/"
+LEDGER_FILE = "crates/umbra-gpu/src/memory.rs"
+DEVICE_FILE = "crates/umbra-gpu/src/device.rs"
 TASK_ID = re.compile(r"\bM\d{1,2}-\d{2}\b")
 HEX_COLOR_LITERAL = re.compile(r'"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?"')
 FORBIDDEN_BRAND_TERMS = (
@@ -75,6 +87,24 @@ def main() -> int:
                 errors.append(f"{rel}:{n}: TODO/FIXME without task id, use TODO(M4-07) (HR-09)")
             if p.suffix == ".rs" and RUST_BANNED.search(line):
                 errors.append(f"{rel}:{n}: todo!/unimplemented!/dbg! is forbidden (HR-03)")
+    for p in (ROOT / "crates").rglob("*.rs"):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel in (LEDGER_FILE, DEVICE_FILE) or "/src/" not in rel:
+            continue
+        src = p.read_text(encoding="utf-8")
+        registered_import = (
+            rel.startswith(INTEROP_DIR) and "create_buffer_from_hal" in src and ".register(" in src
+        )
+        for n, line in enumerate(src.splitlines(), 1):
+            if registered_import and VK_IMPORT_BUFFER.search(line):
+                continue
+            if not line.lstrip().startswith("//") and RAW_GPU_ALLOC.search(line):
+                errors.append(
+                    f"{rel}:{n}: GPU allocation outside the memory ledger; use GpuDevice::alloc_buffer/alloc_texture (HR-14)"
+                )
+        for importer in ("create_texture_from_hal", "create_buffer_from_hal"):
+            if importer in src and ".register(" not in src:
+                errors.append(f"{rel}: {importer} without registering the import in the memory ledger (HR-14)")
     status = ROOT / "docs" / "STATUS.md"
     if not status.exists():
         errors.append("docs/STATUS.md missing (HR-09)")

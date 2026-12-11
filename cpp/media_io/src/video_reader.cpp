@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <list>
 #include <mutex>
@@ -32,6 +33,7 @@ extern "C" {
 #include <libavutil/hwcontext.h>
 #ifdef _WIN32
 #include <libavutil/hwcontext_d3d12va.h>
+#include <dxgi1_4.h>
 #endif
 #include <libavutil/hwcontext_vulkan.h>
 #include <libavutil/imgutils.h>
@@ -99,6 +101,38 @@ struct HwCtxCloser {
 
 using HwCtxPtr = std::unique_ptr<AVBufferRef, HwCtxCloser>;
 
+#ifdef _WIN32
+/// DXGI `EnumAdapters` index of the adapter with `luid_bits`, as the decimal string FFmpeg's
+/// D3D12VA device takes; empty when the LUID is unknown or not found (FFmpeg then uses adapter 0).
+std::string dxgi_adapter_index_for_luid(std::int64_t luid_bits) {
+    if (luid_bits == 0) {
+        return {};
+    }
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || factory == nullptr) {
+        return {};
+    }
+    std::string out;
+    for (UINT i = 0;; ++i) {
+        IDXGIAdapter1* adapter = nullptr;
+        if (FAILED(factory->EnumAdapters1(i, &adapter)) || adapter == nullptr) {
+            break;
+        }
+        DXGI_ADAPTER_DESC1 desc{};
+        const bool ok = SUCCEEDED(adapter->GetDesc1(&desc));
+        adapter->Release();
+        std::int64_t bits = 0;
+        std::memcpy(&bits, &desc.AdapterLuid, sizeof(bits));
+        if (ok && bits == luid_bits) {
+            out = std::to_string(i);
+            break;
+        }
+    }
+    factory->Release();
+    return out;
+}
+#endif
+
 AVPixelFormat select_hw_pix_fmt(AVCodecContext* ctx, const AVPixelFormat* pix_fmts) {
     if (ctx == nullptr || ctx->opaque == nullptr) {
         return AV_PIX_FMT_NONE;
@@ -135,7 +169,15 @@ std::vector<AVHWDeviceType> platform_hw_candidates(const DecodeOptions& opts,
             return {AV_HWDEVICE_TYPE_D3D12VA};
         }
         if (shared_dev->backend() == SharedBackendKind::Vulkan) {
+#if defined(_WIN32)
+            // PAR-MED-HW-VK10: when the Vulkan driver has no Vulkan Video profile for the stream
+            // (Intel 101.6737: HEVC Main 10), decode on D3D12VA with its own device and copy the
+            // planes through the CPU; the clip shows "Decode: hardware (d3d12va)" and the copy is
+            // counted in frames_copied_cpu, never a silent change (HR-13).
+            return {AV_HWDEVICE_TYPE_VULKAN, AV_HWDEVICE_TYPE_D3D12VA};
+#else
             return {AV_HWDEVICE_TYPE_VULKAN};
+#endif
         }
     }
 #if defined(_WIN32)
@@ -733,7 +775,16 @@ struct VideoReader::Impl {
             }
             if (!dev_guard) {
                 AVBufferRef* raw_hw = nullptr;
-                if (const int herr = av_hwdevice_ctx_create(&raw_hw, hw_type, nullptr, nullptr, 0);
+                // Open a non-shared decoder on the renderer's adapter (PAR-MED-HW-VK10), not on
+                // DXGI adapter 0.
+                std::string device_index;
+#ifdef _WIN32
+                if (hw_type == AV_HWDEVICE_TYPE_D3D12VA && shared_device != nullptr) {
+                    device_index = dxgi_adapter_index_for_luid(shared_device->adapter_luid());
+                }
+#endif
+                const char* device_arg = device_index.empty() ? nullptr : device_index.c_str();
+                if (const int herr = av_hwdevice_ctx_create(&raw_hw, hw_type, device_arg, nullptr, 0);
                     herr < 0 || raw_hw == nullptr) {
                     if (raw_hw != nullptr) {
                         av_buffer_unref(&raw_hw);
@@ -768,13 +819,23 @@ struct VideoReader::Impl {
             hw_dev = std::move(dev_guard);
             codec = std::move(c);
             stats.using_hardware = true;
-            using_shared_zero_copy = attached_shared;
-            stats.zero_copy = attached_shared;
+            // PAR-MED-HW-VK10: D3D12VA frames on a Vulkan renderer are copied GPU to GPU through
+            // a shared D3D12 buffer imported into Vulkan (umbra-gpu interop/dx12_vk.rs).
+            const bool cross_api = !attached_shared && shared_device != nullptr &&
+                                   hw_type == AV_HWDEVICE_TYPE_D3D12VA &&
+                                   shared_device->can_import_d3d12_into_vulkan();
+            using_shared_zero_copy = attached_shared || cross_api;
+            stats.zero_copy = using_shared_zero_copy;
             const char* tname = av_hwdevice_get_type_name(hw_type);
             stats.decode_backend = (tname != nullptr) ? tname : "hardware";
-            stats.decode_notice = attached_shared
-                                      ? ("Decode: hardware zero-copy (" + stats.decode_backend + ")")
-                                      : ("Decode: hardware (" + stats.decode_backend + ")");
+            if (attached_shared) {
+                stats.decode_notice = "Decode: hardware zero-copy (" + stats.decode_backend + ")";
+            } else if (cross_api) {
+                stats.decode_notice =
+                    "Decode: hardware zero-copy (" + stats.decode_backend + " to vulkan)";
+            } else {
+                stats.decode_notice = "Decode: hardware (" + stats.decode_backend + ")";
+            }
             return Status::Ok;
         }
 

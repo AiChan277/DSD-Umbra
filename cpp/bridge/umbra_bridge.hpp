@@ -35,6 +35,7 @@ struct Model3dBackendInfo;
 struct Rgb;
 struct DxgiMemorySegment;
 struct DxgiAdapterMemoryInfo;
+struct ProcessMemoryInfo;
 struct FfiAdapterProbeTarget;
 struct FfiHardwareCodecEntry;
 struct FfiAdapterCodecReport;
@@ -231,6 +232,7 @@ ColorBackendInfo color_backend_info();
 Model3dBackendInfo model3d_backend_info();
 // Throws (-> Rust Err) on malformed LUT text.
 std::unique_ptr<CubeLutHandle> parse_cube_lut(rust::Str text);
+ProcessMemoryInfo process_memory_info();
 rust::Vec<DxgiAdapterMemoryInfo> dxgi_enumerate_adapters();
 DxgiAdapterMemoryInfo dxgi_query_adapter_memory(
     std::uint32_t vendor_id, std::uint32_t device_id, rust::Str preferred_name);

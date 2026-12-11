@@ -2,6 +2,7 @@
 // planar homography for multiplane layers), with bilinear or bicubic (Catmull-Rom)
 // filtering. Spec: docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md §4.5 and SPEC_STAGE_PAGE.md §2.
 //!include "common/bindings.wgsl"
+//!include "common/tile.wgsl"
 
 struct XfParams {
     // inverse 3x3 homography rows (dst px -> src px)
@@ -44,7 +45,8 @@ fn sample_bicubic(uv_px: vec2f) -> vec4f {
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     if (!in_bounds(id)) { return; }
-    let d = vec3f(vec2f(id.xy) + vec2f(0.5), 1.0);
+    // Inverse-map from frame coordinates: TILE gives this tile's origin (ME-4).
+    let d = vec3f(vec2f(tile_frame_px(id)) + vec2f(0.5), 1.0);
     let s = vec3f(dot(XF.h0.xyz, d), dot(XF.h1.xyz, d), dot(XF.h2.xyz, d));
     let uv = s.xy / s.z;
     let sd = vec2f(textureDimensions(src_img));

@@ -10,6 +10,8 @@
 //! * [`shader_lib`] — WGSL `//!include` preprocessor and naga validation (gate VG-SHD-001).
 //! * [`user_fx`] — `// @param` annotation parser for hot-reload user effects (§12 of the Edit spec).
 //! * [`budget`] — RGBA32F texture memory accounting for the pool.
+//! * [`memory`] — labelled per-pool ledger of every GPU allocation (ME-10, HR-14).
+//! * [`cache`] — `Rgba16Float` GPU and YUV RAM frame caches with LRU byte budgets (ME-2, ME-6).
 //! * [`upload`] — 256-byte row-pitched staging buffer uploads for planar media (`ARCH §9.1`).
 
 //! * [`interop`] — `wgpu-hal` zero-copy hardware video surface and fence/semaphore interop (`ARCH §9`, ADR-0007).
@@ -17,12 +19,16 @@
 #[forbid(unsafe_code)]
 pub mod budget;
 #[forbid(unsafe_code)]
+pub mod cache;
+#[forbid(unsafe_code)]
 pub mod device;
 #[forbid(unsafe_code)]
 pub mod error;
 #[forbid(unsafe_code)]
 pub mod graph;
 pub mod interop;
+#[forbid(unsafe_code)]
+pub mod memory;
 #[forbid(unsafe_code)]
 pub mod pool;
 #[forbid(unsafe_code)]

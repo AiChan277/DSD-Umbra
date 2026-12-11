@@ -54,6 +54,7 @@ fn solid_pass(
                 binding: 0,
                 resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&params).to_vec()),
             },
+            PassBindingDesc::tile_info(),
         ],
     }
 }

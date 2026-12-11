@@ -9,8 +9,8 @@ use crate::commands::{
 };
 use crate::deliver::{DeliverAdapterProbeSnapshot, DeliverRenderSettings};
 use crate::hardware::{
-    HardwareApplyRequest, HardwareBackendChoice, HardwareStatusSnapshot, format_bytes,
-    format_usage_bytes,
+    HardwareApplyRequest, HardwareBackendChoice, HardwareStatusSnapshot, MemoryPanelSnapshot,
+    format_bytes, format_usage_bytes,
 };
 use crate::i18n::LocaleStrings;
 use crate::icons;
@@ -90,6 +90,8 @@ pub struct UiShellState {
     show_page_nav: bool,
     show_page_labels: bool,
     about_open: bool,
+    memory_open: bool,
+    memory_snapshot: MemoryPanelSnapshot,
     preferences_open: bool,
     preferences_tab: usize,
     hardware_status: HardwareStatusSnapshot,
@@ -211,6 +213,8 @@ impl UiShellState {
             show_page_nav: true,
             show_page_labels: true,
             about_open: false,
+            memory_open: false,
+            memory_snapshot: MemoryPanelSnapshot::default(),
             preferences_open: false,
             preferences_tab: 0,
             hardware_status: HardwareStatusSnapshot::default(),
@@ -656,6 +660,22 @@ impl UiShellState {
     /// Update hardware diagnostics shown in Preferences > Hardware (`M1-13`, `GV-6..GV-9`).
     pub fn set_hardware_status(&mut self, status: HardwareStatusSnapshot) {
         self.hardware_status = status;
+    }
+
+    /// Update the Help > Memory panel (the app refreshes it while [`Self::memory_panel_open`]).
+    pub fn set_memory_snapshot(&mut self, snapshot: MemoryPanelSnapshot) {
+        self.memory_snapshot = snapshot;
+    }
+
+    /// True while Help > Memory is shown.
+    #[must_use]
+    pub const fn memory_panel_open(&self) -> bool {
+        self.memory_open
+    }
+
+    /// Open or close Help > Memory (menu item and smoke tests).
+    pub fn set_memory_panel_open(&mut self, open: bool) {
+        self.memory_open = open;
     }
 
     /// Synchronise selected backend & adapter selector string (`auto`, `warp`, index, name).
@@ -1166,6 +1186,56 @@ impl UiShellState {
         if self.about_open {
             self.draw_about_dialog(ui, &metrics);
         }
+        if self.memory_open {
+            self.draw_memory_panel(ui, &metrics);
+        }
+    }
+
+    /// Help > Memory: per-pool GPU usage, peak and budget, process RAM and OS video memory
+    /// (`ARCHITECTURE.md` 9.5 ME-10, same data as `umbra-app --mem-report`).
+    fn draw_memory_panel(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let mut opened = self.memory_open;
+        let snap = &self.memory_snapshot;
+        ui.window("Memory###help_memory")
+            .size([560.0 * metrics.dpi_scale, 320.0 * metrics.dpi_scale], Condition::Appearing)
+            .opened(&mut opened)
+            .flags(WindowFlags::NO_COLLAPSE)
+            .build(|| {
+                if let Some(_t) = ui.begin_table("help_memory_pools", 5) {
+                    for h in ["Pool", "Live", "Peak", "Budget", "Count"] {
+                        ui.table_setup_column(h, dear_imgui_rs::TableColumnFlags::NONE, None);
+                    }
+                    ui.table_headers_row();
+                    for p in &snap.pools {
+                        ui.table_next_row();
+                        ui.table_next_column();
+                        ui.text(&p.name);
+                        ui.table_next_column();
+                        ui.text(format_usage_bytes(p.live_bytes, true));
+                        ui.table_next_column();
+                        ui.text(format_usage_bytes(p.peak_bytes, true));
+                        ui.table_next_column();
+                        ui.text(p.budget_bytes.map_or_else(|| "-".to_owned(), format_bytes));
+                        ui.table_next_column();
+                        ui.text(p.live_count.to_string());
+                    }
+                }
+                ui.separator();
+                let opt = |v: Option<u64>| {
+                    v.map_or_else(|| "n/a".to_owned(), |b| format_usage_bytes(b, true))
+                };
+                ui.text(format!(
+                    "GPU allocations (ledger): {}",
+                    format_usage_bytes(snap.ledger_total_bytes, true)
+                ));
+                ui.text(format!("Video memory (OS): {}", opt(snap.vram_os_usage_bytes)));
+                ui.text(format!("Process RAM (working set): {}", opt(snap.ram_working_set_bytes)));
+                ui.text(format!(
+                    "Untracked allocator bytes: {}",
+                    opt(snap.allocator_untracked_bytes)
+                ));
+            });
+        self.memory_open = opened;
     }
 
     fn process_shortcuts(&mut self, ui: &Ui) {
@@ -1417,6 +1487,9 @@ impl UiShellState {
         }
         if let Some(_m) = ui.begin_menu(self.strings.menu_title("help", "Help")) {
             let about_label = format!("About {}", self.strings.app.name);
+            if ui.menu_item("Memory") {
+                self.memory_open = true;
+            }
             if ui.menu_item(about_label) {
                 self.about_open = true;
             }

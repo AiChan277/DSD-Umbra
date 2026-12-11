@@ -13,6 +13,8 @@ use crate::error::GpuError;
 
 #[cfg(windows)]
 pub mod dx12;
+#[cfg(windows)]
+mod dx12_vk;
 pub mod vulkan;
 
 /// Active zero-copy graphics API backend.
@@ -149,6 +151,8 @@ pub struct ImportedYuvFrame {
     pub plane2: Option<Arc<wgpu::TextureView>>,
     pub submit_guard: Arc<dyn InteropSubmitGuard>,
     pub _keep_alive_textures: Vec<Arc<wgpu::Texture>>,
+    /// Ledger entries of the imported or copied planes (`MemPool::VideoSurfaces`, ME-10).
+    pub _ledger: Vec<Arc<crate::memory::GpuAllocation>>,
 }
 
 /// Shared D3D12 texture + NT shared handles opened as `ID3D11Texture2D` for NVENC/QSV/AMF (`ARCH §9.2`).
@@ -165,6 +169,7 @@ pub struct Dx12SharedEncodeSurface {
     pub signal_fence_value: u64,
     pub raw_fence_ptr: u64,
     _keep_alive_com: Arc<dyn Any + Send + Sync>,
+    _ledger: Vec<crate::memory::GpuAllocation>,
 }
 
 /// Internal per-device interop state (DX12 copy queue pool + Vulkan transition cmd pool).
@@ -173,6 +178,8 @@ pub struct InteropDeviceCache {
     #[cfg(windows)]
     dx12: std::sync::OnceLock<Result<Arc<dx12::Dx12CopyState>, String>>,
     vk: std::sync::OnceLock<Result<Arc<vulkan::VkSubmitState>, String>>,
+    #[cfg(windows)]
+    dx12_vk: std::sync::Mutex<Option<Arc<dx12_vk::Dx12VkState>>>,
 }
 
 impl InteropDeviceCache {
@@ -188,6 +195,26 @@ impl InteropDeviceCache {
     ) -> Result<&Arc<dx12::Dx12CopyState>, GpuError> {
         let res = self.dx12.get_or_init(|| dx12::Dx12CopyState::new(gpu).map(Arc::new));
         res.as_ref().map_err(|e| GpuError::Interop(e.clone()))
+    }
+
+    /// Cross-API copy state for frames decoded on `d3d_device` (FFmpeg's D3D12VA device) into this
+    /// Vulkan renderer; rebuilt when the decoder device changes.
+    #[cfg(windows)]
+    pub(crate) fn dx12_vk_state(
+        &self,
+        gpu: &GpuDevice,
+        d3d_device: &windows::Win32::Graphics::Direct3D12::ID3D12Device,
+    ) -> Result<Arc<dx12_vk::Dx12VkState>, GpuError> {
+        use windows::core::Interface;
+        let mut slot = self.dx12_vk.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(s) = slot.as_ref()
+            && s.d3d_device_ptr() == d3d_device.as_raw() as usize
+        {
+            return Ok(Arc::clone(s));
+        }
+        let state = Arc::new(dx12_vk::Dx12VkState::new(gpu, d3d_device)?);
+        *slot = Some(Arc::clone(&state));
+        Ok(state)
     }
 
     pub(crate) fn vk_state(
@@ -246,6 +273,24 @@ pub fn import_decoded_yuv_frame(
         } => {
             #[cfg(windows)]
             {
+                if gpu.info().backend == wgpu::Backend::Vulkan {
+                    // D3D12VA frames on a Vulkan renderer (PAR-MED-HW-VK10).
+                    let (resource, d3d_device, wait_fence) =
+                        dx12_vk::borrow_frame(*resource_ptr, *fence_ptr, *fence_value)?;
+                    let state = gpu.interop_cache().dx12_vk_state(gpu, &d3d_device)?;
+                    return dx12_vk::import_dx12_frame_into_vulkan(
+                        gpu,
+                        &state,
+                        dx12_vk::Dx12ToVkFrame {
+                            resource,
+                            subresource_index: *subresource_index,
+                            wait_fence,
+                            width: *width,
+                            height: *height,
+                            owner: Arc::clone(owner),
+                        },
+                    );
+                }
                 dx12::import_dx12_yuv_frame(
                     gpu,
                     dx12::Dx12DecodedImport {

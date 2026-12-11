@@ -878,6 +878,12 @@ std::unique_ptr<CubeLutHandle> parse_cube_lut(rust::Str text) {
     return std::make_unique<CubeLutHandle>(std::move(r.value));
 }
 
+ProcessMemoryInfo process_memory_info() {
+    const auto p = umbra::gpu_sys::query_process_memory();
+    return ProcessMemoryInfo{p.queried, p.working_set_bytes, p.peak_working_set_bytes,
+                             p.private_bytes};
+}
+
 rust::Vec<DxgiAdapterMemoryInfo> dxgi_enumerate_adapters() {
     rust::Vec<DxgiAdapterMemoryInfo> out;
     for (const auto& info : umbra::gpu_sys::enumerate_dxgi_adapters()) {

@@ -13,6 +13,7 @@
 
 mod gui;
 mod hardware;
+mod mem_report;
 mod render_gpu;
 mod render_ref;
 mod scenes;
@@ -129,6 +130,14 @@ struct Cli {
     /// Duration in seconds for `--decode-bench` (default 5.0 s).
     #[arg(long, default_value_t = 5.0)]
     seconds: f64,
+
+    /// Print per-pool GPU memory, process RAM and OS video memory (`ME-10`, `VG-MEM-001`). Alone:
+    /// idle report; with `--decode-bench`: after the run, checked against the ARCH 9.5 targets.
+    #[arg(long)]
+    mem_report: bool,
+    /// Run every render graph in N vertical tiles (`ME-4`, `VG-MEM-002`).
+    #[arg(long, value_name = "N")]
+    debug_force_tiles: Option<u32>,
 }
 
 const EXIT_UNSUPPORTED: u8 = 3;
@@ -186,6 +195,9 @@ fn build_gpu_config(cli: &Cli) -> anyhow::Result<GpuConfig> {
 }
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+    if let Some(n) = cli.debug_force_tiles {
+        umbra_gpu::graph::set_debug_force_tiles(n);
+    }
     if cli.info {
         if cli.codecs {
             return run_info_codecs(cli.json);
@@ -199,7 +211,19 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if let Some(ref bench_path) = cli.decode_bench {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
         let gpu_cfg = build_gpu_config(&cli)?;
-        return run_decode_bench(bench_path, cli.seconds, &gpu_cfg, shaders_dir);
+        return run_decode_bench(
+            bench_path,
+            cli.seconds,
+            &gpu_cfg,
+            shaders_dir,
+            cli.mem_report,
+            cli.json,
+        );
+    }
+    if cli.mem_report && cli.render_test.is_none() {
+        let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
+        let gpu_cfg = build_gpu_config(&cli)?;
+        return run_idle_mem_report(&gpu_cfg, shaders_dir, cli.json);
     }
     if cli.validate_shaders {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
@@ -235,7 +259,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                     renderer
                         .simulate_device_loss("simulated device loss (--debug-lose-device-after)");
                 }
+                if let Some(n) = cli.debug_force_tiles {
+                    renderer.set_forced_tiles(n);
+                }
                 let frame = renderer.render_frame(&project, cli.frame, base_dir);
+                if frame.is_ok() && cli.debug_force_tiles.is_some() {
+                    println!("tiles: {}", renderer.last_tile_count());
+                }
                 if frame.is_ok() {
                     tracing::debug!(
                         frames_copied_cpu = renderer.frames_copied_cpu(),
@@ -560,11 +590,51 @@ fn run_probe(path: &Path) -> anyhow::Result<ExitCode> {
     }
 }
 
+/// `--mem-report` alone: the idle footprint of a renderer with an empty project (ARCH 9.5).
+fn run_idle_mem_report(
+    gpu_cfg: &GpuConfig,
+    shaders_root: PathBuf,
+    json: bool,
+) -> anyhow::Result<ExitCode> {
+    let renderer = render_gpu::GpuRenderer::new(gpu_cfg, shaders_root)?;
+    let snap = mem_report::MemSnapshot::capture(renderer.gpu());
+    print_mem_report(&snap, mem_report::MemTarget::Idle, json)
+}
+
+/// Print `snap` and its ARCH 9.5 target line; failure exit code when the target is exceeded.
+fn print_mem_report(
+    snap: &mem_report::MemSnapshot,
+    target: mem_report::MemTarget,
+    json: bool,
+) -> anyhow::Result<ExitCode> {
+    let verdict = snap.check_target(target);
+    if json {
+        let mut v = snap.to_json();
+        v["target"] = serde_json::json!(target.name());
+        v["target_ok"] = serde_json::json!(verdict.is_ok());
+        println!("{}", serde_json::to_string_pretty(&v)?);
+    } else {
+        print!("{}", snap.to_text());
+    }
+    match verdict {
+        Ok(()) => {
+            println!("mem-target: {} ok", target.name());
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            println!("mem-target: {} FAIL ({e})", target.name());
+            Ok(ExitCode::FAILURE)
+        }
+    }
+}
+
 fn run_decode_bench(
     path: &Path,
     seconds: f64,
     gpu_cfg: &GpuConfig,
     shaders_root: PathBuf,
+    mem_report: bool,
+    json: bool,
 ) -> anyhow::Result<ExitCode> {
     use std::time::{Duration, Instant};
     use umbra_app::codec::dnx as dnx_codec;
@@ -598,6 +668,7 @@ fn run_decode_bench(
 
     let gpu = GpuDevice::new(gpu_cfg)?;
     let (_, _, budgets) = hardware::query_adapter_memory(gpu.info());
+    gpu.ledger().apply_budgets(&budgets);
     let mut pool = TexturePool::new(budgets.render_graph_bytes);
     let mut shaders = ShaderCache::new(shaders_root);
     let target = WorkingColorTarget {
@@ -611,6 +682,8 @@ fn run_decode_bench(
 
     let codec_lc = probe.codec.to_ascii_lowercase();
     let started: Instant;
+    // Taken at the end of the run while the reader, pool and pipelines are alive.
+    let mut mem_snap: Option<mem_report::MemSnapshot> = None;
     if codec_lc == "prores" || codec_lc == "dnxhd" {
         let mut pkt_reader = EncodedPacketReader::open(&path_str)?;
         let mut ctx = GpuCodecContext::new();
@@ -648,6 +721,7 @@ fn run_decode_bench(
         }
         pkt_reader.rewind()?;
 
+        let mut in_flight = FramesInFlight::new();
         started = Instant::now();
         while started.elapsed() < duration {
             let mut pkt = pkt_reader.read_next_packet()?;
@@ -676,9 +750,13 @@ fn run_decode_bench(
                 enqueue_codec_planes_to_working_rgb(&mut graph, &decoded, &probe, &target)?;
             let _ = graph.execute(&gpu, &mut pool, &mut shaders, out_id)?;
             pool.end_frame();
+            in_flight.submitted(&gpu);
             frames_done += 1;
         }
         let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+        if mem_report {
+            mem_snap = Some(mem_report::MemSnapshot::capture(&gpu));
+        }
     } else {
         let shared_hw = create_shared_hw_device(&gpu).map_err(|e| anyhow::anyhow!(e))?;
         let opts = FfiDecodeOptions {
@@ -712,6 +790,7 @@ fn run_decode_bench(
 
         frames_copied_cpu = 0;
         let mut frame_idx = 0i64;
+        let mut in_flight = FramesInFlight::new();
         started = Instant::now();
         while started.elapsed() < duration {
             let src_idx = frame_idx % total_frames;
@@ -731,10 +810,19 @@ fn run_decode_bench(
             )?;
             let _ = graph.execute(&gpu, &mut pool, &mut shaders, out_id)?;
             pool.end_frame();
+            in_flight.submitted(&gpu);
             frames_done += 1;
             frame_idx += 1;
         }
         let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+        let st = reader.stats();
+        println!(
+            "decode-bench: notice=\"{}\" hw_frames={} sw_frames={} hw_fallbacks={}",
+            st.decode_notice, st.hw_frames, st.sw_frames, st.hw_fallbacks
+        );
+        if mem_report {
+            mem_snap = Some(mem_report::MemSnapshot::capture(&gpu));
+        }
     }
 
     let elapsed = started.elapsed().as_secs_f64().max(1e-6);
@@ -753,7 +841,41 @@ fn run_decode_bench(
         fps,
         frames_copied_cpu
     );
+    if let Some(snap) = mem_snap {
+        return print_mem_report(&snap, mem_report::MemTarget::Playback4k, json);
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Playback pipeline depth: at most [`MAX_FRAMES_IN_FLIGHT`] frames submitted and not yet
+/// finished on the GPU, as in the viewer's playback loop. Without it a decoder that outruns the GPU
+/// queues frames (and their decoder surfaces) without bound (ARCH 9.5).
+struct FramesInFlight {
+    submitted: u64,
+    finished: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+const MAX_FRAMES_IN_FLIGHT: u64 = 3;
+
+impl FramesInFlight {
+    fn new() -> Self {
+        Self { submitted: 0, finished: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)) }
+    }
+
+    fn submitted(&mut self, gpu: &umbra_gpu::device::GpuDevice) {
+        self.submitted += 1;
+        let finished = std::sync::Arc::clone(&self.finished);
+        gpu.queue().on_submitted_work_done(move || {
+            finished.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        });
+        gpu.queue().submit(std::iter::empty());
+        while self.submitted - self.finished.load(std::sync::atomic::Ordering::Acquire)
+            > MAX_FRAMES_IN_FLIGHT
+        {
+            let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+        }
+        let _ = gpu.device().poll(wgpu::PollType::Poll);
+    }
 }
 
 fn validate_shaders(dir: &Path) -> anyhow::Result<ExitCode> {

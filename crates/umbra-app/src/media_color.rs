@@ -29,6 +29,7 @@ use umbra_gpu::interop::vulkan;
 #[cfg(windows)]
 use umbra_gpu::interop::{Dx12SharedEncodeSurface, dx12};
 use umbra_gpu::interop::{GpuDecodedSurface, InteropBackend, VulkanFrameOps, VulkanFrameSnapshot};
+use umbra_gpu::memory::{GpuBuffer, GpuTexture, MemPool};
 use umbra_gpu::pool::{TextureKey, TexturePool};
 use umbra_gpu::shader_cache::ShaderCache;
 use umbra_gpu::upload::{PlanePacking, PlaneUploadSpec, stage_plane_upload};
@@ -329,7 +330,7 @@ pub fn enqueue_gpu_frame_to_working_rgb(
         None => {
             // Acquire a zero-upload 1x1 dummy texture from `pool` so `frames_copied_cpu` stays 0.
             let dummy = pool.acquire(
-                gpu.device(),
+                gpu,
                 TextureKey::plane(1, 1, wgpu::TextureFormat::R8Unorm),
                 "media-dummy-p2",
             )?;
@@ -703,11 +704,11 @@ pub struct GpuYuvEncodeSession {
     bit_depth: u8,
     y_bpr: u32,
     uv_bpr: u32,
-    y_buf: wgpu::Buffer,
-    uv_buf: wgpu::Buffer,
-    v_buf: wgpu::Buffer,
-    csc_uniform_buf: Option<wgpu::Buffer>,
-    csc_signal_tex: Option<wgpu::Texture>,
+    y_buf: GpuBuffer,
+    uv_buf: GpuBuffer,
+    v_buf: GpuBuffer,
+    csc_uniform_buf: Option<GpuBuffer>,
+    csc_signal_tex: Option<GpuTexture>,
     csc_signal_view: Option<wgpu::TextureView>,
     csc_pipeline: Option<Arc<wgpu::ComputePipeline>>,
     csc_bg_layout: Option<Arc<wgpu::BindGroupLayout>>,
@@ -715,7 +716,7 @@ pub struct GpuYuvEncodeSession {
     rgb_to_yuv_pipeline: wgpu::ComputePipeline,
     rgb_to_yuv_tex_bgl: wgpu::BindGroupLayout,
     rgb_to_yuv_uniform_bg: wgpu::BindGroup,
-    rgb_to_yuv_uniform_buf: wgpu::Buffer,
+    rgb_to_yuv_uniform_buf: GpuBuffer,
     #[cfg(windows)]
     dx12_ring: Vec<Dx12SharedEncodeSurface>,
     #[cfg(windows)]
@@ -758,24 +759,33 @@ impl GpuYuvEncodeSession {
         let uv_bytes = u64::from(uv_bpr) * u64::from(even_h / 2);
         let storage_usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
 
-        let y_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("umbra-enc-y-buf"),
-            size: y_bytes,
-            usage: storage_usage,
-            mapped_at_creation: false,
-        });
-        let uv_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("umbra-enc-uv-buf"),
-            size: uv_bytes,
-            usage: storage_usage,
-            mapped_at_creation: false,
-        });
-        let v_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("umbra-enc-v-dummy-buf"),
-            size: 16,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
+        let y_buf = gpu.alloc_buffer(
+            MemPool::Codec,
+            &wgpu::BufferDescriptor {
+                label: Some("umbra-enc-y-buf"),
+                size: y_bytes,
+                usage: storage_usage,
+                mapped_at_creation: false,
+            },
+        );
+        let uv_buf = gpu.alloc_buffer(
+            MemPool::Codec,
+            &wgpu::BufferDescriptor {
+                label: Some("umbra-enc-uv-buf"),
+                size: uv_bytes,
+                usage: storage_usage,
+                mapped_at_creation: false,
+            },
+        );
+        let v_buf = gpu.alloc_buffer(
+            MemPool::Codec,
+            &wgpu::BufferDescriptor {
+                label: Some("umbra-enc-v-dummy-buf"),
+                size: 16,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            },
+        );
 
         let need_csc = cfg.in_transfer != cfg.out_transfer
             || match (cfg.src_primaries, cfg.dst_primaries) {
@@ -821,28 +831,39 @@ impl GpuYuvEncodeSession {
                     cfg.ref_white_nits as f32,
                 ],
             };
-            let ubuf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("umbra-enc-csc-uni"),
-                size: std::mem::size_of::<InputCscUniformGpu>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            let ubuf = gpu.alloc_buffer(
+                MemPool::Codec,
+                &wgpu::BufferDescriptor {
+                    label: Some("umbra-enc-csc-uni"),
+                    size: std::mem::size_of::<InputCscUniformGpu>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            );
             gpu.queue().write_buffer(&ubuf, 0, bytemuck::bytes_of(&csc_uni));
             let ubg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("umbra-enc-csc-ubg"),
                 layout: &bgls[1],
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() }],
             });
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("umbra-enc-csc-signal"),
-                size: wgpu::Extent3d { width: even_w, height: even_h, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Float,
-                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
+            let tex = gpu.alloc_texture(
+                MemPool::Codec,
+                &wgpu::TextureDescriptor {
+                    label: Some("umbra-enc-csc-signal"),
+                    size: wgpu::Extent3d {
+                        width: even_w,
+                        height: even_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    usage: wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+            );
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
             (Some(ubuf), Some(tex), Some(view), Some(pipe), Some(Arc::clone(&bgls[0])), Some(ubg))
         } else {
@@ -942,12 +963,15 @@ impl GpuYuvEncodeSession {
             quant,
             luma_k: [lw.kr, lw.kg, lw.kb, max_code],
         };
-        let rgb_to_yuv_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("umbra-enc-yuv-uni"),
-            size: std::mem::size_of::<RgbToYuvUniformGpu>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let rgb_to_yuv_uniform_buf = gpu.alloc_buffer(
+            MemPool::Codec,
+            &wgpu::BufferDescriptor {
+                label: Some("umbra-enc-yuv-uni"),
+                size: std::mem::size_of::<RgbToYuvUniformGpu>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
         gpu.queue().write_buffer(&rgb_to_yuv_uniform_buf, 0, bytemuck::bytes_of(&params));
         let rgb_to_yuv_uniform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("umbra-enc-yuv-ubg"),
@@ -1197,18 +1221,24 @@ impl GpuYuvEncodeSession {
 
         let y_bytes = self.y_buf.size();
         let uv_bytes = self.uv_buf.size();
-        let y_map = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("umbra-enc-y-readback"),
-            size: y_bytes,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let uv_map = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("umbra-enc-uv-readback"),
-            size: uv_bytes,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let y_map = gpu.alloc_buffer(
+            MemPool::Staging,
+            &wgpu::BufferDescriptor {
+                label: Some("umbra-enc-y-readback"),
+                size: y_bytes,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            },
+        );
+        let uv_map = gpu.alloc_buffer(
+            MemPool::Staging,
+            &wgpu::BufferDescriptor {
+                label: Some("umbra-enc-uv-readback"),
+                size: uv_bytes,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            },
+        );
         encoder.copy_buffer_to_buffer(&self.y_buf, 0, &y_map, 0, y_bytes);
         encoder.copy_buffer_to_buffer(&self.uv_buf, 0, &uv_map, 0, uv_bytes);
         gpu.queue().submit(std::iter::once(encoder.finish()));

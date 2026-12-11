@@ -91,6 +91,26 @@ pub struct HardwareStatusSnapshot {
     pub adapters: Vec<HardwareAdapterInfo>,
 }
 
+/// One pool row of Help > Memory (`ARCHITECTURE.md` 9.5 ME-10).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryPoolRow {
+    pub name: String,
+    pub live_bytes: u64,
+    pub peak_bytes: u64,
+    pub budget_bytes: Option<u64>,
+    pub live_count: usize,
+}
+
+/// Data of the Help > Memory panel, refreshed by the app while the panel is open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryPanelSnapshot {
+    pub pools: Vec<MemoryPoolRow>,
+    pub ledger_total_bytes: u64,
+    pub ram_working_set_bytes: Option<u64>,
+    pub vram_os_usage_bytes: Option<u64>,
+    pub allocator_untracked_bytes: Option<u64>,
+}
+
 /// Action emitted when the user clicks Apply in Preferences > Hardware.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HardwareApplyRequest {
