@@ -25,6 +25,8 @@ extern "C" {
 #include <libavutil/avutil.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/imgutils.h>
 #include <libavutil/mastering_display_metadata.h>
 #include <libavutil/mathematics.h>
 #include <libavutil/opt.h>
@@ -119,7 +121,25 @@ struct FifoDeleter {
     }
 };
 
+struct BufDeleter {
+    void operator()(AVBufferRef* r) const noexcept {
+        if (r != nullptr) {
+            av_buffer_unref(&r);
+        }
+    }
+};
+
+struct InFmtDeleter {
+    void operator()(AVFormatContext* f) const noexcept {
+        if (f != nullptr) {
+            avformat_close_input(&f);
+        }
+    }
+};
+
 using OutFmtPtr = std::unique_ptr<AVFormatContext, FmtOutDeleter>;
+using InFmtPtr = std::unique_ptr<AVFormatContext, InFmtDeleter>;
+using BufPtr = std::unique_ptr<AVBufferRef, BufDeleter>;
 using CodecPtr = std::unique_ptr<AVCodecContext, CodecDeleter>;
 using PktPtr = std::unique_ptr<AVPacket, PktDeleter>;
 using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
@@ -265,26 +285,85 @@ bool codec_supports_pix_fmt(const AVCodec* codec, AVPixelFormat candidate) {
     return false;
 }
 
-AVPixelFormat choose_encoder_pix_fmt(const AVCodec* codec, std::uint8_t bit_depth) {
-    const std::array<AVPixelFormat, 4> kPrefs10 = {
-        AV_PIX_FMT_P010LE, AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_YUV422P10LE, AV_PIX_FMT_NV12};
-    const std::array<AVPixelFormat, 4> kPrefs8 = {
-        AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV422P, AV_PIX_FMT_P010LE};
-
-    if (bit_depth >= 10) {
-        for (int i = 0; i < 3; ++i) {
-            if (codec_supports_pix_fmt(codec, kPrefs10[i])) {
-                return kPrefs10[i];
+AVPixelFormat choose_encoder_pix_fmt(const AVCodec* codec,
+                                     std::uint8_t bit_depth,
+                                     EncodeChromaSubsampling chroma) {
+    if (codec == nullptr) {
+        return AV_PIX_FMT_NONE;
+    }
+    const bool ten_bit = (bit_depth >= 10);
+    if (chroma == EncodeChromaSubsampling::Chroma444) {
+        if (ten_bit) {
+            constexpr std::array<AVPixelFormat, 5> k444_10 = {
+                AV_PIX_FMT_YUV444P16LE, AV_PIX_FMT_XV30LE, AV_PIX_FMT_X2RGB10LE,
+                AV_PIX_FMT_YUV444P10LE, AV_PIX_FMT_P410LE};
+            for (AVPixelFormat f : k444_10) {
+                if (codec_supports_pix_fmt(codec, f)) {
+                    return f;
+                }
+            }
+            return AV_PIX_FMT_NONE;
+        }
+        constexpr std::array<AVPixelFormat, 4> k444_8 = {
+            AV_PIX_FMT_YUV444P, AV_PIX_FMT_VUYX, AV_PIX_FMT_NV24, AV_PIX_FMT_BGRA};
+        for (AVPixelFormat f : k444_8) {
+            if (codec_supports_pix_fmt(codec, f)) {
+                return f;
             }
         }
         return AV_PIX_FMT_NONE;
     }
-    for (int i = 0; i < 3; ++i) {
-        if (codec_supports_pix_fmt(codec, kPrefs8[i])) {
-            return kPrefs8[i];
+    if (chroma == EncodeChromaSubsampling::Chroma422) {
+        if (ten_bit) {
+            constexpr std::array<AVPixelFormat, 3> k422_10 = {
+                AV_PIX_FMT_P210LE, AV_PIX_FMT_Y210LE, AV_PIX_FMT_YUV422P10LE};
+            for (AVPixelFormat f : k422_10) {
+                if (codec_supports_pix_fmt(codec, f)) {
+                    return f;
+                }
+            }
+            return AV_PIX_FMT_NONE;
+        }
+        constexpr std::array<AVPixelFormat, 3> k422_8 = {
+            AV_PIX_FMT_NV16, AV_PIX_FMT_YUYV422, AV_PIX_FMT_YUV422P};
+        for (AVPixelFormat f : k422_8) {
+            if (codec_supports_pix_fmt(codec, f)) {
+                return f;
+            }
+        }
+        return AV_PIX_FMT_NONE;
+    }
+
+    if (ten_bit) {
+        constexpr std::array<AVPixelFormat, 2> k420_10 = {
+            AV_PIX_FMT_P010LE, AV_PIX_FMT_YUV420P10LE};
+        for (AVPixelFormat f : k420_10) {
+            if (codec_supports_pix_fmt(codec, f)) {
+                return f;
+            }
+        }
+        return AV_PIX_FMT_NONE;
+    }
+    constexpr std::array<AVPixelFormat, 2> k420_8 = {AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P};
+    for (AVPixelFormat f : k420_8) {
+        if (codec_supports_pix_fmt(codec, f)) {
+            return f;
         }
     }
-    return AV_PIX_FMT_YUV420P;
+    return AV_PIX_FMT_NONE;
+}
+
+AVPixelFormat choose_sw_upload_fmt_for_hw_surface(AVPixelFormat hw_fmt,
+                                                  std::uint8_t bit_depth,
+                                                  EncodeChromaSubsampling chroma) {
+    (void)hw_fmt;
+    if (chroma == EncodeChromaSubsampling::Chroma444) {
+        return (bit_depth >= 10) ? AV_PIX_FMT_X2RGB10LE : AV_PIX_FMT_YUV444P;
+    }
+    if (chroma == EncodeChromaSubsampling::Chroma422) {
+        return (bit_depth >= 10) ? AV_PIX_FMT_Y210LE : AV_PIX_FMT_NV16;
+    }
+    return (bit_depth >= 10) ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
 }
 
 AVSampleFormat choose_audio_sample_fmt(const AVCodec* codec) {
@@ -325,8 +404,10 @@ Status validate_container_and_codecs(const EncodeJobSpec& s, std::string& err_ms
         case ContainerFormat::Mp4: {
             if (s.video_codec == VideoEncodeCodec::ProRes ||
                 s.video_codec == VideoEncodeCodec::Dnxhr ||
-                s.video_codec == VideoEncodeCodec::Ffv1) {
-                err_msg = "MP4 container supports H.264, HEVC, and AV1 (not ProRes/DNxHR/FFV1)";
+                s.video_codec == VideoEncodeCodec::Ffv1 ||
+                s.video_codec == VideoEncodeCodec::Vp9) {
+                err_msg =
+                    "MP4 container supports H.264, HEVC, and AV1 (not ProRes/DNxHR/FFV1/VP9)";
                 return Status::InvalidArgument;
             }
             if (s.audio_codec != AudioEncodeCodec::None &&
@@ -338,7 +419,8 @@ Status validate_container_and_codecs(const EncodeJobSpec& s, std::string& err_ms
         }
         case ContainerFormat::Mov: {
             if (s.video_codec == VideoEncodeCodec::Av1 ||
-                s.video_codec == VideoEncodeCodec::Ffv1) {
+                s.video_codec == VideoEncodeCodec::Ffv1 ||
+                s.video_codec == VideoEncodeCodec::Vp9) {
                 err_msg = "MOV container supports ProRes, DNxHR, H.264, and HEVC (EMAD §6.3)";
                 return Status::InvalidArgument;
             }
@@ -352,7 +434,7 @@ Status validate_container_and_codecs(const EncodeJobSpec& s, std::string& err_ms
         case ContainerFormat::Mkv: {
             if (s.video_codec == VideoEncodeCodec::ProRes ||
                 s.video_codec == VideoEncodeCodec::Dnxhr) {
-                err_msg = "MKV container supports H.264, HEVC, AV1, and FFV1 (EMAD §6.3)";
+                err_msg = "MKV container supports H.264, HEVC, AV1, VP9, and FFV1 (EMAD §6.3)";
                 return Status::InvalidArgument;
             }
             break;
@@ -370,6 +452,23 @@ Status validate_container_and_codecs(const EncodeJobSpec& s, std::string& err_ms
             }
             break;
         }
+    }
+
+    if (s.b_frames > 4) {
+        err_msg = "b_frames must be in range 0..=4";
+        return Status::InvalidArgument;
+    }
+    if (s.b_frames > 0 &&
+        (s.video_codec == VideoEncodeCodec::Vp9 || s.video_codec == VideoEncodeCodec::ProRes ||
+         s.video_codec == VideoEncodeCodec::Dnxhr || s.video_codec == VideoEncodeCodec::Ffv1)) {
+        err_msg = "B-frames are unsupported for the selected video codec";
+        return Status::InvalidArgument;
+    }
+    if (s.gop_size > 0 && !(s.gop_size == 1 && s.b_frames == 0) &&
+        s.gop_size <= static_cast<std::uint32_t>(s.b_frames) + 1 &&
+        s.video_codec != VideoEncodeCodec::Ffv1) {
+        err_msg = "gop_size must be greater than b_frames + 1";
+        return Status::InvalidArgument;
     }
 
     if (s.video_codec == VideoEncodeCodec::Hevc &&
@@ -445,49 +544,221 @@ void attach_hdr_side_data_to_frame(AVFrame* frame, const HdrMetadataSpec& hdr) {
     }
 }
 
+std::string resolve_video_profile(const EncodeJobSpec& spec, const std::string& enc_name) {
+    const std::string prof = to_lower_ascii(spec.video_profile);
+    if (!prof.empty()) {
+        return prof;
+    }
+    if (spec.video_codec == VideoEncodeCodec::H264) {
+        if (spec.chroma_subsampling == EncodeChromaSubsampling::Chroma444) {
+            return (enc_name == "libopenh264") ? "high" : "high444p";
+        }
+        if (spec.chroma_subsampling == EncodeChromaSubsampling::Chroma422) {
+            return (enc_name == "libopenh264") ? "high" : "high422";
+        }
+        if (spec.bit_depth >= 10 && enc_name != "libopenh264") {
+            return "high10";
+        }
+        return "high";
+    }
+    if (spec.video_codec == VideoEncodeCodec::Hevc) {
+        if (spec.chroma_subsampling == EncodeChromaSubsampling::Chroma422 ||
+            spec.chroma_subsampling == EncodeChromaSubsampling::Chroma444) {
+            // hevc_qsv infers Range Extensions directly from Y210/VUYX/XV30 pixel formats.
+            return (enc_name == "hevc_qsv") ? std::string{} : "rext";
+        }
+        return (spec.bit_depth >= 10) ? "main10" : "main";
+    }
+    return {};
+}
+
+RateControlMode resolve_rate_control(const EncodeJobSpec& spec) {
+    if (spec.rate_control != RateControlMode::Auto) {
+        return spec.rate_control;
+    }
+    if (spec.quality_crf > 0 && spec.bitrate_kbps == 0) {
+        return RateControlMode::ConstantQuality;
+    }
+    return RateControlMode::Vbr;
+}
+
+void apply_video_level(const EncodeJobSpec& spec, AVCodecContext* ctx) {
+    if (spec.video_level.empty()) {
+        return;
+    }
+    if (av_opt_set(ctx->priv_data, "level", spec.video_level.c_str(), 0) >= 0) {
+        return;
+    }
+    // Numeric fallback (e.g. "5.1" -> 51 for H.264 or 153 for HEVC).
+    const std::size_t dot = spec.video_level.find('.');
+    int major = 0;
+    int minor = 0;
+    try {
+        if (dot == std::string::npos) {
+            major = std::stoi(spec.video_level);
+        } else {
+            major = std::stoi(spec.video_level.substr(0, dot));
+            minor = std::stoi(spec.video_level.substr(dot + 1));
+        }
+        const int tens = major * 10 + minor;
+        ctx->level = (spec.video_codec == VideoEncodeCodec::Hevc) ? (tens * 3) : tens;
+    } catch (...) {
+        // Ignore unparseable custom level string when driver handles auto level.
+    }
+}
+
 void configure_hw_or_sw_encoder_options(const EncodeJobSpec& spec,
                                         AVCodecContext* ctx,
                                         const char* enc_name) {
     const std::string name(safe_cstr(enc_name));
-    const std::string prof = to_lower_ascii(spec.video_profile);
+    const bool is_nvenc = name.ends_with("_nvenc");
+    const bool is_qsv = name.ends_with("_qsv");
+    const bool is_amf = name.ends_with("_amf");
+    const bool is_mf = name.ends_with("_mf");
+    const bool is_vulkan = name.ends_with("_vulkan");
+    const std::string p = resolve_video_profile(spec, name);
 
-    if (spec.video_codec == VideoEncodeCodec::H264) {
-        const std::string p = prof.empty() ? "high" : prof;
+    if (!p.empty()) {
         if (name == "libopenh264") {
             (void)av_opt_set(ctx->priv_data, "profile", "high", 0);
         } else {
             (void)av_opt_set(ctx->priv_data, "profile", p.c_str(), 0);
         }
-    } else if (spec.video_codec == VideoEncodeCodec::Hevc) {
-        const std::string p =
-            prof.empty() ? ((spec.bit_depth >= 10) ? "main10" : "main") : prof;
-        (void)av_opt_set(ctx->priv_data, "profile", p.c_str(), 0);
-    } else if (spec.video_codec == VideoEncodeCodec::Av1) {
-        if (name == "libsvtav1") {
-            (void)av_opt_set_int(ctx->priv_data, "preset", 8, 0);
+    }
+
+    if (spec.preset_step > 0 && ctx->priv_data != nullptr) {
+        const std::size_t idx =
+            static_cast<std::size_t>(std::clamp<int>(spec.preset_step, 1, 7) - 1);
+        if (is_nvenc) {
+            static constexpr std::array<const char*, 7> kNvPresets = {
+                "p1", "p2", "p3", "p4", "p5", "p6", "p7"};
+            (void)av_opt_set(ctx->priv_data, "preset", kNvPresets[idx], 0);
+        } else if (is_qsv) {
+            static constexpr std::array<const char*, 7> kQsvPresets = {
+                "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"};
+            (void)av_opt_set(ctx->priv_data, "preset", kQsvPresets[idx], 0);
+        } else if (is_amf) {
+            static constexpr std::array<const char*, 7> kAmfPresets = {
+                "speed", "speed", "balanced", "balanced", "balanced", "quality", "high_quality"};
+            (void)av_opt_set(ctx->priv_data, "preset", kAmfPresets[idx], 0);
+        } else if (is_vulkan) {
+            if (idx >= 4) {
+                (void)av_opt_set(ctx->priv_data, "tune", "hq", 0);
+            }
+            const int vk_quality = std::clamp(static_cast<int>((idx * 5) / 6), 0, 5);
+            (void)av_opt_set_int(ctx->priv_data, "quality", vk_quality, 0);
+        } else if (name == "libsvtav1") {
+            static constexpr std::array<int, 7> kSvtPresets = {11, 10, 8, 7, 6, 5, 4};
+            (void)av_opt_set_int(ctx->priv_data, "preset", kSvtPresets[idx], 0);
+        }
+    } else if (name == "libsvtav1") {
+        (void)av_opt_set_int(ctx->priv_data, "preset", 8, 0);
+    }
+
+    const RateControlMode rc = resolve_rate_control(spec);
+    const int cq = (spec.quality_crf > 0) ? static_cast<int>(spec.quality_crf) : 16;
+    const std::int64_t target_bps =
+        (spec.bitrate_kbps > 0) ? (static_cast<std::int64_t>(spec.bitrate_kbps) * 1000) : 16'000'000;
+
+    if (rc == RateControlMode::ConstantQuality) {
+        if (is_nvenc) {
+            (void)av_opt_set(ctx->priv_data, "rc", "constqp", 0);
+            (void)av_opt_set_int(ctx->priv_data, "qp", std::clamp(cq, 1, 51), 0);
+            ctx->bit_rate = 0;
+        } else if (is_qsv) {
+            ctx->global_quality = std::clamp(cq, 1, 51);
+            ctx->bit_rate = 0;
+        } else if (is_amf) {
+            (void)av_opt_set(ctx->priv_data, "rc", "qvbr", 0);
+            (void)av_opt_set_int(ctx->priv_data, "qvbr_quality_level", std::clamp(cq, 1, 51), 0);
+            ctx->bit_rate = 0;
+        } else if (is_mf) {
+            (void)av_opt_set(ctx->priv_data, "rate_control", "quality", 0);
+            (void)av_opt_set_int(ctx->priv_data, "quality", std::clamp(100 - cq * 2, 1, 100), 0);
+        } else if (is_vulkan) {
+            (void)av_opt_set(ctx->priv_data, "rc_mode", "cqp", 0);
+            (void)av_opt_set_int(ctx->priv_data, "qp", std::clamp(cq, 1, 51), 0);
+        } else if (name == "libsvtav1") {
+            const int svt_crf = (spec.quality_crf > 0) ? static_cast<int>(spec.quality_crf) : 28;
+            (void)av_opt_set_int(ctx->priv_data, "crf", svt_crf, 0);
+        } else if (name == "libvpx-vp9") {
+            (void)av_opt_set_int(ctx->priv_data, "crf", std::clamp(cq, 4, 63), 0);
+            ctx->bit_rate = 0;
+        } else {
+            ctx->bit_rate = target_bps;
+        }
+    } else if (rc == RateControlMode::Cbr) {
+        ctx->bit_rate = target_bps;
+        ctx->rc_min_rate = target_bps;
+        ctx->rc_max_rate = target_bps;
+        ctx->rc_buffer_size = static_cast<int>(std::min<std::int64_t>(target_bps, 100'000'000));
+        if (is_nvenc || is_amf) {
+            (void)av_opt_set(ctx->priv_data, "rc", "cbr", 0);
+        } else if (is_mf) {
+            (void)av_opt_set(ctx->priv_data, "rate_control", "cbr", 0);
+        } else if (is_vulkan) {
+            (void)av_opt_set(ctx->priv_data, "rc_mode", "cbr", 0);
+        } else if (name == "libsvtav1") {
+            (void)av_opt_set(ctx->priv_data, "svtav1-params", "rc=2", 0);
+        }
+    } else {
+        // VBR mode (and Auto default when bitrate_kbps > 0 or both unset).
+        ctx->bit_rate =
+            (spec.bitrate_kbps > 0) ? target_bps : ((name == "libsvtav1") ? 0 : 8'000'000);
+        if (ctx->bit_rate > 0) {
+            ctx->rc_max_rate = (ctx->bit_rate * 3) / 2;
+        }
+        if (is_nvenc) {
+            (void)av_opt_set(ctx->priv_data, "rc", "vbr", 0);
+        } else if (is_amf) {
+            (void)av_opt_set(ctx->priv_data, "rc", "vbr_peak", 0);
+        } else if (is_mf) {
+            (void)av_opt_set(ctx->priv_data, "rate_control", "pc_vbr", 0);
+        } else if (is_vulkan) {
+            (void)av_opt_set(ctx->priv_data, "rc_mode", "vbr", 0);
+        } else if (name == "libsvtav1") {
             if (spec.bitrate_kbps > 0) {
                 (void)av_opt_set(ctx->priv_data, "svtav1-params", "rc=1", 0);
             } else {
-                const int crf = (spec.quality_crf > 0) ? static_cast<int>(spec.quality_crf) : 28;
-                (void)av_opt_set_int(ctx->priv_data, "crf", crf, 0);
+                (void)av_opt_set_int(ctx->priv_data, "crf", 28, 0);
             }
-        } else if (!prof.empty()) {
-            (void)av_opt_set(ctx->priv_data, "profile", prof.c_str(), 0);
         }
     }
 
-    if (spec.bitrate_kbps > 0) {
-        ctx->bit_rate = static_cast<std::int64_t>(spec.bitrate_kbps) * 1000;
-    } else if ((spec.video_codec == VideoEncodeCodec::H264 ||
-                spec.video_codec == VideoEncodeCodec::Hevc ||
-                spec.video_codec == VideoEncodeCodec::Av1) &&
-               name != "libsvtav1") {
-        // Ensure a sane default rate target for encoders (such as OpenH264 / MF) if unset.
-        ctx->bit_rate = 8000000;
+    ctx->gop_size = (spec.gop_size > 0) ? static_cast<int>(spec.gop_size) : 24;
+    if (name == "libopenh264" || spec.video_codec == VideoEncodeCodec::Vp9) {
+        ctx->max_b_frames = 0;
+    } else {
+        ctx->max_b_frames = static_cast<int>(spec.b_frames);
     }
 
-    ctx->gop_size = (spec.gop_size > 0) ? static_cast<int>(spec.gop_size) : 24;
-    ctx->max_b_frames = 0;  // Safe across all fixed-function encoders unless configured later (M2-11).
+    if (spec.look_ahead_frames > 0 && ctx->priv_data != nullptr) {
+        const int depth = std::clamp<int>(spec.look_ahead_frames, 1, 32);
+        if (is_nvenc) {
+            (void)av_opt_set_int(ctx->priv_data, "rc-lookahead", depth, 0);
+        } else if (is_qsv) {
+            if (name == "h264_qsv" && rc != RateControlMode::ConstantQuality) {
+                (void)av_opt_set_int(ctx->priv_data, "look_ahead", 1, 0);
+            }
+            (void)av_opt_set_int(ctx->priv_data, "look_ahead_depth", depth, 0);
+        }
+    }
+
+    if (spec.closed_gop) {
+        ctx->flags |= AV_CODEC_FLAG_CLOSED_GOP;
+        if (is_nvenc) {
+            (void)av_opt_set_int(ctx->priv_data, "strict_gop", 1, 0);
+            (void)av_opt_set_int(ctx->priv_data, "forced-idr", 1, 0);
+        } else if (is_qsv) {
+            (void)av_opt_set_int(ctx->priv_data, "forced_idr", 1, 0);
+        }
+    }
+
+    if (is_nvenc && spec.encoder_device_index > 0 && ctx->priv_data != nullptr) {
+        (void)av_opt_set_int(ctx->priv_data, "gpu", static_cast<int>(spec.encoder_device_index), 0);
+    }
+
+    apply_video_level(spec, ctx);
 }
 
 AVPixelFormat parse_src_pix_fmt(std::string_view fmt_name) {
@@ -520,6 +791,9 @@ struct MediaWriter::Impl {
     FramePtr v_src_frame;
     FramePtr a_enc_frame;
     PktPtr pkt;
+    BufPtr v_hw_dev;
+    BufPtr v_hw_frames;
+    AVPixelFormat v_hw_pix_fmt = AV_PIX_FMT_NONE;
 
     AVPixelFormat dst_pix_fmt = AV_PIX_FMT_NONE;
     AVPixelFormat cached_sws_src_fmt = AV_PIX_FMT_NONE;
@@ -681,26 +955,81 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
         if (cand == nullptr) {
             return false;
         }
+        const std::string cname_str(safe_cstr(enc_name));
         AVPixelFormat use_fmt = pix_fmt;
+        BufPtr hw_dev_ref;
+        BufPtr hw_frames_ref;
+        AVPixelFormat ctx_fmt = AV_PIX_FMT_NONE;
+        AVPixelFormat sw_upload_fmt = AV_PIX_FMT_NONE;
+
         if (use_fmt == AV_PIX_FMT_NONE) {
-            use_fmt = choose_encoder_pix_fmt(cand, spec.bit_depth);
+            use_fmt = choose_encoder_pix_fmt(cand, spec.bit_depth, spec.chroma_subsampling);
         }
-        if (use_fmt == AV_PIX_FMT_NONE || !codec_supports_pix_fmt(cand, use_fmt)) {
-            return false;
+
+        // If candidate only exposes HW surfaces (e.g. *_vulkan, *_d3d12va), allocate an HW
+        // device + frames context and keep `dst_pix_fmt` as a matching SW upload format.
+        if (use_fmt == AV_PIX_FMT_NONE) {
+            AVHWDeviceType hw_dev_type = AV_HWDEVICE_TYPE_NONE;
+            AVPixelFormat hw_surface_fmt = AV_PIX_FMT_NONE;
+            if (cname_str.ends_with("_vulkan") &&
+                codec_supports_pix_fmt(cand, AV_PIX_FMT_VULKAN)) {
+                hw_dev_type = AV_HWDEVICE_TYPE_VULKAN;
+                hw_surface_fmt = AV_PIX_FMT_VULKAN;
+            } else if (cname_str.ends_with("_d3d12va") &&
+                       codec_supports_pix_fmt(cand, AV_PIX_FMT_D3D12)) {
+                hw_dev_type = AV_HWDEVICE_TYPE_D3D12VA;
+                hw_surface_fmt = AV_PIX_FMT_D3D12;
+            }
+            if (hw_dev_type == AV_HWDEVICE_TYPE_NONE) {
+                return false;
+            }
+            const std::string dev_idx = std::to_string(spec.encoder_device_index);
+            AVBufferRef* raw_dev = nullptr;
+            if (av_hwdevice_ctx_create(&raw_dev, hw_dev_type, dev_idx.c_str(), nullptr, 0) < 0) {
+                return false;
+            }
+            hw_dev_ref.reset(raw_dev);
+            sw_upload_fmt = choose_sw_upload_fmt_for_hw_surface(
+                hw_surface_fmt, spec.bit_depth, spec.chroma_subsampling);
+            hw_frames_ref.reset(av_hwframe_ctx_alloc(hw_dev_ref.get()));
+            if (!hw_frames_ref) {
+                return false;
+            }
+            auto* fctx = reinterpret_cast<AVHWFramesContext*>(hw_frames_ref->data);
+            fctx->format = hw_surface_fmt;
+            fctx->sw_format = sw_upload_fmt;
+            fctx->width = static_cast<int>(spec.width);
+            fctx->height = static_cast<int>(spec.height);
+            fctx->initial_pool_size = 4;
+            if (av_hwframe_ctx_init(hw_frames_ref.get()) < 0) {
+                return false;
+            }
+            ctx_fmt = hw_surface_fmt;
+            use_fmt = sw_upload_fmt;
+        } else {
+            if (!codec_supports_pix_fmt(cand, use_fmt)) {
+                return false;
+            }
+            ctx_fmt = use_fmt;
         }
+
         CodecPtr ctx(avcodec_alloc_context3(cand));
         if (!ctx) {
             return false;
         }
         ctx->width = static_cast<int>(spec.width);
         ctx->height = static_cast<int>(spec.height);
-        ctx->pix_fmt = use_fmt;
+        ctx->pix_fmt = ctx_fmt;
         ctx->time_base = tb;
         ctx->framerate = fps;
         ctx->color_primaries = impl->pri;
         ctx->color_trc = impl->trc;
         ctx->colorspace = impl->spc;
         ctx->color_range = impl->rng;
+        if (hw_frames_ref) {
+            ctx->sw_pix_fmt = sw_upload_fmt;
+            ctx->hw_frames_ctx = av_buffer_ref(hw_frames_ref.get());
+        }
         if ((impl->out_fmt->oformat->flags & AVFMT_GLOBALHEADER) != 0) {
             ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
         }
@@ -724,7 +1053,20 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
         chosen_vcodec = cand;
         chosen_vctx = std::move(ctx);
         impl->dst_pix_fmt = use_fmt;
-        used_hw = (cand->capabilities & AV_CODEC_CAP_HARDWARE) != 0;
+        impl->v_hw_dev = std::move(hw_dev_ref);
+        impl->v_hw_frames = std::move(hw_frames_ref);
+        impl->v_hw_pix_fmt = (impl->v_hw_frames) ? ctx_fmt : AV_PIX_FMT_NONE;
+        used_hw = ((cand->capabilities & AV_CODEC_CAP_HARDWARE) != 0) ||
+                  avcodec_get_hw_config(cand, 0) != nullptr ||
+                  cname_str.ends_with("_nvenc") || cname_str.ends_with("_qsv") ||
+                  cname_str.ends_with("_amf") || cname_str.ends_with("_mf") ||
+                  cname_str.ends_with("_d3d12va") || cname_str.ends_with("_vulkan");
+        if (resolved_profile.empty() &&
+            spec.video_codec != VideoEncodeCodec::ProRes &&
+            spec.video_codec != VideoEncodeCodec::Dnxhr &&
+            spec.video_codec != VideoEncodeCodec::Ffv1) {
+            resolved_profile = resolve_video_profile(spec, cname_str);
+        }
         return true;
     };
 
@@ -878,6 +1220,28 @@ Result<std::unique_ptr<MediaWriter>> MediaWriter::open(const EncodeJobSpec& spec
                     }
                     if (spec.hw_preference != EncoderHwPreference::SoftwareOnly) {
                         notice = "AV1 hardware encoder unavailable; using libsvtav1 software twin";
+                    }
+                }
+                break;
+            }
+            case VideoEncodeCodec::Vp9: {
+                if (spec.hw_preference != EncoderHwPreference::SoftwareOnly) {
+                    (void)try_open_video_candidate("vp9_qsv", AV_PIX_FMT_NONE, nullptr, -1);
+                }
+                if (!chosen_vctx) {
+                    if (spec.hw_preference == EncoderHwPreference::RequireHardware ||
+                        !spec.allow_sw_fallback) {
+                        return Result<std::unique_ptr<MediaWriter>>::fail(
+                            Status::Unsupported,
+                            "VP9 requires a hardware encoder; none available");
+                    }
+                    if (!try_open_video_candidate("libvpx-vp9", AV_PIX_FMT_NONE, nullptr, -1)) {
+                        return Result<std::unique_ptr<MediaWriter>>::fail(
+                            Status::Unsupported,
+                            "no VP9 hardware encoder or libvpx-vp9 fallback available");
+                    }
+                    if (spec.hw_preference != EncoderHwPreference::SoftwareOnly) {
+                        notice = "VP9 hardware encoder unavailable; using libvpx-vp9 software twin";
                     }
                 }
                 break;
@@ -1078,44 +1442,86 @@ Result<bool> MediaWriter::write_video_frame(std::uint32_t width,
 
     const int src_w = static_cast<int>(width);
     const int src_h = static_cast<int>(height);
-    if (!impl_->sws || impl_->cached_sws_src_fmt != src_fmt ||
-        impl_->cached_sws_src_w != src_w || impl_->cached_sws_src_h != src_h) {
-        SwsContext* cached = sws_getCachedContext(
-            impl_->sws.get(), src_w, src_h, src_fmt, static_cast<int>(impl_->spec.width),
-            static_cast<int>(impl_->spec.height), impl_->dst_pix_fmt, SWS_BICUBIC, nullptr,
-            nullptr, nullptr);
-        if (cached == nullptr) {
-            return Result<bool>::fail(Status::Internal, "sws_getCachedContext failed");
-        }
-        if (impl_->sws.get() != cached) {
-            impl_->sws.release();
-            impl_->sws.reset(cached);
-        }
-        impl_->cached_sws_src_fmt = src_fmt;
-        impl_->cached_sws_src_w = src_w;
-        impl_->cached_sws_src_h = src_h;
-        const int dst_full = (impl_->rng == AVCOL_RANGE_JPEG) ? 1 : 0;
-        (void)sws_setColorspaceDetails(
-            impl_->sws.get(), sws_getCoefficients(sws_cs_for_av_spc(impl_->spc)), dst_full,
-            sws_getCoefficients(sws_cs_for_av_spc(impl_->spc)), dst_full, 0, 1 << 16, 1 << 16);
-    }
-
     if (const int mk = av_frame_make_writable(impl_->v_enc_frame.get()); mk < 0) {
         return Result<bool>::fail(Status::OutOfMemory, ffmpeg_err("av_frame_make_writable", mk));
     }
-    sws_scale(impl_->sws.get(), src_ptrs.data(), src_lines.data(), 0, src_h,
-              impl_->v_enc_frame->data, impl_->v_enc_frame->linesize);
 
-    av_frame_remove_side_data(impl_->v_enc_frame.get(), AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
-    av_frame_remove_side_data(impl_->v_enc_frame.get(), AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
-    if (impl_->next_v_pts == 0) {
-        attach_hdr_side_data_to_frame(impl_->v_enc_frame.get(), impl_->spec.hdr);
+    if (src_fmt == impl_->dst_pix_fmt &&
+        src_w == static_cast<int>(impl_->spec.width) &&
+        src_h == static_cast<int>(impl_->spec.height)) {
+        av_image_copy(impl_->v_enc_frame->data, impl_->v_enc_frame->linesize,
+                      src_ptrs.data(), src_lines.data(), src_fmt, src_w, src_h);
+    } else {
+        if (!impl_->sws || impl_->cached_sws_src_fmt != src_fmt ||
+            impl_->cached_sws_src_w != src_w || impl_->cached_sws_src_h != src_h) {
+            SwsContext* cached = sws_getCachedContext(
+                impl_->sws.get(), src_w, src_h, src_fmt, static_cast<int>(impl_->spec.width),
+                static_cast<int>(impl_->spec.height), impl_->dst_pix_fmt, SWS_BICUBIC, nullptr,
+                nullptr, nullptr);
+            if (cached == nullptr) {
+                return Result<bool>::fail(Status::Internal, "sws_getCachedContext failed");
+            }
+            if (impl_->sws.get() != cached) {
+                impl_->sws.release();
+                impl_->sws.reset(cached);
+            }
+            impl_->cached_sws_src_fmt = src_fmt;
+            impl_->cached_sws_src_w = src_w;
+            impl_->cached_sws_src_h = src_h;
+            const int dst_full = (impl_->rng == AVCOL_RANGE_JPEG) ? 1 : 0;
+            (void)sws_setColorspaceDetails(
+                impl_->sws.get(), sws_getCoefficients(sws_cs_for_av_spc(impl_->spc)), dst_full,
+                sws_getCoefficients(sws_cs_for_av_spc(impl_->spc)), dst_full, 0, 1 << 16, 1 << 16);
+        }
+        sws_scale(impl_->sws.get(), src_ptrs.data(), src_lines.data(), 0, src_h,
+                  impl_->v_enc_frame->data, impl_->v_enc_frame->linesize);
     }
 
-    impl_->v_enc_frame->pts = impl_->next_v_pts++;
-    if (const int sx = avcodec_send_frame(impl_->v_enc_ctx.get(), impl_->v_enc_frame.get());
-        sx < 0) {
-        return Result<bool>::fail(Status::EncodeError, ffmpeg_err("avcodec_send_frame(video)", sx));
+    const int gop = std::max(1, (impl_->v_enc_ctx->gop_size > 0) ? impl_->v_enc_ctx->gop_size : 24);
+    const bool attach_hdr = (impl_->next_v_pts == 0) ||
+                            (impl_->spec.closed_gop && (impl_->next_v_pts % gop) == 0);
+    const std::int64_t pts_val = impl_->next_v_pts++;
+
+    if (impl_->v_hw_frames) {
+        FramePtr hw_frm(av_frame_alloc());
+        if (!hw_frm) {
+            return Result<bool>::fail(Status::OutOfMemory, "av_frame_alloc(hw_frm) failed");
+        }
+        hw_frm->format = impl_->v_hw_pix_fmt;
+        hw_frm->width = static_cast<int>(impl_->spec.width);
+        hw_frm->height = static_cast<int>(impl_->spec.height);
+        if (const int gb = av_hwframe_get_buffer(impl_->v_hw_frames.get(), hw_frm.get(), 0);
+            gb < 0) {
+            return Result<bool>::fail(Status::OutOfMemory, ffmpeg_err("av_hwframe_get_buffer", gb));
+        }
+        if (const int tx = av_hwframe_transfer_data(hw_frm.get(), impl_->v_enc_frame.get(), 0);
+            tx < 0) {
+            return Result<bool>::fail(Status::EncodeError,
+                                      ffmpeg_err("av_hwframe_transfer_data(enc)", tx));
+        }
+        hw_frm->pts = pts_val;
+        hw_frm->color_primaries = impl_->pri;
+        hw_frm->color_trc = impl_->trc;
+        hw_frm->colorspace = impl_->spc;
+        hw_frm->color_range = impl_->rng;
+        if (attach_hdr) {
+            attach_hdr_side_data_to_frame(hw_frm.get(), impl_->spec.hdr);
+        }
+        if (const int sx = avcodec_send_frame(impl_->v_enc_ctx.get(), hw_frm.get()); sx < 0) {
+            return Result<bool>::fail(Status::EncodeError,
+                                      ffmpeg_err("avcodec_send_frame(hw)", sx));
+        }
+    } else {
+        av_frame_remove_side_data(impl_->v_enc_frame.get(), AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+        av_frame_remove_side_data(impl_->v_enc_frame.get(), AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+        if (attach_hdr) {
+            attach_hdr_side_data_to_frame(impl_->v_enc_frame.get(), impl_->spec.hdr);
+        }
+        impl_->v_enc_frame->pts = pts_val;
+        if (const int sx = avcodec_send_frame(impl_->v_enc_ctx.get(), impl_->v_enc_frame.get());
+            sx < 0) {
+            return Result<bool>::fail(Status::EncodeError, ffmpeg_err("avcodec_send_frame(video)", sx));
+        }
     }
 
     std::string err_msg;
@@ -1281,6 +1687,298 @@ Result<EncodeSummary> MediaWriter::finish() {
     return Result<EncodeSummary>::ok(impl_->summary);
 }
 
+Result<JoinSegmentsSummary> remux_segments_idr_join(const std::vector<std::string>& segment_paths,
+                                                    std::string_view audio_source_path,
+                                                    std::string_view final_output_path,
+                                                    ContainerFormat container,
+                                                    std::string_view start_timecode) {
+    if (segment_paths.empty() || final_output_path.empty()) {
+        return Result<JoinSegmentsSummary>::fail(
+            Status::InvalidArgument, "segment_paths and final_output_path must be non-empty");
+    }
+
+    const std::filesystem::path final_path(final_output_path);
+    if (!final_path.parent_path().empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(final_path.parent_path(), ec);
+        if (ec) {
+            return Result<JoinSegmentsSummary>::fail(
+                Status::IoError, "failed to create output directory: " + ec.message());
+        }
+    }
+    const std::filesystem::path part_path(std::string(final_output_path) + ".part");
+    const std::string part_str = part_path.string();
+    struct PartCleanup {
+        std::filesystem::path p;
+        bool active = true;
+        ~PartCleanup() {
+            if (active) {
+                std::error_code ec;
+                std::filesystem::remove(p, ec);
+            }
+        }
+    } cleanup{part_path, true};
+
+    auto open_input_fmt = [](const std::string& path, InFmtPtr& out_in) -> Result<bool> {
+        AVFormatContext* raw = nullptr;
+        if (const int err = avformat_open_input(&raw, path.c_str(), nullptr, nullptr); err < 0) {
+            return Result<bool>::fail(Status::IoError, ffmpeg_err("avformat_open_input(seg)", err));
+        }
+        out_in.reset(raw);
+        if (const int fi = avformat_find_stream_info(out_in.get(), nullptr); fi < 0) {
+            return Result<bool>::fail(Status::IoError,
+                                      ffmpeg_err("avformat_find_stream_info(seg)", fi));
+        }
+        return Result<bool>::ok(true);
+    };
+
+    InFmtPtr seg0;
+    auto seg0_res = open_input_fmt(segment_paths[0], seg0);
+    if (!seg0_res.is_ok()) {
+        return Result<JoinSegmentsSummary>::fail(seg0_res.status, seg0_res.message);
+    }
+    const int v_in_idx0 = av_find_best_stream(seg0.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (v_in_idx0 < 0) {
+        return Result<JoinSegmentsSummary>::fail(
+            Status::InvalidArgument, "segment 0 contains no video stream");
+    }
+    const AVStream* vs0 = seg0->streams[v_in_idx0];
+
+    AVFormatContext* raw_out = nullptr;
+    const char* fmt_name = muxer_name_for_container(container);
+    if (const int err = avformat_alloc_output_context2(&raw_out, nullptr, fmt_name, part_str.c_str());
+        err < 0 || raw_out == nullptr) {
+        return Result<JoinSegmentsSummary>::fail(
+            Status::IoError, ffmpeg_err("avformat_alloc_output_context2(join)", err));
+    }
+    OutFmtPtr out_fmt(raw_out);
+
+    AVStream* out_vs = avformat_new_stream(out_fmt.get(), nullptr);
+    if (out_vs == nullptr) {
+        return Result<JoinSegmentsSummary>::fail(
+            Status::OutOfMemory, "avformat_new_stream(join video) failed");
+    }
+    if (const int cp = avcodec_parameters_copy(out_vs->codecpar, vs0->codecpar); cp < 0) {
+        return Result<JoinSegmentsSummary>::fail(
+            Status::EncodeError, ffmpeg_err("avcodec_parameters_copy(video)", cp));
+    }
+    if (container == ContainerFormat::Mp4 || container == ContainerFormat::Mov) {
+        if (vs0->codecpar->codec_id == AV_CODEC_ID_HEVC) {
+            out_vs->codecpar->codec_tag = MKTAG('h', 'v', 'c', '1');
+        }
+    } else if (container == ContainerFormat::Mkv) {
+        out_vs->codecpar->codec_tag = 0;
+    }
+    out_vs->time_base = vs0->time_base;
+    out_vs->avg_frame_rate = vs0->avg_frame_rate;
+    out_vs->r_frame_rate = vs0->r_frame_rate;
+
+    if (!start_timecode.empty()) {
+        const std::string tc(start_timecode);
+        av_dict_set(&out_vs->metadata, "timecode", tc.c_str(), 0);
+        av_dict_set(&out_fmt->metadata, "timecode", tc.c_str(), 0);
+    }
+
+    InFmtPtr audio_in;
+    int a_in_idx = -1;
+    AVStream* out_as = nullptr;
+    if (!audio_source_path.empty()) {
+        auto ar = open_input_fmt(std::string(audio_source_path), audio_in);
+        if (!ar.is_ok()) {
+            return Result<JoinSegmentsSummary>::fail(ar.status, ar.message);
+        }
+        a_in_idx = av_find_best_stream(audio_in.get(), AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+        if (a_in_idx >= 0) {
+            const AVStream* as_in = audio_in->streams[a_in_idx];
+            out_as = avformat_new_stream(out_fmt.get(), nullptr);
+            if (out_as == nullptr) {
+                return Result<JoinSegmentsSummary>::fail(
+                    Status::OutOfMemory, "avformat_new_stream(join audio) failed");
+            }
+            if (const int cp = avcodec_parameters_copy(out_as->codecpar, as_in->codecpar); cp < 0) {
+                return Result<JoinSegmentsSummary>::fail(
+                    Status::EncodeError, ffmpeg_err("avcodec_parameters_copy(audio)", cp));
+            }
+            if (container == ContainerFormat::Mkv) {
+                out_as->codecpar->codec_tag = 0;
+            }
+            out_as->time_base = as_in->time_base;
+        }
+    }
+
+    if ((out_fmt->oformat->flags & AVFMT_NOFILE) == 0) {
+        if (const int err = avio_open(&out_fmt->pb, part_str.c_str(), AVIO_FLAG_WRITE); err < 0) {
+            return Result<JoinSegmentsSummary>::fail(Status::IoError, ffmpeg_err("avio_open(join)", err));
+        }
+    }
+    AVDictionary* mux_opts = nullptr;
+    if (container == ContainerFormat::Mov || container == ContainerFormat::Mp4) {
+        av_dict_set(&mux_opts, "movflags", "+write_colr", 0);
+    }
+    const int hdr_err = avformat_write_header(out_fmt.get(), &mux_opts);
+    av_dict_free(&mux_opts);
+    if (hdr_err < 0) {
+        return Result<JoinSegmentsSummary>::fail(
+            Status::IoError, ffmpeg_err("avformat_write_header(join)", hdr_err));
+    }
+
+    PktPtr pkt(av_packet_alloc());
+    if (!pkt) {
+        return Result<JoinSegmentsSummary>::fail(Status::OutOfMemory, "av_packet_alloc failed");
+    }
+
+    std::int64_t seg_offset_pts = 0;
+    std::int64_t last_dts = 0;
+    bool has_last_dts = false;
+    std::int64_t total_packets = 0;
+
+    for (std::size_t s_idx = 0; s_idx < segment_paths.size(); ++s_idx) {
+        InFmtPtr in_seg;
+        if (s_idx == 0) {
+            in_seg = std::move(seg0);
+        } else {
+            auto sr = open_input_fmt(segment_paths[s_idx], in_seg);
+            if (!sr.is_ok()) {
+                return Result<JoinSegmentsSummary>::fail(sr.status, sr.message);
+            }
+        }
+        const int v_idx =
+            av_find_best_stream(in_seg.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (v_idx < 0) {
+            return Result<JoinSegmentsSummary>::fail(
+                Status::InvalidArgument, "segment missing video stream");
+        }
+        const AVStream* in_vs = in_seg->streams[v_idx];
+
+        bool saw_first_pkt = false;
+        std::int64_t first_pts = 0;
+        std::int64_t max_pts_end = seg_offset_pts;
+        std::int64_t seg_pkt_count = 0;
+        const AVRational fps_q =
+            (in_vs->r_frame_rate.num > 0 && in_vs->r_frame_rate.den > 0)
+                ? in_vs->r_frame_rate
+                : AVRational{24, 1};
+        const std::int64_t fallback_dur =
+            std::max<std::int64_t>(1, av_rescale_q(1, av_inv_q(fps_q), out_vs->time_base));
+
+        while (av_read_frame(in_seg.get(), pkt.get()) >= 0) {
+            if (pkt->stream_index != v_idx) {
+                av_packet_unref(pkt.get());
+                continue;
+            }
+            if (!saw_first_pkt) {
+                if ((pkt->flags & AV_PKT_FLAG_KEY) == 0) {
+                    av_packet_unref(pkt.get());
+                    return Result<JoinSegmentsSummary>::fail(
+                        Status::EncodeError,
+                        "IDR join failure: split segment does not start on a keyframe");
+                }
+                saw_first_pkt = true;
+                first_pts = (pkt->pts != AV_NOPTS_VALUE) ? pkt->pts : 0;
+            }
+
+            if (pkt->pts == AV_NOPTS_VALUE) {
+                pkt->pts = (pkt->dts != AV_NOPTS_VALUE) ? pkt->dts : seg_pkt_count;
+            }
+            if (pkt->dts == AV_NOPTS_VALUE) {
+                pkt->dts = pkt->pts;
+            }
+            pkt->pts -= first_pts;
+            pkt->dts -= first_pts;
+            av_packet_rescale_ts(pkt.get(), in_vs->time_base, out_vs->time_base);
+            if (pkt->duration <= 0) {
+                pkt->duration = fallback_dur;
+            }
+            pkt->pts += seg_offset_pts;
+            pkt->dts += seg_offset_pts;
+            if (has_last_dts && pkt->dts <= last_dts) {
+                pkt->dts = last_dts + 1;
+            }
+            if (pkt->pts < pkt->dts) {
+                pkt->pts = pkt->dts;
+            }
+            last_dts = pkt->dts;
+            has_last_dts = true;
+            max_pts_end = std::max(max_pts_end, pkt->pts + pkt->duration);
+
+            pkt->stream_index = out_vs->index;
+            pkt->pos = -1;
+            if (const int wr = av_interleaved_write_frame(out_fmt.get(), pkt.get()); wr < 0) {
+                av_packet_unref(pkt.get());
+                return Result<JoinSegmentsSummary>::fail(
+                    Status::IoError, ffmpeg_err("av_interleaved_write_frame(video)", wr));
+            }
+            av_packet_unref(pkt.get());
+            ++seg_pkt_count;
+            ++total_packets;
+        }
+        if (!saw_first_pkt) {
+            return Result<JoinSegmentsSummary>::fail(
+                Status::InvalidArgument, "split segment contained zero video packets");
+        }
+        seg_offset_pts = max_pts_end;
+    }
+
+    if (audio_in && out_as != nullptr && a_in_idx >= 0) {
+        const AVStream* in_as = audio_in->streams[a_in_idx];
+        while (av_read_frame(audio_in.get(), pkt.get()) >= 0) {
+            if (pkt->stream_index != a_in_idx) {
+                av_packet_unref(pkt.get());
+                continue;
+            }
+            av_packet_rescale_ts(pkt.get(), in_as->time_base, out_as->time_base);
+            pkt->stream_index = out_as->index;
+            pkt->pos = -1;
+            if (const int wr = av_interleaved_write_frame(out_fmt.get(), pkt.get()); wr < 0) {
+                av_packet_unref(pkt.get());
+                return Result<JoinSegmentsSummary>::fail(
+                    Status::IoError, ffmpeg_err("av_interleaved_write_frame(audio)", wr));
+            }
+            av_packet_unref(pkt.get());
+        }
+    }
+
+    if (const int tr = av_write_trailer(out_fmt.get()); tr < 0) {
+        return Result<JoinSegmentsSummary>::fail(
+            Status::IoError, ffmpeg_err("av_write_trailer(join)", tr));
+    }
+    out_fmt.reset();
+
+    std::error_code ec;
+    std::filesystem::remove(final_path, ec);
+    ec.clear();
+    std::filesystem::rename(part_path, final_path, ec);
+    if (ec) {
+        return Result<JoinSegmentsSummary>::fail(
+            Status::IoError, "rename joined file failed: " + ec.message());
+    }
+    cleanup.active = false;
+
+    // Verify the joined stream by decoding every frame via VideoReader (`EMAD §7.5`).
+    DecodeOptions dec_opts;
+    dec_opts.preference = DecodePreference::SoftwareOnly;
+    auto vr = VideoReader::open(final_output_path, dec_opts);
+    if (!vr.is_ok()) {
+        return Result<JoinSegmentsSummary>::fail(vr.status, "joined decode verify failed: " + vr.message);
+    }
+    const std::int64_t expected_frames = vr.value->info().duration_frames;
+    const std::int64_t to_verify = (expected_frames > 0) ? expected_frames : total_packets;
+    for (std::int64_t f = 0; f < to_verify; ++f) {
+        auto fr = vr.value->read_frame(f);
+        if (!fr.is_ok()) {
+            return Result<JoinSegmentsSummary>::fail(
+                fr.status, "joined decode verify error at frame " + std::to_string(f) + ": " + fr.message);
+        }
+    }
+
+    JoinSegmentsSummary sum;
+    sum.output_path = std::string(final_output_path);
+    sum.total_frames = to_verify;
+    sum.segments_joined = static_cast<std::uint32_t>(segment_paths.size());
+    sum.decode_verified = true;
+    return Result<JoinSegmentsSummary>::ok(std::move(sum));
+}
+
 #else  // !UMBRA_WITH_FFMPEG
 
 struct MediaWriter::Impl {};
@@ -1322,6 +2020,16 @@ Result<EncodeSummary> MediaWriter::finish() {
     return Result<EncodeSummary>::fail(
         Status::Unsupported,
         "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-07)");
+}
+
+Result<JoinSegmentsSummary> remux_segments_idr_join(const std::vector<std::string>&,
+                                                    std::string_view,
+                                                    std::string_view,
+                                                    ContainerFormat,
+                                                    std::string_view) {
+    return Result<JoinSegmentsSummary>::fail(
+        Status::Unsupported,
+        "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-11)");
 }
 
 #endif

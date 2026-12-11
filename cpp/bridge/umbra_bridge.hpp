@@ -27,6 +27,7 @@ struct ProxyTranscodeResult;
 struct FfiEncodeJobSpec;
 struct FfiEncodeStatus;
 struct FfiEncodeSummary;
+struct FfiJoinSegmentsSummary;
 struct ColorBackendInfo;
 struct Model3dBackendInfo;
 struct Rgb;
@@ -161,6 +162,11 @@ FfiAdapterCodecReport probe_adapter_codecs(const FfiAdapterProbeTarget& target);
 std::unique_ptr<MediaWriterHandle> open_media_writer(const FfiEncodeJobSpec& spec,
                                                      std::int32_t& out_status,
                                                      rust::String& out_message);
+FfiJoinSegmentsSummary remux_segments_idr_join(rust::Slice<const rust::String> segment_paths,
+                                               rust::Str audio_source_path,
+                                               rust::Str final_output_path,
+                                               std::uint8_t container,
+                                               rust::Str start_timecode);
 ColorBackendInfo color_backend_info();
 Model3dBackendInfo model3d_backend_info();
 // Throws (-> Rust Err) on malformed LUT text.

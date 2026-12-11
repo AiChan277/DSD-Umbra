@@ -374,6 +374,15 @@ std::unique_ptr<MediaWriterHandle> open_media_writer(const FfiEncodeJobSpec& spe
     native.bitrate_kbps = spec.bitrate_kbps;
     native.quality_crf = spec.quality_crf;
     native.gop_size = spec.gop_size;
+    native.rate_control = static_cast<umbra::media::RateControlMode>(spec.rate_control);
+    native.preset_step = spec.preset_step;
+    native.chroma_subsampling =
+        static_cast<umbra::media::EncodeChromaSubsampling>(spec.chroma_subsampling);
+    native.b_frames = spec.b_frames;
+    native.look_ahead_frames = spec.look_ahead_frames;
+    native.video_level = std::string(spec.video_level.data(), spec.video_level.size());
+    native.closed_gop = spec.closed_gop;
+    native.encoder_device_index = spec.encoder_device_index;
     native.color_range = std::string(spec.color_range.data(), spec.color_range.size());
     native.color_primaries = std::string(spec.color_primaries.data(), spec.color_primaries.size());
     native.color_transfer = std::string(spec.color_transfer.data(), spec.color_transfer.size());
@@ -552,6 +561,29 @@ std::unique_ptr<DxgiBudgetWatcherHandle> dxgi_open_budget_watcher(
     std::uint32_t vendor_id, std::uint32_t device_id, rust::Str preferred_name) {
     return std::make_unique<DxgiBudgetWatcherHandle>(umbra::gpu_sys::DxgiBudgetWatcher::open(
         vendor_id, device_id, std::string(preferred_name.data(), preferred_name.size())));
+}
+
+FfiJoinSegmentsSummary remux_segments_idr_join(rust::Slice<const rust::String> segment_paths,
+                                               rust::Str audio_source_path,
+                                               rust::Str final_output_path,
+                                               std::uint8_t container,
+                                               rust::Str start_timecode) {
+    std::vector<std::string> native_segs;
+    native_segs.reserve(segment_paths.size());
+    for (const auto& s : segment_paths) {
+        native_segs.emplace_back(s.data(), s.size());
+    }
+    auto r = umbra::media::remux_segments_idr_join(
+        native_segs, std::string_view(audio_source_path.data(), audio_source_path.size()),
+        std::string_view(final_output_path.data(), final_output_path.size()),
+        static_cast<umbra::media::ContainerFormat>(container),
+        std::string_view(start_timecode.data(), start_timecode.size()));
+    return FfiJoinSegmentsSummary{static_cast<std::int32_t>(r.status),
+                                  rust::String(r.message),
+                                  rust::String(r.value.output_path),
+                                  r.value.total_frames,
+                                  r.value.segments_joined,
+                                  r.value.decode_verified};
 }
 
 }  // namespace umbra::ffi

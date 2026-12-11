@@ -178,6 +178,14 @@ mod bridge {
         bitrate_kbps: u32,
         quality_crf: u32,
         gop_size: u32,
+        rate_control: u8,
+        preset_step: u8,
+        chroma_subsampling: u8,
+        b_frames: u8,
+        look_ahead_frames: u8,
+        video_level: String,
+        closed_gop: bool,
+        encoder_device_index: u32,
         color_range: String,
         color_primaries: String,
         color_transfer: String,
@@ -216,6 +224,16 @@ mod bridge {
         pixel_format: String,
         used_hardware: bool,
         notice: String,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiJoinSegmentsSummary {
+        status: i32,
+        message: String,
+        output_path: String,
+        total_frames: i64,
+        segments_joined: u32,
+        decode_verified: bool,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -401,6 +419,13 @@ mod bridge {
             planar_data: &[f32],
         ) -> FfiEncodeStatus;
         fn finish(self: Pin<&mut MediaWriterHandle>) -> FfiEncodeSummary;
+        fn remux_segments_idr_join(
+            segment_paths: &[String],
+            audio_source_path: &str,
+            final_output_path: &str,
+            container: u8,
+            start_timecode: &str,
+        ) -> FfiJoinSegmentsSummary;
         fn color_backend_info() -> ColorBackendInfo;
         fn model3d_backend_info() -> Model3dBackendInfo;
         fn parse_cube_lut(text: &str) -> Result<UniquePtr<CubeLutHandle>>;
@@ -431,9 +456,9 @@ mod bridge {
 
 pub use bridge::{
     AudioInfo, ColorBackendInfo, DecodedAudioBlock, DecodedVideoFrame, DxgiAdapterMemoryInfo,
-    DxgiMemorySegment, FfiEncodeSummary, FramePlane, MediaBackendInfo, MediaPoolStats,
-    MediaReaderStats, Model3dBackendInfo, ProbeResult, ProxyTranscodeOptions, ProxyTranscodeResult,
-    Rgb,
+    DxgiMemorySegment, FfiEncodeSummary, FfiJoinSegmentsSummary, FramePlane, MediaBackendInfo,
+    MediaPoolStats, MediaReaderStats, Model3dBackendInfo, ProbeResult, ProxyTranscodeOptions,
+    ProxyTranscodeResult, Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -1074,6 +1099,28 @@ pub enum VideoEncodeCodec {
     ProRes = 3,
     Dnxhr = 4,
     Ffv1 = 5,
+    Vp9 = 6,
+}
+
+/// Hardware encoder rate control selector (`EMAD` §7.5, M2-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum RateControlMode {
+    #[default]
+    Auto = 0,
+    ConstantQuality = 1,
+    Vbr = 2,
+    Cbr = 3,
+}
+
+/// Video chroma subsampling selector (`EMAD` §7.5, M2-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum EncodeChromaSubsampling {
+    #[default]
+    Chroma420 = 0,
+    Chroma422 = 1,
+    Chroma444 = 2,
 }
 
 /// Output audio codec selector (`SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §6.3, M2-07).
@@ -1143,6 +1190,14 @@ pub struct EncodeJobSpec {
     pub bitrate_kbps: u32,
     pub quality_crf: u32,
     pub gop_size: u32,
+    pub rate_control: RateControlMode,
+    pub preset_step: u8,
+    pub chroma_subsampling: EncodeChromaSubsampling,
+    pub b_frames: u8,
+    pub look_ahead_frames: u8,
+    pub video_level: String,
+    pub closed_gop: bool,
+    pub encoder_device_index: u32,
     pub color_range: String,
     pub color_primaries: String,
     pub color_transfer: String,
@@ -1173,6 +1228,14 @@ impl Default for EncodeJobSpec {
             bitrate_kbps: 0,
             quality_crf: 0,
             gop_size: 24,
+            rate_control: RateControlMode::Auto,
+            preset_step: 0,
+            chroma_subsampling: EncodeChromaSubsampling::Chroma420,
+            b_frames: 0,
+            look_ahead_frames: 0,
+            video_level: String::new(),
+            closed_gop: true,
+            encoder_device_index: 0,
             color_range: "tv".to_owned(),
             color_primaries: "bt709".to_owned(),
             color_transfer: "bt709".to_owned(),
@@ -1215,6 +1278,14 @@ impl MediaWriter {
             bitrate_kbps: spec.bitrate_kbps,
             quality_crf: spec.quality_crf,
             gop_size: spec.gop_size,
+            rate_control: spec.rate_control as u8,
+            preset_step: spec.preset_step,
+            chroma_subsampling: spec.chroma_subsampling as u8,
+            b_frames: spec.b_frames,
+            look_ahead_frames: spec.look_ahead_frames,
+            video_level: spec.video_level.clone(),
+            closed_gop: spec.closed_gop,
+            encoder_device_index: spec.encoder_device_index,
             color_range: spec.color_range.clone(),
             color_primaries: spec.color_primaries.clone(),
             color_transfer: spec.color_transfer.clone(),
@@ -1297,6 +1368,28 @@ impl MediaWriter {
             Status::Ok => Ok(summary),
             status => Err(FfiError::Native { status, message: summary.message }),
         }
+    }
+}
+
+/// Remux closed-GOP IDR-aligned video segments sequentially at IDR boundaries into
+/// `final_output_path` and verify all frames decode cleanly (`EMAD` §7.5, M2-11).
+pub fn remux_segments_idr_join(
+    segment_paths: &[String],
+    audio_source_path: &str,
+    final_output_path: &str,
+    container: ContainerFormat,
+    start_timecode: &str,
+) -> Result<FfiJoinSegmentsSummary, FfiError> {
+    let r = bridge::remux_segments_idr_join(
+        segment_paths,
+        audio_source_path,
+        final_output_path,
+        container as u8,
+        start_timecode,
+    );
+    match Status::from_i32(r.status) {
+        Status::Ok => Ok(r),
+        status => Err(FfiError::Native { status, message: r.message }),
     }
 }
 

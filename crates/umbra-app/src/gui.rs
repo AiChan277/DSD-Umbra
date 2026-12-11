@@ -533,6 +533,7 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         recovery_count: 0,
         last_notice: None,
     }));
+    shell.set_deliver_probe_snapshot(cached_deliver_probe_snapshot(gpu.info()));
     shell
         .viewer_mut()
         .set_source_dimensions(project.settings.timeline_width, project.settings.timeline_height);
@@ -767,6 +768,14 @@ fn resolve_shaders_near(assets_dir: &Path) -> anyhow::Result<PathBuf> {
     anyhow::bail!("shaders directory not found")
 }
 
+fn cached_deliver_probe_snapshot(
+    info: &umbra_gpu::device::AdapterSummary,
+) -> umbra_ui::deliver::DeliverAdapterProbeSnapshot {
+    umbra_app::codec_matrix::try_read_cached_adapter_report_for_active(info)
+        .map(|rep| umbra_app::deliver::deliver_snapshot_from_report(&rep))
+        .unwrap_or_default()
+}
+
 impl GuiRunner {
     fn refresh_shell_hardware_status(&mut self) {
         let adapters = collect_adapter_rows(GpuBackend::Auto);
@@ -786,6 +795,7 @@ impl GuiRunner {
                 last_notice: self.last_hw_notice.clone(),
             },
         ));
+        self.shell.set_deliver_probe_snapshot(cached_deliver_probe_snapshot(self.gpu.info()));
     }
 
     fn rebuild_gpu_runtime(

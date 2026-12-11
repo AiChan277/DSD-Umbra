@@ -182,6 +182,52 @@ pub fn probe_all_adapters_with_cache(
     })
 }
 
+/// Look up a cached per-adapter probe report on disk without spawning any GPU/FFmpeg probe.
+#[must_use]
+pub fn try_read_cached_adapter_report(
+    summary: &AdapterSummary,
+    ffmpeg_version: &str,
+    cache_dir: &Path,
+) -> Option<AdapterCodecReportJson> {
+    let backend = format!("{:?}", summary.backend);
+    let driver = adapter_driver_string(summary);
+    let path = codec_cache_file_path(
+        cache_dir,
+        summary.vendor,
+        summary.device,
+        &backend,
+        &driver,
+        ffmpeg_version,
+    );
+    let text = fs::read_to_string(path).ok()?;
+    let mut cached = serde_json::from_str::<AdapterCodecReportJson>(&text).ok()?;
+    if cached.schema_version == CODEC_CACHE_SCHEMA
+        && cached.vendor_id == summary.vendor
+        && cached.device_id == summary.device
+        && cached.backend == backend
+        && cached.driver == driver
+        && cached.ffmpeg_version == ffmpeg_version
+    {
+        cached.adapter_index = summary.index;
+        cached.cached = true;
+        return Some(cached);
+    }
+    None
+}
+
+/// Non-blocking cache lookup for the currently active GPU adapter in the GUI (`M2-11`).
+#[must_use]
+pub fn try_read_cached_adapter_report_for_active(
+    summary: &AdapterSummary,
+) -> Option<AdapterCodecReportJson> {
+    let media = media_backend_info();
+    if !media.ffmpeg_enabled {
+        return None;
+    }
+    let cache_dir = default_codec_cache_dir();
+    try_read_cached_adapter_report(summary, &media.ffmpeg_version, &cache_dir)
+}
+
 /// Probe a single adapter (`AdapterSummary`), checking and updating the adapter+driver cache.
 pub fn probe_single_adapter_cached(
     summary: &AdapterSummary,
@@ -195,18 +241,9 @@ pub fn probe_single_adapter_cached(
         codec_cache_file_path(d, summary.vendor, summary.device, &backend, &driver, ffmpeg_version)
     });
 
-    if let Some(ref path) = cache_path
-        && let Ok(text) = fs::read_to_string(path)
-        && let Ok(mut cached) = serde_json::from_str::<AdapterCodecReportJson>(&text)
-        && cached.schema_version == CODEC_CACHE_SCHEMA
-        && cached.vendor_id == summary.vendor
-        && cached.device_id == summary.device
-        && cached.backend == backend
-        && cached.driver == driver
-        && cached.ffmpeg_version == ffmpeg_version
+    if let Some(dir) = cache_dir
+        && let Some(cached) = try_read_cached_adapter_report(summary, ffmpeg_version, dir)
     {
-        cached.adapter_index = summary.index;
-        cached.cached = true;
         return Ok(cached);
     }
 

@@ -333,6 +333,20 @@ enum class VideoEncodeCodec : std::uint8_t {
     ProRes = 3,
     Dnxhr = 4,
     Ffv1 = 5,
+    Vp9 = 6,
+};
+
+enum class RateControlMode : std::uint8_t {
+    Auto = 0,
+    ConstantQuality = 1,
+    Vbr = 2,
+    Cbr = 3,
+};
+
+enum class EncodeChromaSubsampling : std::uint8_t {
+    Chroma420 = 0,
+    Chroma422 = 1,
+    Chroma444 = 2,
 };
 
 enum class AudioEncodeCodec : std::uint8_t {
@@ -376,6 +390,14 @@ struct EncodeJobSpec {
     std::uint32_t bitrate_kbps = 0;
     std::uint32_t quality_crf = 0;
     std::uint32_t gop_size = 0;
+    RateControlMode rate_control = RateControlMode::Auto;
+    std::uint8_t preset_step = 0;  // 0 = encoder default, 1..=7 speed->quality (6 = High preset)
+    EncodeChromaSubsampling chroma_subsampling = EncodeChromaSubsampling::Chroma420;
+    std::uint8_t b_frames = 0;
+    std::uint8_t look_ahead_frames = 0;
+    std::string video_level;
+    bool closed_gop = true;
+    std::uint32_t encoder_device_index = 0;
     std::string color_range = "tv";
     std::string color_primaries = "bt709";
     std::string color_transfer = "bt709";
@@ -433,5 +455,21 @@ private:
     explicit MediaWriter(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };
+
+struct JoinSegmentsSummary {
+    std::string output_path;
+    std::int64_t total_frames = 0;
+    std::uint32_t segments_joined = 0;
+    bool decode_verified = false;
+};
+
+/// Remux closed-GOP IDR-aligned video segments sequentially at IDR boundaries into `final_output_path`
+/// (with optional muxed audio track) and verify every frame decodes cleanly (`M2-11`, `EMAD §7.5`).
+[[nodiscard]] Result<JoinSegmentsSummary> remux_segments_idr_join(
+    const std::vector<std::string>& segment_paths,
+    std::string_view audio_source_path,
+    std::string_view final_output_path,
+    ContainerFormat container,
+    std::string_view start_timecode = {});
 
 }  // namespace umbra::media

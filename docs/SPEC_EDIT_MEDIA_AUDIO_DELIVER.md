@@ -432,7 +432,7 @@ All encoders are LGPL-compatible FFmpeg encoders, hardware encoders, or permissi
 |---|---|---|
 | MP4 | H.264 (NVENC `h264_nvenc`, AMF `h264_amf`, QSV `h264_qsv`, Media Foundation `h264_mf`; software fallback OpenH264, BSD-2-Clause), HEVC 8/10-bit (NVENC, AMF, QSV, MF; no software fallback in v1), AV1 (NVENC on Ada+, AMF, QSV; software SVT-AV1, BSD-3-Clause-Clear) | AAC-LC (FFmpeg native `aac`), PCM not allowed in MP4 |
 | MOV | ProRes 422 Proxy / LT / 422 / HQ / 4444 / 4444 XQ (GPU-accelerated, 7.6; software twin FFmpeg `prores_ks`, FourCC apco / apcs / apcn / apch / ap4h / ap4x), DNxHR LB / SQ / HQ / HQX / 444 (FFmpeg `dnxhd`), H.264/HEVC (hardware) | PCM 16/24-bit, AAC |
-| MKV | H.264/HEVC/AV1 (as MP4), FFV1 (lossless archival) | PCM, FLAC, Opus, AAC |
+| MKV | H.264/HEVC/AV1 (as MP4), VP9 (Intel QSV / software `libvpx-vp9`), FFV1 (lossless archival) | PCM, FLAC, Opus, AAC |
 | MXF OP1a | DNxHR | PCM 24-bit (M2-07 optional) |
 | Image sequence | PNG 8/16-bit RGB(A) (`png` crate; big-endian 16-bit samples normalized to host `u16`), OpenEXR half (`f16`) / float (`f32`) RGBA with `Uncompressed`, `PIZ`, `ZIP16` or `DWAA` compression (`exr` crate or OpenEXR through C++), atomic temp rename | sidecar WAV/BWF |
 
@@ -581,13 +581,12 @@ six profiles (`proxy`/`apco`, `lt`/`apcs`, `standard`/`apcn`, `hq`/`apch`, `4444
 `ffv1` handles lossless MKV, and colour tags plus SMPTE ST 2086 Mastering Display + CTA-861.3
 MaxCLL/MaxFALL HDR side data are written cleanly into containers and streams.
 
-Hardware encode settings exposed on the Deliver page (mapped to each encoder's options, unsupported
-combinations greyed out from the probe): rate control (constant quality, VBR, CBR), quality or
-bitrate, preset (speed vs quality, 7 steps mapped per vendor), B-frames, look-ahead, GOP length,
-bit depth (8/10), chroma (4:2:0/4:2:2/4:4:4), profile and level, HDR10 SEI (mastering display, light
-level), and "split encode" (parallel sessions on one adapter, NVIDIA and Intel, when the probe
-reports more than one engine). When a render is split across encoders, segments are joined at IDR
-frames and the result is verified by a decode pass.
+Hardware encode settings exposed on the Deliver page (`umbra-ui::deliver` `DeliverRenderSettings` + `DeliverCodecCapabilities`, mapped to `EncodeJobSpec` / `MediaWriter` per encoder; unsupported combinations greyed out directly from the adapter probe of §7.6):
+* **Rate control (`RateControlMode`)**: `ConstantQuality` (NVENC `-rc constqp -qp`, QSV `global_quality` ICQ, AMF `-rc qvbr`, MF `-rate_control quality`, Vulkan Video `-rc_mode cqp -qp`, SVT-AV1 `-crf`), `Vbr` (`bit_rate` + `rc_max_rate` = 1.5x target), and `Cbr` (`bit_rate == rc_min_rate == rc_max_rate`).
+* **Preset (`preset_step` `1..=7`, speed -> quality; `6` = High preset)**: NVENC `p1..p7`, QSV `veryfast..veryslow`, AMF `speed`/`balanced`/`quality`/`high_quality`, Vulkan Video `-tune hq` (`step >= 5`) + `-quality` clamped to `0..=5` (`(idx * 5) / 6`), SVT-AV1 `11, 10, 8, 7, 6, 5, 4`.
+* **Chroma & bit depth (`EncodeChromaSubsampling`: `4:2:0`, `4:2:2`, `4:4:4`; `bit_depth`: `8`, `10`)**: maps `4:2:0` (`NV12`/`P010LE`), `4:2:2` (`YUYV422`/`P210LE`/`Y210LE`/`YUV422P10LE` -> NVENC `high422`/`rext`, QSV `Y210LE`), and `4:4:4` (`YUV444P`/`VUYX`/`NV24`/`BGRA` and `YUV444P16LE`/`XV30LE`/`X2RGB10LE` -> NVENC `high444p`/`rext`, QSV `VUYX`/`XV30LE`) when supported by the probed encoder; unsupported pairs fail explicitly (`Unsupported` / `InvalidArgument`) and are disabled in Deliver UI.
+* **B-frames, look-ahead, GOP, profile/level, HDR10 SEI**: `b_frames` (`0..=4`, validated against `gop_size` with All-Intra `gop_size == 1 && b_frames == 0` permitted and codec rules such as VP9 `0`), `look_ahead_frames` (`0..=32`: NVENC `-rc-lookahead`, QSV `-look_ahead` / `-look_ahead_depth`), `gop_size`, `closed_gop` (`AV_CODEC_FLAG_CLOSED_GOP`, NVENC `strict_gop=1` + `forced-idr=1`, QSV `forced_idr=1`), explicit `video_profile` / `video_level` (e.g. `"5.1"`), and SMPTE ST 2086 + MaxCLL/MaxFALL HDR10 side data attached to `codecpar` and every IDR frame.
+* **Split encode across engines (`remux_segments_idr_join`)**: when `split_encode` is enabled and the probe reports `session_limit >= 2` on NVIDIA or Intel, frames `[0..N)` are partitioned at exact `closed_gop` IDR boundaries across parallel encoder sessions (`workers <= min(session_limit, 4)`), joined seamlessly at verified `AV_PKT_FLAG_KEY` IDR packet boundaries into the final container, and verified by a full `VideoReader` decode pass (`|PSNR_split - PSNR_single| <= 0.1 dB`).
 
 ### 7.6 Hardware codec matrix (M2-10 to M2-13, ADR-0007)
 
@@ -606,7 +605,7 @@ GPU Support Matrix, AMD AMF/VCN documentation, Intel media capability tables).
 | HEVC 4:2:2 10-bit | Probe (Intel Gen12 and newer, NVIDIA Blackwell) | Probe (Intel Arc and newer, NVIDIA Blackwell) | decode FFmpeg |
 | HEVC 4:4:4 8/10-bit | Probe (NVIDIA Turing and newer, Intel Gen11 and newer) | Probe (same) | decode FFmpeg |
 | MV-HEVC (stereo, spatial) | Probe | Probe (NVENC, SPEC_STUDIO 1.1) | decode FFmpeg (base view) |
-| AV1 Main 8/10-bit | Probe (NVIDIA RTX 30+, AMD RX 6000+, Intel Gen12+) | Probe (NVIDIA RTX 40+, AMD RX 7000+, Intel Arc / Core Ultra) | decode dav1d through FFmpeg; encode SVT-AV1 |
+| AV1 Main 8/10-bit | Probe (NVIDIA RTX 30+, AMD RX 6000+, Intel Gen12+) | Probe (NVIDIA RTX 40+, AMD RX 7000+, Intel Arc / Core Ultra); upstream FFmpeg 9.1 `av1_vulkan` exhibits inter-frame DPB reference corruption beyond frame 4 (`PAR`), so GOP>1 routes via NVENC/QSV while `av1_vulkan` passes intra-only (`gop_size=1`) | decode dav1d through FFmpeg; encode SVT-AV1 |
 | VP9 Profile 0/2 | Probe (all three vendors, recent generations) | Probe (Intel only) | decode FFmpeg |
 | MPEG-2, VC-1 | Probe (D3D12VA/D3D11VA where exposed) | not offered | decode FFmpeg |
 | ProRes 422 Proxy to 4444 XQ | GPU compute (IDCT on GPU, entropy on T4); FFmpeg Vulkan compute decoder skipped under FFmpeg 9.1 due to upstream teardown deadlock on Windows Vulkan drivers | GPU compute (DCT and quantisation on GPU, entropy on T4) | FFmpeg `prores`, `prores_ks` |

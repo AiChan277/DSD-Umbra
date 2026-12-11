@@ -7,6 +7,7 @@ use crate::commands::{
     KeymapOverlay, KeymapPresetId, capture_pressed_chord, command_spec, fuzzy_match_score,
     normalize_chord, page_command_id, poll_triggered_command,
 };
+use crate::deliver::{DeliverAdapterProbeSnapshot, DeliverRenderSettings};
 use crate::hardware::{
     HardwareApplyRequest, HardwareBackendChoice, HardwareStatusSnapshot, format_bytes,
     format_usage_bytes,
@@ -95,6 +96,8 @@ pub struct UiShellState {
     hardware_selected_backend: HardwareBackendChoice,
     hardware_selected_selector: String,
     pending_hardware_apply: Option<HardwareApplyRequest>,
+    deliver_probe: DeliverAdapterProbeSnapshot,
+    deliver_settings: DeliverRenderSettings,
     command_palette_open: bool,
     command_palette_focus_input: bool,
     command_palette_query: String,
@@ -214,6 +217,8 @@ impl UiShellState {
             hardware_selected_backend: HardwareBackendChoice::Auto,
             hardware_selected_selector: "auto".to_owned(),
             pending_hardware_apply: None,
+            deliver_probe: DeliverAdapterProbeSnapshot::default(),
+            deliver_settings: DeliverRenderSettings::default(),
             command_palette_open: false,
             command_palette_focus_input: false,
             command_palette_query: String::new(),
@@ -679,6 +684,28 @@ impl UiShellState {
     #[must_use]
     pub fn hardware_status(&self) -> &HardwareStatusSnapshot {
         &self.hardware_status
+    }
+
+    /// Update probed Deliver encoder capabilities for the active GPU adapter (`M2-11`, `EMAD §7.5`).
+    pub fn set_deliver_probe_snapshot(&mut self, probe: DeliverAdapterProbeSnapshot) {
+        self.deliver_probe = probe;
+    }
+
+    /// Current Deliver adapter codec probe snapshot.
+    #[must_use]
+    pub fn deliver_probe_snapshot(&self) -> &DeliverAdapterProbeSnapshot {
+        &self.deliver_probe
+    }
+
+    /// Current Deliver Render Settings configuration.
+    #[must_use]
+    pub fn deliver_settings(&self) -> &DeliverRenderSettings {
+        &self.deliver_settings
+    }
+
+    /// Mutable access to Deliver Render Settings (for host job submission and tests).
+    pub fn deliver_settings_mut(&mut self) -> &mut DeliverRenderSettings {
+        &mut self.deliver_settings
     }
 
     #[must_use]
@@ -1795,7 +1822,13 @@ impl UiShellState {
                     strings: &self.strings,
                     handles: &self.handles,
                 };
-                render_panel_body(ui, &pctx, &mut self.viewer)
+                render_panel_body(
+                    ui,
+                    &pctx,
+                    &mut self.viewer,
+                    &self.deliver_probe,
+                    &mut self.deliver_settings,
+                )
             });
             if let Some(obs) = obs {
                 if obs.is_docked && obs.dock_id.raw() != 0 {
@@ -1854,7 +1887,13 @@ impl UiShellState {
                     strings: &self.strings,
                     handles: &self.handles,
                 };
-                render_panel_body(ui, &pctx, &mut self.viewer)
+                render_panel_body(
+                    ui,
+                    &pctx,
+                    &mut self.viewer,
+                    &self.deliver_probe,
+                    &mut self.deliver_settings,
+                )
             });
             if let Some(obs) = obs {
                 if obs.is_focused {

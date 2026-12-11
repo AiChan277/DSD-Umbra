@@ -4,6 +4,9 @@
 //! hardcoded pixel dimensions belong in this file; read every colour and metric from `Theme`
 //! and `ScaledMetrics`.
 
+use crate::deliver::{
+    DeliverAdapterProbeSnapshot, DeliverRenderSettings, render_deliver_settings_panel,
+};
 use crate::i18n::LocaleStrings;
 use crate::icons::{self, IconEntry};
 use crate::pages::{Page, Panel};
@@ -90,6 +93,8 @@ pub(crate) fn render_panel_body(
     ui: &Ui,
     ctx: &PanelRenderCtx<'_>,
     viewer: &mut ViewerState,
+    deliver_probe: &DeliverAdapterProbeSnapshot,
+    deliver_settings: &mut DeliverRenderSettings,
 ) -> PanelObservation {
     let page = ctx.page;
     let panel = ctx.panel;
@@ -237,6 +242,8 @@ pub(crate) fn render_panel_body(
         matches!(panel, Panel::SourceViewer | Panel::TimelineViewer | Panel::ColorViewer);
     if is_viewer {
         render_viewer_panel(ui, theme, metrics, title, handles.viewer_tex, viewer);
+    } else if panel == Panel::RenderSettings {
+        render_deliver_settings_panel(ui, theme, metrics, deliver_probe, deliver_settings);
     } else {
         let status = if is_torn_off || in_separate_os_window {
             strings.panel_chrome.floating_badge.as_str()
