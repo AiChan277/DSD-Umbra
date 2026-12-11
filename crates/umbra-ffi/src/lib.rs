@@ -88,6 +88,17 @@ mod bridge {
         force_hw_failure_after_frames: i32,
     }
 
+    #[derive(Debug, Clone, Default)]
+    struct FfiEncodedVideoPacket {
+        status: i32,
+        message: String,
+        frame_index: i64,
+        pts: i64,
+        is_keyframe: bool,
+        eof: bool,
+        data: Vec<u8>,
+    }
+
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
     struct MediaReaderStats {
         cache_hits: u64,
@@ -404,6 +415,7 @@ mod bridge {
         type CubeLutHandle;
         type DxgiBudgetWatcherHandle;
         type MediaReaderHandle;
+        type EncodedPacketReaderHandle;
         type PooledMediaReaderHandle;
         type MediaReaderPoolHandle;
         type AudioReaderHandle;
@@ -442,6 +454,14 @@ mod bridge {
             out_status: &mut i32,
             out_message: &mut String,
         ) -> UniquePtr<MediaReaderHandle>;
+        fn open_encoded_packet_reader(
+            path: &str,
+            out_status: &mut i32,
+            out_message: &mut String,
+        ) -> UniquePtr<EncodedPacketReaderHandle>;
+        fn info(self: &EncodedPacketReaderHandle) -> ProbeResult;
+        fn read_next_packet(self: Pin<&mut EncodedPacketReaderHandle>) -> FfiEncodedVideoPacket;
+        fn rewind(self: Pin<&mut EncodedPacketReaderHandle>) -> i32;
         fn read_frame(self: Pin<&mut MediaReaderHandle>, timeline_frame: i64) -> DecodedVideoFrame;
         fn read_frame_gpu(
             self: Pin<&mut MediaReaderHandle>,
@@ -531,6 +551,11 @@ mod bridge {
             planes: &[FramePlane],
             data: &[u8],
         ) -> FfiEncodeStatus;
+        fn write_encoded_video_packet(
+            self: Pin<&mut MediaWriterHandle>,
+            data: &[u8],
+            is_keyframe: bool,
+        ) -> FfiEncodeStatus;
         fn write_audio_planar_f32(
             self: Pin<&mut MediaWriterHandle>,
             sample_rate: u32,
@@ -576,10 +601,10 @@ mod bridge {
 
 pub use bridge::{
     AudioInfo, ColorBackendInfo, DecodedAudioBlock, DecodedVideoFrame, DxgiAdapterMemoryInfo,
-    DxgiMemorySegment, FfiEncodeSummary, FfiJoinSegmentsSummary, FfiSharedDeviceDesc,
-    FfiVulkanFrameSnapshot, FfiVulkanQueueFamily, FramePlane, MediaBackendInfo, MediaPoolStats,
-    MediaReaderStats, Model3dBackendInfo, ProbeResult, ProxyTranscodeOptions, ProxyTranscodeResult,
-    Rgb,
+    DxgiMemorySegment, FfiEncodeSummary, FfiEncodedVideoPacket, FfiJoinSegmentsSummary,
+    FfiSharedDeviceDesc, FfiVulkanFrameSnapshot, FfiVulkanQueueFamily, FramePlane,
+    MediaBackendInfo, MediaPoolStats, MediaReaderStats, Model3dBackendInfo, ProbeResult,
+    ProxyTranscodeOptions, ProxyTranscodeResult, Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -1730,6 +1755,26 @@ impl MediaWriter {
         }
     }
 
+    /// Write an already-compressed video packet directly into the container (`M2-13` GPU/T4
+    /// ProRes & DNxHR encoders).
+    pub fn write_encoded_video_packet(
+        &mut self,
+        data: &[u8],
+        is_keyframe: bool,
+    ) -> Result<(), FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null MediaWriter".to_owned(),
+            });
+        };
+        let r = pin.write_encoded_video_packet(data, is_keyframe);
+        match Status::from_i32(r.status) {
+            Status::Ok => Ok(()),
+            status => Err(FfiError::Native { status, message: r.message }),
+        }
+    }
+
     /// Push planar `f32` audio samples (`ch * frames + sample`) into the muxer.
     pub fn write_audio_planar_f32(
         &mut self,
@@ -1763,6 +1808,92 @@ impl MediaWriter {
         match Status::from_i32(summary.status) {
             Status::Ok => Ok(summary),
             status => Err(FfiError::Native { status, message: summary.message }),
+        }
+    }
+}
+
+/// Safe wrapper around C++ `EncodedPacketReader` for demuxing ProRes/DNxHR bitstreams (`M2-13`).
+pub struct EncodedPacketReader(cxx::UniquePtr<bridge::EncodedPacketReaderHandle>);
+
+impl std::fmt::Debug for EncodedPacketReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EncodedPacketReader").finish()
+    }
+}
+
+impl EncodedPacketReader {
+    pub fn open(path: &str) -> Result<Self, FfiError> {
+        let mut status = 0i32;
+        let mut message = String::new();
+        let ptr = bridge::open_encoded_packet_reader(path, &mut status, &mut message);
+        if ptr.is_null() {
+            return Err(FfiError::Native { status: Status::from_i32(status), message });
+        }
+        Ok(Self(ptr))
+    }
+
+    #[must_use]
+    pub fn info(&self) -> ProbeResult {
+        self.0.as_ref().map(bridge::EncodedPacketReaderHandle::info).unwrap_or_else(|| {
+            ProbeResult {
+                status: Status::Internal as i32,
+                message: "null EncodedPacketReader".to_owned(),
+                width: 0,
+                height: 0,
+                fps_num: 0,
+                fps_den: 1,
+                duration_frames: 0,
+                vfr: false,
+                codec: String::new(),
+                profile: String::new(),
+                profile_fourcc: String::new(),
+                pixel_format: String::new(),
+                bit_depth: 0,
+                audio_channels: 0,
+                audio_sample_rate: 0,
+                audio_duration_samples: 0,
+                color_range: String::new(),
+                color_primaries: String::new(),
+                color_transfer: String::new(),
+                color_matrix: String::new(),
+                has_mastering_display: false,
+                hdr_max_luminance: 0.0,
+                hdr_min_luminance: 0.0,
+                hdr_max_cll: 0,
+                hdr_max_fall: 0,
+                start_timecode: String::new(),
+                start_timecode_frame: 0,
+            }
+        })
+    }
+
+    pub fn read_next_packet(&mut self) -> Result<FfiEncodedVideoPacket, FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null EncodedPacketReader".to_owned(),
+            });
+        };
+        let pkt = pin.read_next_packet();
+        match Status::from_i32(pkt.status) {
+            Status::Ok => Ok(pkt),
+            status => Err(FfiError::Native { status, message: pkt.message }),
+        }
+    }
+
+    pub fn rewind(&mut self) -> Result<(), FfiError> {
+        let Some(pin) = self.0.as_mut() else {
+            return Err(FfiError::Native {
+                status: Status::Internal,
+                message: "null EncodedPacketReader".to_owned(),
+            });
+        };
+        match Status::from_i32(pin.rewind()) {
+            Status::Ok => Ok(()),
+            status => Err(FfiError::Native {
+                status,
+                message: "EncodedPacketReader::rewind failed".to_owned(),
+            }),
         }
     }
 }

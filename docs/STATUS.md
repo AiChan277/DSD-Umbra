@@ -27,7 +27,13 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     `QueryVideoMemoryInfo` & `RegisterVideoMemoryBudgetChangeNotificationEvent` across `cpp/common`
     + `umbra-ffi`, live device-loss recovery with Viewer notice + `--debug-lose-device-after 30`,
     and CI WARP job).
-- **M2 — Media I/O**: In progress (`M2-01`..`M2-12` done; `M2-13`..`M2-14` remaining).
+- **M2 — Media I/O**: In progress (`M2-01`..`M2-13` done; `M2-14` remaining).
+  - M2-13: ProRes and DNxHD/DNxHR split codec (`crates/umbra-app/src/codec/`, adapted from
+    FilmCraft under MIT OR Apache-2.0): T4 slice entropy decode and encode, `shaders/codec/`
+    (`idct8x8`, `fdct8x8`, `prores_dequant`, `dnx_dequant`, `prores_slice_bits`) with CPU twins on
+    every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
+    and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
+    60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
 - **M3 — Edit page and playback**: Not started.
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
   functions, gamuts and Primaries already exists).

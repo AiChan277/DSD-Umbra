@@ -19,6 +19,7 @@ struct ProbeResult;
 struct FfiDecodeOptions;
 struct FramePlane;
 struct DecodedVideoFrame;
+struct FfiEncodedVideoPacket;
 struct MediaReaderStats;
 struct MediaPoolStats;
 struct AudioInfo;
@@ -102,6 +103,19 @@ private:
     mutable umbra::media::ReaderPool pool_;
 };
 
+class EncodedPacketReaderHandle {
+public:
+    explicit EncodedPacketReaderHandle(std::unique_ptr<umbra::media::EncodedPacketReader> reader)
+        : reader_(std::move(reader)) {}
+
+    [[nodiscard]] ProbeResult info() const;
+    [[nodiscard]] FfiEncodedVideoPacket read_next_packet();
+    [[nodiscard]] std::int32_t rewind();
+
+private:
+    std::unique_ptr<umbra::media::EncodedPacketReader> reader_;
+};
+
 class MediaWriterHandle {
 public:
     explicit MediaWriterHandle(std::unique_ptr<umbra::media::MediaWriter> writer)
@@ -121,6 +135,8 @@ public:
                                                     rust::Str pixel_format,
                                                     rust::Slice<const FramePlane> planes,
                                                     rust::Slice<const std::uint8_t> data);
+    [[nodiscard]] FfiEncodeStatus write_encoded_video_packet(rust::Slice<const std::uint8_t> data,
+                                                             bool is_keyframe);
 
     [[nodiscard]] FfiEncodeStatus write_audio_planar_f32(std::uint32_t sample_rate,
                                                          std::uint16_t channels,
@@ -191,6 +207,9 @@ std::unique_ptr<MediaReaderHandle> open_media_reader_shared(rust::Str path,
                                                             rust::String& out_message);
 std::unique_ptr<MediaReaderPoolHandle> new_media_reader_pool(std::uint32_t max_per_item,
                                                              std::uint32_t max_total_idle);
+std::unique_ptr<EncodedPacketReaderHandle> open_encoded_packet_reader(rust::Str path,
+                                                                      std::int32_t& out_status,
+                                                                      rust::String& out_message);
 std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
                                                      std::int32_t& out_status,
                                                      rust::String& out_message);

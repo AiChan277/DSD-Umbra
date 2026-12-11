@@ -633,6 +633,62 @@ std::unique_ptr<AudioReaderHandle> open_audio_reader(rust::Str path,
     return std::make_unique<AudioReaderHandle>(std::move(r.value));
 }
 
+ProbeResult EncodedPacketReaderHandle::info() const {
+    if (reader_ == nullptr) {
+        return ProbeResult{};
+    }
+    return to_probe_result(static_cast<std::int32_t>(umbra::Status::Ok), {}, reader_->info());
+}
+
+FfiEncodedVideoPacket EncodedPacketReaderHandle::read_next_packet() {
+    if (reader_ == nullptr) {
+        return FfiEncodedVideoPacket{
+            static_cast<std::int32_t>(umbra::Status::Internal),
+            rust::String("null EncodedPacketReader"),
+            0,
+            0,
+            false,
+            true,
+            {},
+        };
+    }
+    auto r = reader_->read_next_packet();
+    FfiEncodedVideoPacket out{};
+    out.status = static_cast<std::int32_t>(r.status);
+    out.message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return out;
+    }
+    out.frame_index = r.value.frame_index;
+    out.pts = r.value.pts;
+    out.is_keyframe = r.value.is_keyframe;
+    out.eof = r.value.eof;
+    out.data.reserve(r.value.data.size());
+    for (std::uint8_t b : r.value.data) {
+        out.data.push_back(b);
+    }
+    return out;
+}
+
+std::int32_t EncodedPacketReaderHandle::rewind() {
+    if (reader_ == nullptr) {
+        return static_cast<std::int32_t>(umbra::Status::Internal);
+    }
+    return static_cast<std::int32_t>(reader_->rewind());
+}
+
+std::unique_ptr<EncodedPacketReaderHandle> open_encoded_packet_reader(rust::Str path,
+                                                                      std::int32_t& out_status,
+                                                                      rust::String& out_message) {
+    auto r = umbra::media::EncodedPacketReader::open(std::string_view(path.data(), path.size()));
+    out_status = static_cast<std::int32_t>(r.status);
+    out_message = rust::String(r.message);
+    if (!r.is_ok()) {
+        return nullptr;
+    }
+    return std::make_unique<EncodedPacketReaderHandle>(std::move(r.value));
+}
+
 ProxyTranscodeResult transcode_proxy(const ProxyTranscodeOptions& options) {
     umbra::media::ProxyTranscodeOptions opts;
     opts.source_path = std::string(options.source_path.data(), options.source_path.size());
@@ -748,6 +804,16 @@ FfiEncodeStatus MediaWriterHandle::write_video_frame(std::uint32_t width,
     auto r = writer_->write_video_frame(
         width, height, std::string_view(pixel_format.data(), pixel_format.size()),
         native_planes.data(), n, data.data(), data.size());
+    return FfiEncodeStatus{static_cast<std::int32_t>(r.status), rust::String(r.message)};
+}
+
+FfiEncodeStatus MediaWriterHandle::write_encoded_video_packet(
+    rust::Slice<const std::uint8_t> data, bool is_keyframe) {
+    if (writer_ == nullptr) {
+        return FfiEncodeStatus{static_cast<std::int32_t>(umbra::Status::Internal),
+                               rust::String("null MediaWriter")};
+    }
+    auto r = writer_->write_encoded_video_packet(data.data(), data.size(), is_keyframe);
     return FfiEncodeStatus{static_cast<std::int32_t>(r.status), rust::String(r.message)};
 }
 

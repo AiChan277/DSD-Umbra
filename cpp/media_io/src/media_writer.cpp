@@ -811,6 +811,7 @@ struct MediaWriter::Impl {
     std::int64_t next_a_pts = 0;
     bool finished = false;
     bool failed = false;
+    bool wrote_raw_packets = false;
 
     ~Impl() {
         out_fmt.reset();
@@ -1784,6 +1785,39 @@ Result<bool> MediaWriter::write_video_frame(std::uint32_t width,
     return Result<bool>::ok(true);
 }
 
+Result<bool> MediaWriter::write_encoded_video_packet(const std::uint8_t* data,
+                                                     std::size_t data_len,
+                                                     bool is_keyframe) {
+    if (!impl_ || impl_->finished) {
+        return Result<bool>::fail(Status::InvalidArgument, "MediaWriter is closed");
+    }
+    if (data == nullptr || data_len == 0 || !impl_->out_fmt || !impl_->out_vs ||
+        !impl_->v_enc_ctx || !impl_->pkt) {
+        return Result<bool>::fail(Status::InvalidArgument, "missing encoded video packet data");
+    }
+    impl_->wrote_raw_packets = true;
+    av_packet_unref(impl_->pkt.get());
+    if (const int np = av_new_packet(impl_->pkt.get(), static_cast<int>(data_len)); np < 0) {
+        return Result<bool>::fail(Status::OutOfMemory, ffmpeg_err("av_new_packet", np));
+    }
+    std::memcpy(impl_->pkt->data, data, data_len);
+    const std::int64_t pts_val = impl_->next_v_pts++;
+    impl_->pkt->pts = pts_val;
+    impl_->pkt->dts = pts_val;
+    impl_->pkt->duration = 1;
+    impl_->pkt->flags = is_keyframe ? AV_PKT_FLAG_KEY : 0;
+    av_packet_rescale_ts(impl_->pkt.get(), impl_->v_enc_ctx->time_base, impl_->out_vs->time_base);
+    impl_->pkt->stream_index = impl_->out_vs->index;
+    const int wr = av_interleaved_write_frame(impl_->out_fmt.get(), impl_->pkt.get());
+    av_packet_unref(impl_->pkt.get());
+    if (wr < 0) {
+        return Result<bool>::fail(Status::IoError,
+                                  ffmpeg_err("av_interleaved_write_frame(raw packet)", wr));
+    }
+    impl_->summary.frames_encoded = impl_->next_v_pts;
+    return Result<bool>::ok(true);
+}
+
 Result<bool> MediaWriter::write_audio_planar_f32(std::uint32_t sample_rate,
                                                  std::uint16_t channels,
                                                  std::uint32_t frames,
@@ -1899,10 +1933,12 @@ Result<EncodeSummary> MediaWriter::finish() {
     }
 
     std::string err_msg;
-    avcodec_send_frame(impl_->v_enc_ctx.get(), nullptr);
-    const Status v_st = impl_->drain_video(err_msg);
-    if (v_st != Status::Ok) {
-        return Result<EncodeSummary>::fail(v_st, err_msg);
+    if (!impl_->wrote_raw_packets) {
+        avcodec_send_frame(impl_->v_enc_ctx.get(), nullptr);
+        const Status v_st = impl_->drain_video(err_msg);
+        if (v_st != Status::Ok) {
+            return Result<EncodeSummary>::fail(v_st, err_msg);
+        }
     }
 
     if (impl_->a_enc_ctx && impl_->a_fifo && impl_->out_as != nullptr) {
@@ -2287,6 +2323,14 @@ Result<bool> MediaWriter::write_video_frame(std::uint32_t,
     return Result<bool>::fail(
         Status::Unsupported,
         "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-07)");
+}
+
+Result<bool> MediaWriter::write_encoded_video_packet(const std::uint8_t*,
+                                                     std::size_t,
+                                                     bool) {
+    return Result<bool>::fail(
+        Status::Unsupported,
+        "ffmpeg backend is not enabled in this build (UMBRA_WITH_FFMPEG=OFF, M2-13)");
 }
 
 Result<bool> MediaWriter::write_audio_planar_f32(std::uint32_t,

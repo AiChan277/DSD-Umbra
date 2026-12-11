@@ -1048,7 +1048,9 @@ Result<std::unique_ptr<VideoReader>> VideoReader::open_with_shared_device(
     const auto candidates = platform_hw_candidates(options, impl->shared_device.get());
     const AVCodec* hw_dec = select_hardware_decoder(vs->codecpar->codec_id, dec);
     for (AVHWDeviceType hw_type : candidates) {
-        // TODO(M2-13): probe Vulkan compute ProRes decoder when Vulkan compute codec path lands.
+        // PAR (EMAD §7.6): upstream FFmpeg prores_vulkan deadlocks/hangs on teardown (>8s) on
+        // Windows NVIDIA/Intel drivers; Umbra routes ProRes/DNxHR through its own WGSL compute +
+        // T4 split codec (`shaders/codec/*.wgsl`, M2-13) uniformly on DX12 and Vulkan.
         if (hw_type == AV_HWDEVICE_TYPE_VULKAN && options.preference != DecodePreference::PreferVulkan &&
             (dec->id == AV_CODEC_ID_PRORES || dec->id == AV_CODEC_ID_DNXHD)) {
             continue;
@@ -1320,6 +1322,109 @@ PoolStats ReaderPool::stats() const {
     return s;
 }
 
+struct EncodedPacketReader::Impl {
+    MediaInfo info;
+    FormatPtr fmt;
+    PacketPtr pkt;
+    int video_idx = -1;
+    std::int64_t next_frame_index = 0;
+};
+
+EncodedPacketReader::EncodedPacketReader(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+EncodedPacketReader::~EncodedPacketReader() = default;
+EncodedPacketReader::EncodedPacketReader(EncodedPacketReader&&) noexcept = default;
+EncodedPacketReader& EncodedPacketReader::operator=(EncodedPacketReader&&) noexcept = default;
+
+Result<std::unique_ptr<EncodedPacketReader>> EncodedPacketReader::open(std::string_view path) {
+    if (path.empty()) {
+        return Result<std::unique_ptr<EncodedPacketReader>>::fail(Status::InvalidArgument,
+                                                                  "empty path");
+    }
+    auto probed = probe(path);
+    if (!probed.is_ok()) {
+        return Result<std::unique_ptr<EncodedPacketReader>>::fail(probed.status,
+                                                                  std::move(probed.message));
+    }
+    const std::string p(path);
+    AVFormatContext* raw_fmt = nullptr;
+    if (int err = avformat_open_input(&raw_fmt, p.c_str(), nullptr, nullptr); err < 0) {
+        return Result<std::unique_ptr<EncodedPacketReader>>::fail(
+            Status::IoError, make_ffmpeg_err("avformat_open_input(pkt)", err));
+    }
+    FormatPtr fmt(raw_fmt);
+    if (int err = avformat_find_stream_info(fmt.get(), nullptr); err < 0) {
+        return Result<std::unique_ptr<EncodedPacketReader>>::fail(
+            Status::DecodeError, make_ffmpeg_err("avformat_find_stream_info(pkt)", err));
+    }
+    const int vi = av_find_best_stream(fmt.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (vi < 0) {
+        return Result<std::unique_ptr<EncodedPacketReader>>::fail(Status::DecodeError,
+                                                                  "no video stream");
+    }
+    PacketPtr pkt(av_packet_alloc());
+    if (!pkt) {
+        return Result<std::unique_ptr<EncodedPacketReader>>::fail(Status::OutOfMemory,
+                                                                  "av_packet_alloc failed");
+    }
+    auto impl = std::make_unique<Impl>();
+    impl->info = std::move(probed.value);
+    impl->fmt = std::move(fmt);
+    impl->pkt = std::move(pkt);
+    impl->video_idx = vi;
+    impl->next_frame_index = 0;
+    return Result<std::unique_ptr<EncodedPacketReader>>::ok(
+        std::unique_ptr<EncodedPacketReader>(new EncodedPacketReader(std::move(impl))));
+}
+
+const MediaInfo& EncodedPacketReader::info() const {
+    static const MediaInfo kEmpty{};
+    return impl_ ? impl_->info : kEmpty;
+}
+
+Result<EncodedVideoPacket> EncodedPacketReader::read_next_packet() {
+    if (!impl_ || !impl_->fmt || !impl_->pkt) {
+        return Result<EncodedVideoPacket>::fail(Status::InvalidArgument,
+                                                "EncodedPacketReader is null");
+    }
+    while (true) {
+        const int err = av_read_frame(impl_->fmt.get(), impl_->pkt.get());
+        if (err == AVERROR_EOF) {
+            EncodedVideoPacket eof{};
+            eof.frame_index = impl_->next_frame_index;
+            eof.eof = true;
+            return Result<EncodedVideoPacket>::ok(std::move(eof));
+        }
+        if (err < 0) {
+            return Result<EncodedVideoPacket>::fail(Status::DecodeError,
+                                                    make_ffmpeg_err("av_read_frame", err));
+        }
+        if (impl_->pkt->stream_index != impl_->video_idx) {
+            av_packet_unref(impl_->pkt.get());
+            continue;
+        }
+        EncodedVideoPacket out{};
+        out.frame_index = impl_->next_frame_index++;
+        out.pts = (impl_->pkt->pts != AV_NOPTS_VALUE) ? impl_->pkt->pts : out.frame_index;
+        out.is_keyframe = (impl_->pkt->flags & AV_PKT_FLAG_KEY) != 0;
+        out.eof = false;
+        out.data.assign(impl_->pkt->data, impl_->pkt->data + impl_->pkt->size);
+        av_packet_unref(impl_->pkt.get());
+        return Result<EncodedVideoPacket>::ok(std::move(out));
+    }
+}
+
+Status EncodedPacketReader::rewind() {
+    if (!impl_ || !impl_->fmt) {
+        return Status::InvalidArgument;
+    }
+    const int err = av_seek_frame(impl_->fmt.get(), impl_->video_idx, 0, AVSEEK_FLAG_BACKWARD);
+    if (err < 0) {
+        return Status::IoError;
+    }
+    impl_->next_frame_index = 0;
+    return Status::Ok;
+}
+
 #else  // !UMBRA_WITH_FFMPEG
 
 struct VideoReader::Impl {};
@@ -1405,6 +1510,30 @@ PoolStats ReaderPool::stats() const {
     s.max_total_idle = state_->max_total_idle;
     return s;
 }
+
+struct EncodedPacketReader::Impl {};
+EncodedPacketReader::EncodedPacketReader(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+EncodedPacketReader::~EncodedPacketReader() = default;
+EncodedPacketReader::EncodedPacketReader(EncodedPacketReader&&) noexcept = default;
+EncodedPacketReader& EncodedPacketReader::operator=(EncodedPacketReader&&) noexcept = default;
+
+Result<std::unique_ptr<EncodedPacketReader>> EncodedPacketReader::open(std::string_view /*path*/) {
+    return Result<std::unique_ptr<EncodedPacketReader>>::fail(
+        Status::Unsupported,
+        "media backend not built (configure with UMBRA_WITH_FFMPEG=ON, TASKS.md M2-13)");
+}
+
+const MediaInfo& EncodedPacketReader::info() const {
+    static const MediaInfo kEmpty{};
+    return kEmpty;
+}
+
+Result<EncodedVideoPacket> EncodedPacketReader::read_next_packet() {
+    return Result<EncodedVideoPacket>::fail(Status::Unsupported,
+                                            "media backend not built (M2-13)");
+}
+
+Status EncodedPacketReader::rewind() { return Status::Unsupported; }
 
 #endif
 

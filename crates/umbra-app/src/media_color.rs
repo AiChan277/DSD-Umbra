@@ -7,6 +7,7 @@
 
 use std::sync::{Arc, mpsc};
 
+use crate::codec::gpu_codec::DecodedCodecGpuPlanes;
 use bytemuck::{Pod, Zeroable};
 use image::{ImageBuffer, Rgba};
 use umbra_color::gamut::{self, DMat3, DVec3, Primaries};
@@ -17,7 +18,7 @@ use umbra_color::ycbcr::{
 };
 use umbra_ffi::{
     DecodedVideoFrame, FfiSharedDeviceDesc, FfiVulkanFrameSnapshot, FfiVulkanQueueFamily,
-    FramePlane, GpuDecodedVideoFrame, MediaWriter, SharedHwDevice, VulkanFrameLease,
+    FramePlane, GpuDecodedVideoFrame, MediaWriter, ProbeResult, SharedHwDevice, VulkanFrameLease,
 };
 use umbra_gpu::device::GpuDevice;
 use umbra_gpu::error::GpuError;
@@ -339,7 +340,53 @@ pub fn enqueue_gpu_frame_to_working_rgb(
     enqueue_yuv_compute_passes(graph, desc, b0, b1, b2, target)
 }
 
-fn enqueue_yuv_compute_passes(
+/// Convert [`DecodedCodecGpuPlanes`] (produced on GPU by `prores_dequant`/`dnx_dequant` +
+/// `idct8x8.wgsl`) into scene-linear working-space `Rgba32Float` without any CPU pixel copy.
+pub fn enqueue_codec_planes_to_working_rgb(
+    graph: &mut RenderGraph,
+    planes: &DecodedCodecGpuPlanes,
+    probe: &ProbeResult,
+    target: &WorkingColorTarget<'_>,
+) -> Result<VirtualImageId, GpuError> {
+    let sub444 = planes.chroma_width == planes.width && planes.chroma_height == planes.height;
+    let sub420 = planes.chroma_width < planes.width && planes.chroma_height < planes.height;
+    let pix_fmt = match (sub444, sub420, planes.bit_depth) {
+        (true, _, 12) => "yuv444p12le",
+        (true, _, 10) => "yuv444p10le",
+        (true, _, _) => "yuv444p",
+        (false, true, 10) => "yuv420p10le",
+        (false, true, _) => "yuv420p",
+        (false, false, 12) => "yuv422p12le",
+        (false, false, 10) => "yuv422p10le",
+        (false, false, _) => "yuv422p",
+    };
+    let desc = YuvFrameDesc::from_stream_tags(StreamColorTags {
+        width: planes.width,
+        height: planes.height,
+        pixel_format: pix_fmt,
+        bit_depth: planes.bit_depth,
+        color_matrix: &probe.color_matrix,
+        color_range: &probe.color_range,
+        color_primaries: &probe.color_primaries,
+        color_transfer: &probe.color_transfer,
+        chroma_location: "left",
+        input_color_space: "",
+    })
+    .map_err(GpuError::InvalidGraph)?;
+
+    enqueue_yuv_compute_passes(
+        graph,
+        &desc,
+        BindingResourceDesc::PoolSampledTexture(planes.y),
+        BindingResourceDesc::PoolSampledTexture(planes.cb),
+        BindingResourceDesc::PoolSampledTexture(planes.cr),
+        target,
+    )
+}
+
+/// Enqueue `yuv_to_rgb.wgsl` + optional input `csc.wgsl` on `graph` from already-populated Y/Cb/Cr
+/// texture resources (`M2-04`, `M2-12`, `M2-13`).
+pub fn enqueue_yuv_compute_passes(
     graph: &mut RenderGraph,
     desc: &YuvFrameDesc,
     plane0: BindingResourceDesc,

@@ -1444,10 +1444,10 @@ Result<AdapterCodecReport> probe_adapter_codecs(const AdapterProbeTarget& target
                 entry.notes = "HW decode unavailable on this path; SW fallback: libdav1d";
             } else if (std::string_view(row.codec) == "prores") {
                 entry.notes =
-                    "FFmpeg Vulkan compute decoder skipped (FFmpeg 9.1 teardown deadlock on Windows drivers); GPU compute split scheduled in M2-13, SW twin: FFmpeg prores";
+                    "GPU compute split active (T4 entropy + prores_dequant/idct8x8/fdct8x8 WGSL); SW twin: FFmpeg prores; upstream prores_vulkan skipped (driver hang)";
             } else if (std::string_view(row.codec) == "dnxhr") {
                 entry.notes =
-                    "No fixed-function engine; GPU compute split scheduled in M2-13, SW twin: FFmpeg";
+                    "GPU compute split active (T4 entropy + dnx_dequant/idct8x8/fdct8x8 WGSL); SW twin: FFmpeg dnxhd";
             }
         }
         if (!entry.encode_supported) {

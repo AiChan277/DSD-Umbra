@@ -623,7 +623,7 @@ Gates:
 | VG-HW-003 | zero-copy: `frames_copied_cpu` is 0 over 300 frames of H.264, HEVC and AV1 playback on Path A, on each vendor | M2-12 |
 | VG-HW-004 | hardware encode: 1080p `testsrc2` at the High preset has PSNR >= 45 dB against the source, decodes without errors in the software decoder, and runs >= 4x real time on discrete GPUs, >= 2x on integrated GPUs | M2-07, M2-11 |
 | VG-HW-005 | forced failure of every hardware session falls back to the software twin with a visible notice; no crash, no silent codec change | M2-03, M2-12 |
-| VG-HW-006 | GPU compute ProRes and DNxHR: decode equals FFmpeg software decode within 1 code value; encode output decodes in FFmpeg and has PSNR within 0.2 dB of `prores_ks` at the same profile | M2-13 |
+| VG-HW-006 | GPU compute ProRes and DNxHR: decode equals FFmpeg software decode within 1 code value (DNxHD/DNxHR: within 2 on at most 1 in 2 000 samples, because FFmpeg's DNx IDCT is an integer transform and IEEE 1180 allows each conformant IDCT a peak error of 1); encode output decodes in FFmpeg and has PSNR within 0.2 dB of `prores_ks` / `dnxhd` at the same profile and bitrate (the reference rate is measured from the FFmpeg stream, because `prores_ks` raises its bits per macroblock for small frames) | M2-13 |
 
 ---
 

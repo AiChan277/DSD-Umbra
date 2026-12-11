@@ -17,3 +17,22 @@ The adapted files retain an origin header, and the required upstream notices are
   > Licensed under the MIT License or the Apache License, Version 2.0, at your option
   > (LICENSE-MIT, LICENSE-APACHE).
   > The ArtCraft name, wordmark and logos in docs/brand/ are trademarks of the ArtCraft Team.
+
+## craft-libs (`storytold/craft-libs`)
+
+- Repository: https://github.com/storytold/craft-libs
+- Commit: `f9bc79a98c309c908380f4b75015384ba6ccc324`
+- Licence: MIT OR Apache-2.0
+- Adapted files:
+  - `crates/video/src/prores/` (`mod.rs`, `bits.rs`, `header.rs`, `tables.rs`, `dct.rs`,
+    `decode.rs`, `encode.rs`) -> `crates/umbra-app/src/codec/prores/` & `crates/umbra-app/src/codec/dct.rs`
+    (clean-room SMPTE RDD 36 ProRes CPU twins and T4 entropy/header split pipeline)
+  - `crates/video/src/dnx/` (`mod.rs`, `bits.rs`, `header.rs`, `tables.rs`, `spec_tables.rs`,
+    `dct.rs`, `decode.rs`, `encode.rs`) -> `crates/umbra-app/src/codec/dnx/` &
+    `crates/umbra-app/src/codec/dct.rs` (clean-room SMPTE ST 2019-1 VC-3 DNxHD/DNxHR CPU twins
+    and T4 entropy/header split pipeline)
+- Upstream notice excerpt (`NOTICE`):
+  > craft-libs
+  > Copyright (c) 2026 ArtCraft Team and the craft-libs contributors.
+  > Licensed under the MIT License or the Apache License, Version 2.0, at your option
+  > (LICENSE-MIT, LICENSE-APACHE).

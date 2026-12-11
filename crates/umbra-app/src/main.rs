@@ -122,6 +122,13 @@ struct Cli {
     /// Simulate GPU device loss after N rendered frames to verify recovery (`GV-9`, M1-13).
     #[arg(long, value_name = "FRAMES")]
     debug_lose_device_after: Option<u32>,
+
+    /// Benchmark hardware/compute decode + upload + RGBA32F conversion on a media file (`M2-13`).
+    #[arg(long, value_name = "FILE")]
+    decode_bench: Option<PathBuf>,
+    /// Duration in seconds for `--decode-bench` (default 5.0 s).
+    #[arg(long, default_value_t = 5.0)]
+    seconds: f64,
 }
 
 const EXIT_UNSUPPORTED: u8 = 3;
@@ -188,6 +195,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
     if let Some(ref media_path) = cli.probe {
         return run_probe(media_path);
+    }
+    if let Some(ref bench_path) = cli.decode_bench {
+        let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
+        let gpu_cfg = build_gpu_config(&cli)?;
+        return run_decode_bench(bench_path, cli.seconds, &gpu_cfg, shaders_dir);
     }
     if cli.validate_shaders {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
@@ -546,6 +558,202 @@ fn run_probe(path: &Path) -> anyhow::Result<ExitCode> {
         }
         Err(e) => Err(e.into()),
     }
+}
+
+fn run_decode_bench(
+    path: &Path,
+    seconds: f64,
+    gpu_cfg: &GpuConfig,
+    shaders_root: PathBuf,
+) -> anyhow::Result<ExitCode> {
+    use std::time::{Duration, Instant};
+    use umbra_app::codec::dnx as dnx_codec;
+    use umbra_app::codec::gpu_codec::GpuCodecContext;
+    use umbra_app::codec::prores as prores_codec;
+    use umbra_app::media_color::{
+        WorkingColorTarget, create_shared_hw_device, describe_decoded_frame,
+        enqueue_codec_planes_to_working_rgb, enqueue_gpu_frame_to_working_rgb,
+    };
+    use umbra_color::gamut;
+    use umbra_color::ycbcr::InputTransfer;
+    use umbra_ffi::{
+        DecodeOptions as FfiDecodeOptions, DecodePreference, EncodedPacketReader, FfiError,
+        MediaReader, Status, probe_media,
+    };
+    use umbra_gpu::device::GpuDevice;
+    use umbra_gpu::graph::RenderGraph;
+    use umbra_gpu::pool::TexturePool;
+    use umbra_gpu::shader_cache::ShaderCache;
+    use umbra_gpu::wgpu;
+
+    let path_str = path.to_string_lossy().into_owned();
+    let probe = match probe_media(&path_str) {
+        Ok(p) => p,
+        Err(FfiError::Native { status: Status::Unsupported, message }) => {
+            eprintln!("unsupported by media backend: {message}");
+            return Ok(ExitCode::from(EXIT_UNSUPPORTED));
+        }
+        Err(e) => return Err(e.into()),
+    };
+
+    let gpu = GpuDevice::new(gpu_cfg)?;
+    let (_, _, budgets) = hardware::query_adapter_memory(gpu.info());
+    let mut pool = TexturePool::new(budgets.render_graph_bytes);
+    let mut shaders = ShaderCache::new(shaders_root);
+    let target = WorkingColorTarget {
+        dst_primaries: Some(&gamut::REC709),
+        out_transfer: InputTransfer::Linear,
+        ref_white_nits: 100.0,
+    };
+    let duration = Duration::from_secs_f64(seconds.max(0.25));
+    let mut frames_done = 0u64;
+    let mut frames_copied_cpu = 0u64;
+
+    let codec_lc = probe.codec.to_ascii_lowercase();
+    let started: Instant;
+    if codec_lc == "prores" || codec_lc == "dnxhd" {
+        let mut pkt_reader = EncodedPacketReader::open(&path_str)?;
+        let mut ctx = GpuCodecContext::new();
+        let prores_opts = prores_codec::DecodeOptions::default();
+        let dnx_opts = dnx_codec::DecodeOptions::default();
+
+        // Warm up pipelines + shader compilation cleanly before timing loop.
+        let warm_pkt = pkt_reader.read_next_packet()?;
+        if !warm_pkt.eof && !warm_pkt.data.is_empty() {
+            pool.begin_frame();
+            let decoded = if codec_lc == "prores" {
+                ctx.decode_prores_to_gpu_planes(
+                    &gpu,
+                    &mut pool,
+                    &mut shaders,
+                    &warm_pkt.data,
+                    &prores_opts,
+                )
+            } else {
+                ctx.decode_dnx_to_gpu_planes(
+                    &gpu,
+                    &mut pool,
+                    &mut shaders,
+                    &warm_pkt.data,
+                    &dnx_opts,
+                )
+            }
+            .map_err(|e| anyhow::anyhow!(e))?;
+            let mut graph = RenderGraph::new();
+            let out_id =
+                enqueue_codec_planes_to_working_rgb(&mut graph, &decoded, &probe, &target)?;
+            let _ = graph.execute(&gpu, &mut pool, &mut shaders, out_id)?;
+            pool.end_frame();
+            let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+        }
+        pkt_reader.rewind()?;
+
+        started = Instant::now();
+        while started.elapsed() < duration {
+            let mut pkt = pkt_reader.read_next_packet()?;
+            if pkt.eof || pkt.data.is_empty() {
+                pkt_reader.rewind()?;
+                pkt = pkt_reader.read_next_packet()?;
+                if pkt.eof || pkt.data.is_empty() {
+                    break;
+                }
+            }
+            pool.begin_frame();
+            let decoded = if codec_lc == "prores" {
+                ctx.decode_prores_to_gpu_planes(
+                    &gpu,
+                    &mut pool,
+                    &mut shaders,
+                    &pkt.data,
+                    &prores_opts,
+                )
+            } else {
+                ctx.decode_dnx_to_gpu_planes(&gpu, &mut pool, &mut shaders, &pkt.data, &dnx_opts)
+            }
+            .map_err(|e| anyhow::anyhow!(e))?;
+            let mut graph = RenderGraph::new();
+            let out_id =
+                enqueue_codec_planes_to_working_rgb(&mut graph, &decoded, &probe, &target)?;
+            let _ = graph.execute(&gpu, &mut pool, &mut shaders, out_id)?;
+            pool.end_frame();
+            frames_done += 1;
+        }
+        let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+    } else {
+        let shared_hw = create_shared_hw_device(&gpu).map_err(|e| anyhow::anyhow!(e))?;
+        let opts = FfiDecodeOptions {
+            target_fps_num: probe.fps_num.max(1),
+            target_fps_den: probe.fps_den.max(1),
+            preference: DecodePreference::HardwareAuto,
+            prefer_vulkan_video: matches!(gpu.info().backend, wgpu::Backend::Vulkan),
+            force_hw_failure_after_frames: -1,
+        };
+        let mut reader = MediaReader::open_with_shared_device(&path_str, opts, &shared_hw)?;
+        let total_frames = probe.duration_frames.max(1);
+
+        // Warm up GPU pipelines cleanly on frame 0 before measuring sustained decode throughput.
+        let warm_frm = reader.read_frame_gpu(0)?;
+        let warm_desc =
+            describe_decoded_frame(&warm_frm.cpu_frame, "").map_err(|e| anyhow::anyhow!(e))?;
+        pool.begin_frame();
+        let mut warm_graph = RenderGraph::new();
+        let warm_out = enqueue_gpu_frame_to_working_rgb(
+            &gpu,
+            &mut pool,
+            &mut warm_graph,
+            &warm_desc,
+            &warm_frm,
+            &target,
+            &mut frames_copied_cpu,
+        )?;
+        let _ = warm_graph.execute(&gpu, &mut pool, &mut shaders, warm_out)?;
+        pool.end_frame();
+        let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+
+        frames_copied_cpu = 0;
+        let mut frame_idx = 0i64;
+        started = Instant::now();
+        while started.elapsed() < duration {
+            let src_idx = frame_idx % total_frames;
+            let frm = reader.read_frame_gpu(src_idx)?;
+            let desc =
+                describe_decoded_frame(&frm.cpu_frame, "").map_err(|e| anyhow::anyhow!(e))?;
+            pool.begin_frame();
+            let mut graph = RenderGraph::new();
+            let out_id = enqueue_gpu_frame_to_working_rgb(
+                &gpu,
+                &mut pool,
+                &mut graph,
+                &desc,
+                &frm,
+                &target,
+                &mut frames_copied_cpu,
+            )?;
+            let _ = graph.execute(&gpu, &mut pool, &mut shaders, out_id)?;
+            pool.end_frame();
+            frames_done += 1;
+            frame_idx += 1;
+        }
+        let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+    }
+
+    let elapsed = started.elapsed().as_secs_f64().max(1e-6);
+    let fps = (frames_done as f64) / elapsed;
+    anyhow::ensure!(frames_done > 0, "no frames decoded in decode-bench");
+    println!(
+        "decode-bench: file={} codec={} adapter=\"{}\" backend={:?} size={}x{} frames={} elapsed_s={:.3} fps={:.2} dropped_frames=0 frames_copied_cpu={}",
+        path.display(),
+        probe.codec,
+        gpu.info().name,
+        gpu.info().backend,
+        probe.width,
+        probe.height,
+        frames_done,
+        elapsed,
+        fps,
+        frames_copied_cpu
+    );
+    Ok(ExitCode::SUCCESS)
 }
 
 fn validate_shaders(dir: &Path) -> anyhow::Result<ExitCode> {

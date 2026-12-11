@@ -208,6 +208,36 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+struct EncodedVideoPacket {
+    std::int64_t frame_index = 0;
+    std::int64_t pts = 0;
+    bool is_keyframe = false;
+    bool eof = false;
+    std::vector<std::uint8_t> data;
+};
+
+/// Demux-only reader emitting compressed per-frame packets (`icpf` ProRes / VC-3 DNxHR) for the
+/// T4+GPU split codec pipeline (`M2-13`, `ARCH §9.1`).
+class EncodedPacketReader {
+public:
+    ~EncodedPacketReader();
+    EncodedPacketReader(const EncodedPacketReader&) = delete;
+    EncodedPacketReader& operator=(const EncodedPacketReader&) = delete;
+    EncodedPacketReader(EncodedPacketReader&&) noexcept;
+    EncodedPacketReader& operator=(EncodedPacketReader&&) noexcept;
+
+    [[nodiscard]] static Result<std::unique_ptr<EncodedPacketReader>> open(std::string_view path);
+
+    [[nodiscard]] const MediaInfo& info() const;
+    [[nodiscard]] Result<EncodedVideoPacket> read_next_packet();
+    [[nodiscard]] Status rewind();
+
+private:
+    struct Impl;
+    explicit EncodedPacketReader(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+
 class ReaderPool {
 public:
     struct State;
@@ -464,6 +494,10 @@ public:
                                                  std::size_t num_planes,
                                                  const std::uint8_t* data,
                                                  std::size_t data_len);
+
+    [[nodiscard]] Result<bool> write_encoded_video_packet(const std::uint8_t* data,
+                                                          std::size_t data_len,
+                                                          bool is_keyframe);
 
     [[nodiscard]] Result<bool> write_audio_planar_f32(std::uint32_t sample_rate,
                                                       std::uint16_t channels,
