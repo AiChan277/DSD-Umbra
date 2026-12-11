@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document ID | UMBRA-REF-001 |
-| Version | 1.0 |
-| Date | 2026-12-10 |
+| Version | 1.1 |
+| Date | 2026-12-11 |
 | Owner / Licensor | Rachel (AiChan277) |
 | Status | Normative for the reuse policy (section 2); informative for the lists |
 | Machine-readable companions | `docs/reference/MANIFEST.toml` (documents and standards with SHA-256), `docs/dependencies_allowlist.toml` (crates and native libraries) |
@@ -156,6 +156,11 @@ pure-Rust containers and codecs from [storytold/craft-libs](https://github.com/s
 naga 30.0.1**, Rust edition 2024 (MSRV 1.95). UI is egui 0.37 (forked) with a Premiere-style layout,
 so its UI is **not** reused (Umbra is Dear ImGui with a Resolve layout, ADR-0002).
 
+Getting the code: clone it **outside** the Umbra repository at the commit above
+(`git clone https://github.com/storytold/filmcraft D:\Project\_ext\filmcraft`, then
+`git checkout ec446e4e42a601818c766c46b484a215b1394601`); a newer commit may be used if it is recorded
+here in the commit that uses it.
+
 Rules for using it (in addition to section 2):
 
 * Adapt module by module; every adapted file starts with the header of section 2 naming
@@ -273,5 +278,89 @@ M9-00 and record the model card URL and weight file SHA-256 in `assets/models/mo
 
 ## 5. Standards
 
-See `MANIFEST.toml` `[[standard]]` entries: BT.709, BT.1886, BT.2020, BT.2100, BS.1770, R128, ST 2084,
-ST 12-1, ACES, OCIO, Cube LUT 1.0, glTF 2.0 (+ VRM), WGSL, OTIO.
+The single list of standards Umbra implements or reads. Each row names the spec section that turns
+it into behaviour; `docs/reference/MANIFEST.toml` (`[[standard]]`) holds URLs for the ones with a
+public document.
+
+| Area | Standard | Used for | Specified in |
+|---|---|---|---|
+| Colour | ITU-R BT.709-6, BT.601 | HD primaries and matrix, SD matrix | SPEC_COLOR 3 |
+| Colour | ITU-R BT.1886 | reference EOTF for SDR displays | SPEC_COLOR 3, 4 |
+| Colour | ITU-R BT.2020-2 | UHD primaries and matrix | SPEC_COLOR 3 |
+| Colour | ITU-R BT.2100-2 (PQ and HLG), SMPTE ST 2084 | HDR transfer functions | SPEC_COLOR 3, 4 |
+| Colour | SMPTE ST 2086, MaxCLL / MaxFALL (HDR10) | mastering display metadata on PQ export | EMAD 6, EMAD 7.5 |
+| Colour | IEC 61966-2-1 (sRGB), SMPTE EG 432-1 (P3-D65), DCI-P3 | display and delivery spaces | SPEC_COLOR 3 |
+| Colour | SMPTE RP 177, CIE 1931, Bradford adaptation | primary matrices and white point adaptation | SPEC_COLOR 3, REFERENCES 4 |
+| Colour | ACES (ST 2065-1 AP0, ACEScct, AP1), ACES gamut compression | ACES workflows and gamut mapping | SPEC_COLOR 4 |
+| Colour | OpenColorIO v2 | colour management configs | SPEC_COLOR 4, M4-01 |
+| Colour | Adobe Cube LUT 1.0, ASC CDL | LUT files, colour decision lists | SPEC_COLOR 9, EMAD 9 |
+| Colour | Umbra Wide Gamut / Intermediate (own, published constants) | working space | ADR-0004, SPEC_COLOR 3 |
+| Time | SMPTE ST 12-1 | timecode including drop-frame | EMAD 2 |
+| Audio | ITU-R BS.1770-5, EBU R 128, EBU Tech 3341 / 3342 | loudness and true-peak metering | EMAD 5 |
+| Audio | ITU-R BS.775 | 5.1 and surround channel layouts | EMAD 5 |
+| Audio | ITU-R BS.2076 (ADM) in BWF | immersive audio metadata export (renderers of Dolby and Auro are licence-gated) | SPEC_STUDIO 1.4, M8-19 |
+| Video codecs | H.264, HEVC (incl. MV-HEVC), AV1, VP9, ProRes, DNxHR / DNxHD, JPEG 2000 | decode and encode | EMAD 7.6 |
+| Containers | MP4, MOV, MKV (incl. FFV1), MXF OP1a, OpenEXR, PNG; DPX and TIFF read | media I/O and delivery | EMAD 6.3, EMAD 7 |
+| Delivery | SMPTE ST 429 (DCP), SMPTE ST 2067 incl. 2067-21 (IMF App 2E) | cinema and mastering packages | SPEC_STUDIO 1.5, M8-21 |
+| Interchange | CMX 3600 EDL, FCPXML 1.10+, OpenTimelineIO (AAF after v1) | timeline exchange | EMAD 9 |
+| Captions | SRT | subtitles import and export (after v1) | EMAD 6, EMAD 9 |
+| Plug-ins | OpenFX, DCTL (as a language Umbra compiles to WGSL) | effects and custom colour tools | SPEC_STUDIO 1.2, M8 |
+| 3D | glTF 2.0, VRM 1.0 | flattened 3D characters | SPEC_STAGE 9 |
+| GPU | WebGPU, WGSL, D3D12 video (d3d12va), Vulkan Video | rendering, shaders, hardware video | ARCHITECTURE 6, 9 |
+| Numbers | IEEE 754 binary32 | `Rgba32Float` pipeline | ARCHITECTURE 6 |
+
+## 6. Sources to fetch at task time
+
+Checked on 2026-12-11. Hardware and runtime sources are in 3.5 and are not repeated here.
+
+### 6.1 GPU, shaders, UI, bridge
+
+| Source | URL | For |
+|---|---|---|
+| wgpu changelog | https://github.com/gfx-rs/wgpu/blob/trunk/CHANGELOG.md | M1-07, M2-12 |
+| wgpu 30 API docs | https://docs.rs/wgpu/30.0.1/wgpu/ | M1-07 |
+| WebGPU specification | https://www.w3.org/TR/webgpu/ | limits, storage formats (GV-2) |
+| WGSL specification | https://www.w3.org/TR/WGSL/ | all shaders |
+| Dear ImGui docking wiki | https://github.com/ocornut/imgui/wiki/Docking | M1-09, M1-11 |
+| Dear ImGui multi-viewports wiki | https://github.com/ocornut/imgui/wiki/Multi-Viewports | M1-09 |
+| dear-imgui-rs (0.24.0, repo `Latias94/dear-imgui-rs`) | https://docs.rs/dear-imgui-rs/ | M1-09 (crates.io blocks scripted page loads; its API answered `max_version 0.24.0`) |
+| egui_dock (fallback of ADR-0002) | https://docs.rs/egui_dock/ | only with a new ADR |
+| cxx | https://cxx.rs/ | bridge changes |
+| W3C Compositing and Blending | https://www.w3.org/TR/compositing-1/ | M3-09 |
+
+### 6.2 Hardware video (in addition to 3.5)
+
+| Source | URL | For |
+|---|---|---|
+| FFmpeg codecs documentation | https://ffmpeg.org/ffmpeg-codecs.html | encoder options (M2-11) |
+| Media Foundation H.264 encoder | https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder | MF fallback |
+
+### 6.3 Colour and audio
+
+| Source | URL | For |
+|---|---|---|
+| OpenColorIO | https://opencolorio.readthedocs.io/ | M4-01 |
+| ACES documentation | https://docs.acescentral.com/ | M4-02 |
+| colour-science | https://www.colour-science.org/ | test oracles |
+| ITU-R BS.1770 | https://www.itu.int/rec/R-REC-BS.1770 | M7-13 |
+| EBU Tech 3341 and 3342 | https://tech.ebu.ch/publications/tech3341 and https://tech.ebu.ch/publications/tech3342 | M7-13; the site answers HTTP 403 to scripts, so download the PDFs in a browser into `docs/reference/_external/` |
+| Audio EQ Cookbook | https://www.w3.org/TR/audio-eq-cookbook/ | M7-11 |
+| libebur128 | https://github.com/jiixyj/libebur128 | M7-13 cross-check |
+
+### 6.4 3D, interchange, scripting, prior art
+
+| Source | URL | For |
+|---|---|---|
+| glTF 2.0 | https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html | M7-09 |
+| VRM specification | https://github.com/vrm-c/vrm-specification | M7-09 |
+| glTF sample assets | https://github.com/KhronosGroup/glTF-Sample-Assets | M7-09 tests (downloaded at test time) |
+| ozz-animation | https://guillaumeblanc.github.io/ozz-animation/ | M7-08 |
+| Assimp documentation | https://the-asset-importer-lib-documentation.readthedocs.io/ (repository https://github.com/assimp/assimp) | M7-10 |
+| OpenTimelineIO | https://opentimelineio.readthedocs.io/ | M3-14 |
+| FCPXML reference | https://developer.apple.com/documentation/professional-video-applications/fcpxml-reference | M3-14 |
+| Rhai book | https://rhai.rs/book/ | M7-17 |
+| mlua | https://docs.rs/mlua/ | M7-17 |
+| GPU Gems 3, volumetric light scattering | https://developer.nvidia.com/gpugems/gpugems3/part-ii-light-and-shadows/chapter-13-volumetric-light-scattering-post-process | M6 |
+| Next-gen post-processing (Jimenez) | https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare | M6 bokeh, motion blur |
+| FilmCraft | https://github.com/storytold/filmcraft | REFERENCES 3.1.1 |
+| craft-libs | https://github.com/storytold/craft-libs | containers and codecs |

@@ -89,3 +89,6 @@ Thumbs.db
 *.zip
 *.msi
 *.wixpdb
+
+# Showcase build intermediate (source: tools/showcase/build_showcase.py)
+/docs/showcase/showcase.html

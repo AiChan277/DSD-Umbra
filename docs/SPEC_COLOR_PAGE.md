@@ -299,12 +299,12 @@ All operations are `Command`s (undoable, ARCHITECTURE section 4 rule 1).
 ### 6.1 Corrector order of operations
 
 Inside one Corrector node the operations run in this order, which is the published Resolve order
-[RM18 p.3169]. Rows marked "n/a v1" are reserved positions.
+[RM18 p.3169]. Rows marked "n/a v1" are reserved positions; rows 1 and 2 are Studio features (M8).
 
 | # | Operation | Umbra implementation | Task |
 |---|---|---|---|
-| 1 | Motion Blur | n/a v1 | |
-| 2 | Noise Reduction (temporal/spatial) | n/a v1 (reserved slot, post-v1 ADR) | |
+| 1 | Motion Blur | Motion Effects pass (SPEC_STUDIO 1.3) | M8-11 |
+| 2 | Noise Reduction (temporal/spatial) | Motion Effects pass (SPEC_STUDIO 1.3) | M8-11 |
 | 3 | Effects (Resolve FX / OpenFX) | `CustomWgsl` user FX in this slot when hosted in a node | M7-16 |
 | 4 | Auto Color / Shot Match | n/a v1 | |
 | 5 | Chart Color Match | n/a v1 | |

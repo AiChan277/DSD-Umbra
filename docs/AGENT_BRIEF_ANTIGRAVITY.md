@@ -93,21 +93,16 @@ Gate passes on the vendor matrix** (NVIDIA, AMD, Intel; DX12 and Vulkan; WARP in
 * a Windows installer and portable build that run on a clean machine (M7-18);
 * `docs/STATUS.md` whose Open Stubs table contains only optional runtime features.
 
-## 2. Where the project stands (2026-12-11)
+## 2. Where the project stands
 
-* Done: M1-01 to M1-06. Cargo workspace (8 crates, toolchain 1.100.0, edition 2024), CMake + cxx
-  bridge, core data model, CPU reference maths for colour, Stage optics and audio, 28 WGSL shaders
-  validated by naga 30, CPU reference renderer with golden images, command registry, keymaps,
-  themes, workspace presets. 77 Rust tests, 28 shaders, CTest 1/1, all gates green locally and on
-  GitHub Actions.
-* Not started: GPU device and render graph (M1-07), GUI (M1-08 to M1-12), vendor matrix (M1-13), and
-  everything from M2 on.
-* Stubs: every unimplemented entry point returns `Unsupported` with its task id (STATUS.md).
+The single source for progress is `docs/STATUS.md` (milestones, open stubs, missing hardware) with the
+checkboxes in `TASKS.md`; the latest autonomous run is `docs/phases/RUN-<date>-report.md`. This brief
+does not repeat the state, so it cannot go stale.
 
 ## 3. Read order
 
 1. This brief.
-2. `AGENTS.md` (rules R-01 to R-19, definition of done, when blocked).
+2. `AGENTS.md` (rules R-01 to R-20, definition of done, when blocked).
 3. `TASKS.md` (the plan; each task names its spec sections and its Accept check).
 4. `docs/ARCHITECTURE.md` (threads, GPU, vendor rules GV-1 to GV-10, memory rules ME-1 to ME-11,
    hard rules HR-01 to HR-15).
@@ -146,29 +141,10 @@ Risks and how to handle them:
 
 ## 5. Environment setup (Windows 11 x64)
 
-Do these once, in this order. Use Windows PowerShell; `pwsh` is not required and not installed on
-the developer laptop.
-
-1. **Git** and the repository: `git clone https://github.com/AiChan277/DSD-Umbra D:\Project\DSD-Umbra`.
-2. **Rust**: install rustup; the pinned toolchain in `rust-toolchain.toml` (1.100.0, with
-   `rustfmt` and `clippy`) installs itself on the first `cargo` call.
-3. **Visual Studio 2022 Build Tools** with "Desktop development with C++" (MSVC v143, Windows 11
-   SDK). On the developer laptop they are at `D:\VS2022\BuildTools`.
-4. **CMake 3.28 or newer** (the laptop has 4.1.2) and Ninja (bundled with VS).
-5. **Python 3.12 or newer** for `tools/check_gates.py` and `tools/render_reference_pages.py`
-   (`pip install pymupdf` only for the latter). Run Python scripts with `python -I`.
-6. **vcpkg** for the full native build (M2 on): clone `https://github.com/microsoft/vcpkg`, run
-   `bootstrap-vcpkg.bat`, set the user environment variable `VCPKG_ROOT`. The `windows-full` CMake
-   preset uses the manifest `vcpkg.json`. FFmpeg must be built with LGPL features only (ADR-0005);
-   M2-10 adds the hardware features listed in ADR-0007.
-7. **GPU drivers**: latest NVIDIA Studio or Game Ready driver, latest Intel graphics driver, latest
-   AMD Adrenalin driver on the AMD test machine. Optional: Vulkan SDK (validation layers) from
-   LunarG for debugging the Vulkan backend.
-8. **Reference documents**: `.\tools\fetch_references.ps1` downloads the Resolve manuals into the
-   gitignored `docs/reference/_external/` and verifies SHA-256 against `docs/reference/MANIFEST.toml`.
-   Never commit those files.
-9. **First run**: `.\tools\ci.ps1` must print `ALL GATES PASSED`. `.\tools\ci.ps1 -Full` adds the
-   vcpkg backends once vcpkg is set up.
+The setup steps live in one place: README section "Getting started" (toolchains, vcpkg, GPU drivers,
+reference documents, first run). Agent-specific notes: use Windows PowerShell for `tools\ci.ps1`
+(not Git Bash, whose MinGW `ld.exe` can poison the CMake cache; if that happens delete
+`build\windows-debug` and rerun), and run Python scripts with `python -I`.
 
 ## 6. Execution order
 
@@ -189,138 +165,34 @@ gate for the Licensor's review.
 
 Inside each milestone, the gate table lists the exact commands. Row **V** is the vendor matrix.
 
-## 7. GPU vendors: NVIDIA, AMD and Intel (ADR-0006)
+## 7. GPU vendors: NVIDIA, AMD and Intel
 
-* Rules GV-1 to GV-10 (ARCHITECTURE 6.1.1). In short: no vendor branches, write-only `Rgba32Float`
-  storage with ping-pong, no subgroup assumptions, `u32`/`i32` atomics only, clamp loads, sanitise
-  NaN, optional features never change pixels, enumerate adapters, export the hybrid-laptop symbols,
-  budget from DXGI, recover from device loss, test on all vendors.
-* Test protocol for every task that touches the GPU:
-  1. `cargo test` on the default adapter.
-  2. Repeat with `--gpu-adapter nvidia`, `--gpu-adapter intel`, `--gpu-adapter amd` (when available),
-     each on `--gpu-backend dx12` and `--gpu-backend vulkan`.
-  3. CI repeats the GPU tests on WARP (`--gpu-adapter warp`).
-  4. Record adapter name, driver version and results in the milestone report.
-* Developer laptop: NVIDIA GeForce RTX 5060 Laptop GPU and Intel integrated graphics. No AMD GPU:
-  ask the Licensor for an RDNA 2 or newer machine (discrete RX 6000/7000/9000, or a Ryzen laptop
-  with Radeon 680M/780M/890M) before the first milestone close that needs it.
+Decision: ADR-0006. Rules GV-1 to GV-10: ARCHITECTURE 6.1.1. Vendor matrix, minimum classes, test
+machines and the per-task test protocol: ARCHITECTURE 15.1. Process rule: AGENTS R-15. The
+developer laptop has no AMD GPU (STATUS.md); ask the Licensor before the first milestone close that
+needs it.
 
-## 8. Hardware decode and encode (ADR-0007)
+## 8. Hardware decode and encode
 
-* Hardware is the default for every stream the video engine supports (HR-13); software is the twin
-  and fallback. The matrix is EMAD 7.6; actual support is probed per adapter and driver
-  (`umbra-app --info --codecs`), never hard-coded from GPU names.
-* Decoders and encoders are created on the renderer's own device: DX12 backend through FFmpeg
-  `d3d12va`, Vulkan backend through Vulkan Video; NVENC, AMF, QSV and Media Foundation encoders
-  through FFmpeg with GPU frames.
-* ProRes and DNxHR: GPU compute for dequantisation and (I)DCT in WGSL, entropy coding on worker
-  threads. FilmCraft's pure-Rust ProRes and DNxHR code is the recommended starting point.
-* Gates VG-HW-001 to VG-HW-006 (EMAD 7.6) must pass on every vendor.
+Decision: ADR-0007. Rule: HR-13 (ARCHITECTURE 16) and AGENTS R-16. Zero-copy paths and interop
+rules: ARCHITECTURE 9.1 to 9.4. Codec-by-vendor matrix and gates VG-HW-001 to VG-HW-006: EMAD 7.6
+(the only codec table; ARCHITECTURE 15.1 refers to it). FilmCraft code for codecs: REFERENCES 3.1.1.
 
-## 9. Memory efficiency (ARCHITECTURE 9.3 to 9.5)
+## 9. Memory efficiency
 
-* All GPU memory through labelled pools; budgets from the OS (DXGI, `VK_EXT_memory_budget`) with
-  change notifications; `--mem-report` from M2-14 on.
-* Transient textures aliased by lifetime (ME-1); long-lived frames as `Rgba16Float` or compressed
-  (ME-2); decoded frames stay YUV until used (ME-3); tiling for big frames or tight budgets (ME-4);
-  Half/Quarter playback resolution (ME-5); graceful eviction (ME-6); no per-frame allocation on hot
-  paths (ME-8); tiled neural inference (ME-9).
-* Targets: idle <= 350 MB RAM and <= 300 MB VRAM; 4K H.265 10-bit with 6 nodes <= 1.6 GB VRAM;
-  8 GB integrated-GPU laptops play 4K at Half resolution without swapping.
+Budgets, rules ME-1 to ME-11 and memory targets: ARCHITECTURE 9.3 to 9.5. Rule: HR-14 and AGENTS
+R-17. Gates VG-MEM-001 to VG-MEM-003: EMAD 13. Measure with `umbra-app --mem-report` (M2-14).
 
-## 10. Reusing FilmCraft (REFERENCES 3.1.1)
+## 10. Reusing FilmCraft
 
-The Licensor supplied `https://github.com/storytold/filmcraft` as a code source. It is MIT OR
-Apache-2.0, uses the same wgpu 30 / naga 30, and contains working Rust code for hardware codecs
-(NVENC, NVDEC, AMF, Media Foundation/DXVA), pure-Rust ProRes/DNxHR/H.264/HEVC, interchange (AAF,
-OMF, EDL, FCP 7 XML, FCPXML, OTIO, ALE), audio DSP and scopes.
-
-How to use it:
-
-1. Clone it **outside** the Umbra repository at the commit recorded in REFERENCES 3.1.1
-   (`git clone https://github.com/storytold/filmcraft D:\Project\_ext\filmcraft` then
-   `git checkout ec446e4e42a601818c766c46b484a215b1394601`, or a newer commit recorded in the same
-   section in the commit that uses it).
-2. Port module by module into the Umbra target named in the module map; adapt to Umbra's contracts
-   (`Rgba32Float` scene-linear UWG, error and `Unsupported` policy, crate layering, GV and ME rules).
-3. Put the attribution header of REFERENCES section 2 on every adapted file, add the entry to
-   `THIRD_PARTY_NOTICES.md` and carry FilmCraft's `NOTICE` text (Apache-2.0 section 4).
-4. Do not take its UI (egui, Premiere-style), brand names, icons, screenshots, fonts, translations or
-   emoji fonts.
-5. Port its tests only with fixtures whose licence allows it (`ATTRIBUTION.md` in FilmCraft).
+Everything about FilmCraft (licence, commit, clone commands, rules, exclusions, module map) is in
+REFERENCES 3.1.1; the general reuse policy is REFERENCES section 2.
 
 ## 11. Online sources to fetch
 
-All URLs below were checked on 2026-12-11 (HTTP 200 unless noted). Fetch the version current at the
-time of the task and record anything you rely on in the task's commit body.
-
-### 11.1 GPU, shaders, UI, bridge
-
-| Source | URL | For |
-|---|---|---|
-| wgpu changelog | https://github.com/gfx-rs/wgpu/blob/trunk/CHANGELOG.md | M1-07, M2-12 |
-| wgpu 30 API docs | https://docs.rs/wgpu/30.0.1/wgpu/ | M1-07 |
-| WebGPU specification | https://www.w3.org/TR/webgpu/ | limits, storage formats (GV-2) |
-| WGSL specification | https://www.w3.org/TR/WGSL/ | all shaders |
-| Dear ImGui docking wiki | https://github.com/ocornut/imgui/wiki/Docking | M1-09, M1-11 |
-| Dear ImGui multi-viewports wiki | https://github.com/ocornut/imgui/wiki/Multi-Viewports | M1-09 |
-| dear-imgui-rs (0.24.0, repo `Latias94/dear-imgui-rs`) | https://docs.rs/dear-imgui-rs/ | M1-09 (crates.io blocks scripted page loads; its API answered `max_version 0.24.0`) |
-| egui_dock (fallback of ADR-0002) | https://docs.rs/egui_dock/ | only with a new ADR |
-| cxx | https://cxx.rs/ | bridge changes |
-| W3C Compositing and Blending | https://www.w3.org/TR/compositing-1/ | M3-09 |
-
-### 11.2 Hardware video, GPU vendors, memory
-
-See REFERENCES 3.5 (NVIDIA matrix and SDK, AMD AMF, Intel oneVPL, FFmpeg HWAccel and legal pages,
-FFmpeg Vulkan ProRes decoder, vcpkg FFmpeg port, Direct3D 12 video, DXGI budget, WARP, Optimus,
-PowerXpress). Also:
-
-| Source | URL | For |
-|---|---|---|
-| FFmpeg codecs documentation | https://ffmpeg.org/ffmpeg-codecs.html | encoder options (M2-11) |
-| Media Foundation H.264 encoder | https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder | MF fallback |
-
-### 11.3 Colour, audio, standards
-
-| Source | URL | For |
-|---|---|---|
-| OpenColorIO | https://opencolorio.readthedocs.io/ | M4-01 |
-| ACES documentation | https://docs.acescentral.com/ | M4-02 |
-| colour-science | https://www.colour-science.org/ | test oracles |
-| ITU-R BS.1770 | https://www.itu.int/rec/R-REC-BS.1770 | M7-13 |
-| EBU Tech 3341 and 3342 | https://tech.ebu.ch/publications/tech3341 and https://tech.ebu.ch/publications/tech3342 | M7-13; the site answers HTTP 403 to scripts, so download the PDFs in a browser into `docs/reference/_external/` |
-| Audio EQ Cookbook | https://www.w3.org/TR/audio-eq-cookbook/ | M7-11 |
-| libebur128 | https://github.com/jiixyj/libebur128 | M7-13 cross-check |
-
-### 11.4 3D, interchange, scripting, prior art
-
-| Source | URL | For |
-|---|---|---|
-| glTF 2.0 | https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html | M7-09 |
-| VRM specification | https://github.com/vrm-c/vrm-specification | M7-09 |
-| glTF sample assets | https://github.com/KhronosGroup/glTF-Sample-Assets | M7-09 tests (downloaded at test time) |
-| ozz-animation | https://guillaumeblanc.github.io/ozz-animation/ | M7-08 |
-| Assimp documentation | https://the-asset-importer-lib-documentation.readthedocs.io/ (repository https://github.com/assimp/assimp) | M7-10 |
-| OpenTimelineIO | https://opentimelineio.readthedocs.io/ | M3-14 |
-| FCPXML reference | https://developer.apple.com/documentation/professional-video-applications/fcpxml-reference | M3-14 |
-| Rhai book | https://rhai.rs/book/ | M7-17 |
-| mlua | https://docs.rs/mlua/ | M7-17 |
-| GPU Gems 3, volumetric light scattering | https://developer.nvidia.com/gpugems/gpugems3/part-ii-light-and-shadows/chapter-13-volumetric-light-scattering-post-process | M6 |
-| Next-gen post-processing (Jimenez) | https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare | M6 bokeh, motion blur |
-| FilmCraft | https://github.com/storytold/filmcraft | section 10 |
-| craft-libs | https://github.com/storytold/craft-libs | containers and codecs |
-
-### 11.5 Neural Engine (M9)
-
-Windows ML overview and ONNX Runtime DirectML provider (REFERENCES 3.5); model repositories and
-model cards of REFERENCES 3.4 (re-verify the licence of code and weights before use).
-
-### 11.6 DaVinci Resolve parity documents
-
-`.\tools\fetch_references.ps1` (RM18 reference manual, NF20 new features guide, BG20 beginner's guide,
-EG20 editor's guide, DaVinci Wide Gamut white paper). Cite pages as `[RM18 p.N]`. UI reference
-renders: `python -I tools/render_reference_pages.py` writes PNGs of key manual pages into
-`docs/reference/_external/ui/`.
+All sources are listed once in REFERENCES: parity documents (section 1), model licences (3.4),
+hardware and runtime sources (3.5), standards (5) and the per-task source list (6). Fetch the
+version current at the time of the task and record what you relied on in the commit body.
 
 ## 12. Using the installed DaVinci Resolve (REFERENCES 1.2, R-19)
 
@@ -400,7 +272,7 @@ Good work on M1-07. I am away now. Work through EVERYTHING that is still open in
 (M1-08 onward to M9-15) in autonomous run mode, without waiting for me.
 
 1. Pull nothing, rewrite nothing: start from the current main in D:\Project\DSD-Umbra. Re-read
-   docs/AGENT_BRIEF_ANTIGRAVITY.md sections 12 to 14, AGENTS.md (R-01 to R-19), docs/UI_TOKENS.md
+   docs/AGENT_BRIEF_ANTIGRAVITY.md sections 12 to 14, AGENTS.md (R-01 to R-20), docs/UI_TOKENS.md
    section 8 and docs/phases/RUN-REPORT-TEMPLATE.md.
 2. Create docs/phases/RUN-<today>-report.md from the template now, and update it after EVERY task:
    - a checklist of every task with what you changed and what you thought about it
