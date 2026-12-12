@@ -84,7 +84,7 @@ implement M1-07.
 DSD Umbra is finished when **all milestones M1 to M9 in `TASKS.md` are checked and every Verification
 Gate passes on the vendor matrix** (NVIDIA, AMD, Intel; DX12 and Vulkan; WARP in CI), with:
 
-* the six pages working as specified (EMAD, SPEC_COLOR, SPEC_STAGE), Resolve layout and shortcuts,
+* every page of EMAD 1.2 working as specified (EMAD, SPEC_COLOR, SPEC_STAGE, ADR-0009), Resolve layout and shortcuts,
   tear-off panels and workspace presets;
 * every Studio feature of UMBRA-SPEC-STUDIO implemented or listed as licence-gated in STATUS;
 * hardware decode and encode per the codec matrix (EMAD 7.6), zero-copy on Path A;
@@ -108,7 +108,7 @@ does not repeat the state, so it cannot go stale.
    hard rules HR-01 to HR-15).
 5. The spec of the task: `docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md`, `docs/SPEC_COLOR_PAGE.md`,
    `docs/SPEC_STAGE_PAGE.md`, `docs/SPEC_STUDIO_FEATURES.md`, `docs/UI_TOKENS.md`.
-6. `docs/adr/0001` to `0008` (decisions you must not undo without a new ADR).
+6. `docs/adr/0001` to `0009` (decisions you must not undo without a new ADR).
 7. `docs/REFERENCES.md` (what may be reused and how; FilmCraft plan in section 3.1.1; sources).
 8. `docs/STATUS.md`, `docs/dependencies_allowlist.toml`.
 

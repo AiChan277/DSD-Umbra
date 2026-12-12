@@ -29,7 +29,7 @@ node for node, all on a linear RGBA32F pipeline.**
 ## Table of contents
 
 1. [What is DSD Umbra?](#what-is-dsd-umbra)
-2. [The six pages](#the-six-pages)
+2. [The pages](#the-pages)
 3. [Feature overview](#feature-overview)
 4. [Architecture](#architecture)
 5. [Project status](#project-status)
@@ -72,7 +72,12 @@ transforms happen only at the viewer and at Deliver.
 * **Memory-efficient by design**: aliased transient textures, `Rgba16Float` or compressed caches,
   tiling up to 32K, budgets from the OS with graceful degradation (ARCHITECTURE 9.3 to 9.5).
 
-## The six pages
+## The pages
+
+Umbra reproduces every DaVinci Resolve 21 page and adds Stage
+([ADR-0009](docs/adr/0009-full-resolve-page-set.md); order and shortcuts in
+[EMAD 1.2](docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md#12-page-switcher)). Photo, Cut and Composite are
+planned for M3 and M6 ([STATUS](docs/STATUS.md)).
 
 A page switcher sits at the bottom of the window, as in Resolve. Every panel on every page can be
 docked, tabbed, or torn off into its own operating-system window on any monitor, and the whole layout
@@ -81,8 +86,11 @@ is saved as a Workspace Preset.
 | Page | Shortcut (DaVinci keymap) | What it does |
 |---|---|---|
 | Media | Shift+2 | Import, bins, Smart Bins, metadata, relink, proxies |
+| Photo | see EMAD 1.2 | Still-image albums, ratings and keywords, photo adjustments through the Color corrector, Quick Export |
+| Cut | Shift+3 | Source tape, dual timeline, sync bin and multiview, fast edit buttons |
 | Edit | Shift+4 | Multitrack timeline, Insert/Overwrite/Replace/Place on Top (F9 to F12), trimming, transitions, 29 composite modes, retime, text |
-| Stage | Shift+5 | 2.5D multiplane compositor, shadow-puppet optics, atmosphere, keying, rigging, flattened 3D |
+| Composite | Shift+5 | Node-based compositor: node editor, Inspector with Tools and Modifiers, splines, keyframes, masks, trackers, particles |
+| Stage | Umbra page | 2.5D multiplane compositor, shadow-puppet optics, atmosphere, keying, rigging, flattened 3D |
 | Color | Shift+6 | Resolve-compatible node grading: Primaries, Log, HDR, Curves, Warper, Qualifier, Windows, Tracker, Key Mixer, Gallery, GPU scopes |
 | Audio | Shift+7 | Mixer, 6-band EQ, dynamics, buses and sends, automation, BS.1770 loudness |
 | Deliver | Shift+8 | Render queue: MP4, MOV, MKV, ProRes, DNxHR, PNG and EXR sequences with audio |
@@ -243,7 +251,7 @@ docs/            architecture, page specs, ADRs, status, references, UI tokens, 
 | [`docs/UI_TOKENS.md`](docs/UI_TOKENS.md) | Colour, metric and typography tokens |
 | [`docs/REFERENCES.md`](docs/REFERENCES.md) | Manuals, standards, prior-art repositories, reuse policy |
 | [`docs/STATUS.md`](docs/STATUS.md) | Milestone progress and open stubs |
-| [`docs/adr/`](docs/adr) | Architecture decision records 0001 to 0008 |
+| [`docs/adr/`](docs/adr) | Architecture decision records 0001 to 0009 |
 | [`TASKS.md`](TASKS.md) | Milestones M1 to M9 with verification gates |
 | [`AGENTS.md`](AGENTS.md) | Notice to AI systems and rules for the implementation agent |
 | [`docs/README.md`](docs/README.md) | Document map: which document owns which topic |

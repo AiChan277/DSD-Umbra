@@ -118,7 +118,7 @@ Umbra for Resolve. The reference is Resolve 21.1.1 observed clean-room (REFERENC
 
 | Id | What matches | Verified by |
 |---|---|---|
-| UI-P1 | Page set and order (minus Cut and Fusion, plus Stage in Fusion's slot), bottom page switcher, page shortcuts of the DaVinci keymap preset | M1-10, M3-PAR |
+| UI-P1 | Page set and order: all Resolve 21 pages (Media, Photo, Cut, Edit, Fusion as Composite, Color, Fairlight as Audio, Deliver) plus Stage after Composite (ADR-0009), bottom page switcher, page shortcuts of the DaVinci keymap preset | M1-10, M3-PAR |
 | UI-P2 | Default dock layout of every page: which panels exist, their position, relative size (within 5 % of the window at 1920x1080) and toolbar placement | layout PAR per page (section 8.4) |
 | UI-P3 | Panel contents: controls, their order, grouping, ranges, defaults, units and reset behaviour as documented in [RM21] (for example the Primaries wheels, Log wheels, Curves, Qualifier, Window palette, Inspector sections, Mixer strips, Render settings) | SPEC_COLOR, EMAD, PAR items |
 | UI-P4 | Interaction: mouse and keyboard behaviour of the timeline, trim modes, node editor, viewers, wheels (drag, Alt and Shift modifiers, double-click reset), scopes, JKL, In/Out | EMAD 4, SPEC_COLOR, M3-PAR |
@@ -149,7 +149,7 @@ interface formats may be named for compatibility, for example "Import DCTL"):
 | Resolve name | Umbra UI name |
 |---|---|
 | DaVinci Resolve, Blackmagic | DSD Umbra |
-| Fusion page | Stage page |
+| Fusion page | Composite page (ADR-0009; Stage is a separate Umbra page) |
 | Fairlight page | Audio page |
 | Resolve FX | Umbra FX |
 | DaVinci Neural Engine | Umbra Neural Engine |

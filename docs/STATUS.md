@@ -130,3 +130,5 @@ ADR or PAR task that resolves it.
 | Spec | Deviation | Reason | Resolution |
 |---|---|---|---|
 | R-15 | M2 closed without AMD verification | No AMD test unit | Licensor decision 2026-12-11: "not certified for AMD hardware, no test unit" |
+| EMAD 1.2, UI_TOKENS UI-P1 | The GUI shell has six pages; Photo, Cut and Composite pages are missing, Stage still sits in the Shift+5 slot and `--gui-smoke` walks six pages | ADR-0009 (2026-12-12) added the full Resolve 21 page set after the M1 shell was built | M3-16 (Cut), M3-17 (Photo), M6-10 (Composite, moves Shift+5 from Stage), M3-PAR (shortcuts) |
+| UI_TOKENS UI-M7, EMAD 2 | No Project Manager at boot, no Preferences or Project Settings dialogs, placeholder panel content | Survey `docs/phases/RESOLVE21-UI-SURVEY.md` | M3-00a to M3-00d |

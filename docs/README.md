@@ -19,7 +19,7 @@ agent brief, reports and the showcase. The lower one is then corrected in the sa
 | Topic | Owner (single source) | Not here |
 |---|---|---|
 | Product scope, page list, Resolve parity principle | README "What is DSD Umbra?" (summary) and each page spec | feature details (page specs) |
-| Decisions and their reasons | `docs/adr/0001` to `0008` | |
+| Decisions and their reasons | `docs/adr/0001` to `0009` | |
 | Threads, queues, real-time rules | ARCHITECTURE 4 | |
 | Data model, persistence, project format | ARCHITECTURE 5, EMAD 2 | |
 | GPU pipeline, `Rgba32Float`, limits, render graph | ARCHITECTURE 6 | |

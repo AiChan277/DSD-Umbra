@@ -54,7 +54,7 @@ the parity task named in `TASKS.md` (M3-PAR for Edit and keyboard).
 CLI entry modes (`umbra-app`):
 * Default (no headless flag): opens the GUI shell (`winit` + `dear-imgui-rs` docking + multi-viewport
   tear-off on the shared `wgpu` device).
-* `--gui-smoke`: scripted verification walking all six pages, measuring idle frame times, tearing
+* `--gui-smoke`: scripted verification walking every page of section 1.2, measuring idle frame times, tearing
   `Scopes` off into a standalone OS viewport and re-docking it cleanly; `--offscreen` runs without
   showing the main OS window (for headless/CI automation), `--screenshot-dir <DIR>` captures each
   visited page to PNG, `--window-size WxH` sets window dimensions, `--workspace <ID>` selects a
@@ -69,13 +69,18 @@ accent colour (`accent` token, `docs/UI_TOKENS.md`). Pages and default shortcuts
 | Page | Command | DaVinci preset | Resolve equivalent |
 |---|---|---|---|
 | Media | `page.media` | Shift+2 | Media (Shift+2) |
+| Photo | `page.photo` | none until M3-PAR | Photo (new in Resolve 21) |
+| Cut | `page.cut` | Shift+3 | Cut (Shift+3) |
 | Edit | `page.edit` | Shift+4 | Edit (Shift+4) |
-| Stage | `page.stage` | Shift+5 | Fusion position (Shift+5) |
+| Composite | `page.composite` | Shift+5 | Fusion (Shift+5) |
+| Stage | `page.stage` | none (Umbra page) | none |
 | Color | `page.color` | Shift+6 | Color (Shift+6) |
 | Audio | `page.audio` | Shift+7 | Fairlight (Shift+7) |
 | Deliver | `page.deliver` | Shift+8 | Deliver (Shift+8) |
 
-Resolve's Cut page (Shift+3) is intentionally not reproduced. The page shortcuts are PAR (M3-PAR).
+All Resolve 21 pages are reproduced and Stage is an additional Umbra page placed after Composite
+(ADR-0009). Stage never takes a shortcut that a Resolve page uses; in the Umbra keymap preset it may
+have one. The page shortcuts are PAR (M3-PAR).
 Umbra extension: the switcher can be hidden (`View > Show Page Navigation`), and pages can be
 reordered or hidden per workspace preset; shortcuts follow the command, not the position.
 
@@ -836,7 +841,7 @@ base theme named by `extends`).
 | VG-CORE-001 | time/timecode tests (drop-frame vectors), keyframe Bezier solve, undo merge/group, RON round-trip | M1 (done) |
 | VG-UI-001 | keymap presets load without conflicts; every bound command exists | M1 (done) |
 | VG-UI-002 | built-in workspace presets valid and equal to `assets/workspaces/*.toml` | M1 (done) |
-| VG-UI-003 | GUI smoke: launch, switch all six pages, tear off and redock a panel, save and reload a preset; scripted through `--gui-smoke` | M1-11 (done) |
+| VG-UI-003 | GUI smoke: launch, switch through every page of section 1.2 (six in the M1 shell, nine after ADR-0009), tear off and redock a panel, save and reload a preset; scripted through `--gui-smoke` | M1-11 (done) |
 | VG-MED-001 | probe of the test media set (generated with FFmpeg's `testsrc2` and `sine` sources at build time, no binary media committed) matches expected `MediaInfo` | M2-01 |
 | VG-MED-002 | frame-accurate seek (7.1) | M2-02 |
 | VG-MED-003 | decode-to-RGBA golden frames for 8-bit 4:2:0, 10-bit 4:2:2, 4:4:4 BT.709 and BT.2020 | M2-04 |
