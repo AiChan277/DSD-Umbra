@@ -9,6 +9,8 @@ later milestone gate that adds a scene.
 |---|---|---|---|---|
 | `expected/solid_grey_f0.png` | `tests/scenes/solid_grey.umbra` | 0 | cpu-reference | every pixel `(125,125,125,255)`, max abs diff 0 |
 | `expected/gradient_over_solid_f0.png` | `tests/scenes/gradient_over_solid.umbra` | 0 | cpu-reference | middle row monotonic, max abs diff 0 |
+| `expected/three_track_transform_f0.png` | `tests/scenes/three_track_transform.umbra` | 0 | cpu-reference / gpu | three transformed layers (scale, rotation, position, anchor, flip, crop with softness, opacity, Catmull-Rom), CPU max abs diff 0, GPU max diff <= 1, mean <= 0.05 (M3-07) |
+| `expected/compound_nested_f0.png` | `tests/scenes/compound_nested.umbra` | 0 | cpu-reference / gpu | compound clip inside a compound clip plus an adjustment clip (transform and opacity on the layers below), CPU max abs diff 0, GPU max diff <= 1, mean <= 0.05 (M3-07) |
 | `expected/media_testsrc2_f0.png` | `tests/scenes/media_testsrc2.umbra` | 0 | cpu-reference / gpu | `prores_hq_10bit.mov` frame 0, CPU max abs diff 0, GPU max diff <= 1, mean <= 0.05 |
 | `expected/media_testsrc2_f47.png` | `tests/scenes/media_testsrc2.umbra` | 47 | cpu-reference / gpu | `prores_hq_10bit.mov` frame 47, CPU max abs diff 0, GPU max diff <= 1, mean <= 0.05 |
 | `expected/vg_med_003_8bit_420_bt709.png` | `VG-MED-003` (`yuv420p` 8-bit BT.709 video left) | - | `umbra-color::ycbcr` / GPU `yuv_to_rgb.wgsl` | float rel `<= 1e-4`, 8-bit max abs diff `<= 1`, mean `<= 0.05` |

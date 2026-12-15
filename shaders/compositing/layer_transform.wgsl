@@ -9,8 +9,10 @@ struct XfParams {
     h0: vec4f,
     h1: vec4f,
     h2: vec4f,
-    // filter (0 nearest, 1 bilinear, 2 bicubic), crop l, crop r, unused
+    // filter (0 nearest, 1 bilinear, 2 bicubic), crop left, crop right (source px), unused
     f: vec4f,
+    // crop top, crop bottom (source px), crop softness (source px), unused
+    c: vec4f,
 };
 
 @group(1) @binding(0) var<uniform> XF: XfParams;
@@ -51,12 +53,26 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let uv = s.xy / s.z;
     let sd = vec2f(textureDimensions(src_img));
     var o = vec4f(0.0);
-    let inside = s.z > 0.0 && uv.x >= XF.f.y && uv.x < sd.x - XF.f.z && uv.y >= 0.0 && uv.y < sd.y;
+    // Distances to the four crop edges (EMAD 4.5); the layer is transparent outside them.
+    let dl = uv.x - XF.f.y;
+    let dr = sd.x - XF.f.z - uv.x;
+    let dt = uv.y - XF.c.x;
+    let db = sd.y - XF.c.y - uv.y;
+    let inside = s.z > 0.0 && dl >= 0.0 && dr > 0.0 && dt >= 0.0 && db > 0.0;
     if (inside) {
         let m = i32(XF.f.x);
         if (m == 0) { o = load_src(vec2i(floor(uv))); }
         else if (m == 1) { o = sample_bilinear(uv); }
-        else { o = sample_bicubic(uv); }
+        else {
+            // Catmull-Rom overshoots at hard edges: keep alpha in [0, 1] and colour >= 0 so a
+            // ring around a transparent edge cannot turn into negative coverage.
+            o = sample_bicubic(uv);
+            o = vec4f(max(o.rgb, vec3f(0.0)), clamp(o.a, 0.0, 1.0));
+        }
+        // Crop softness fades the (premultiplied) layer linearly over the last `softness` px.
+        if (XF.c.z > 0.0) {
+            o = o * clamp(min(min(dl, dr), min(dt, db)) / XF.c.z, 0.0, 1.0);
+        }
     }
     textureStore(dst_img, vec2i(id.xy), o);
 }

@@ -66,7 +66,7 @@ try {
 
     if ($UpdateGolden) {
         Invoke-Step 'Update golden images' {
-            foreach ($s in 'solid_grey', 'gradient_over_solid') {
+            foreach ($s in 'solid_grey', 'gradient_over_solid', 'three_track_transform', 'compound_nested') {
                 & $app --make-test-scene $s --out "$RepoRoot\tests\scenes\$s.umbra"
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 & $app --render-test "$RepoRoot\tests\scenes\$s.umbra" --frame 0 --out "$RepoRoot\tests\golden\expected\${s}_f0.png"

@@ -1,7 +1,8 @@
 //! CPU reference renderer — the oracle for GPU golden images (ARCHITECTURE §9.2).
 //!
-//! Scope today: generator clips (Solid, Gradient) with opacity and the Normal
-//! composite mode, scene-linear working space -> Rec.709/BT.1886 or sRGB output.
+//! Scope today: generator, media, compound and adjustment clips with input sizing, the clip
+//! transform, crop with softness and opacity (M3-07), the Normal composite mode,
+//! scene-linear working space -> Rec.709/BT.1886 or sRGB output.
 //! Every other clip source, composite mode or output space returns
 //! [`RenderError::Unsupported`] (exit code 3), never a wrong image.
 //! Milestones extend it in lock-step with the GPU renderer (TASKS.md).
@@ -101,7 +102,44 @@ pub(crate) fn prepare_frame_plan(
     };
 
     let stack = tl.video_stack_at(frame);
-    for c in &stack {
+    validate_stack(project, &stack, frame, 0)?;
+    Ok(FramePlan { width, height, output_transfer, to_display, stack })
+}
+
+/// Deepest compound nesting rendered; deeper (or self-referencing) compounds are rejected.
+pub(crate) const MAX_COMPOUND_DEPTH: usize = 8;
+
+/// Clips of the timeline nested in compound clip `c` at timeline frame `frame`, with the nested
+/// frame (source in plus the constant-speed offset).
+pub(crate) fn compound_stack<'a>(
+    project: &'a Project,
+    c: &Clip,
+    id: umbra_core::ids::TimelineId,
+    frame: i64,
+) -> Result<(Vec<&'a Clip>, i64), RenderError> {
+    let nested = project.timeline(id).ok_or_else(|| {
+        RenderError::Unsupported(format!("compound clip timeline {id:?} is missing"))
+    })?;
+    let offset = frame - c.range.start;
+    let f = match &c.speed {
+        Speed::Constant(r) if r.den != 0 => c.source_in + offset * r.num / r.den,
+        _ => return Err(RenderError::Unsupported("speed-remap curve evaluation (M3-15)".into())),
+    };
+    Ok((nested.video_stack_at(f), f))
+}
+
+fn validate_stack(
+    project: &Project,
+    stack: &[&Clip],
+    frame: i64,
+    depth: usize,
+) -> Result<(), RenderError> {
+    if depth > MAX_COMPOUND_DEPTH {
+        return Err(RenderError::Unsupported(format!(
+            "compound clips nested deeper than {MAX_COMPOUND_DEPTH} (or a compound that contains itself)"
+        )));
+    }
+    for c in stack {
         if c.composite != CompositeMode::Normal {
             return Err(RenderError::Unsupported(format!(
                 "composite mode {:?} (M3-09)",
@@ -120,26 +158,40 @@ pub(crate) fn prepare_frame_plan(
             ClipSource::Generator(Generator::Text { .. }) => {
                 return Err(RenderError::Unsupported("text generator (M3-12)".into()));
             }
-            _ => {
+            ClipSource::Compound(id) => {
+                let (nested, f) = compound_stack(project, c, *id, frame)?;
+                validate_stack(project, &nested, f, depth + 1)?;
+            }
+            ClipSource::Adjustment if !c.effects.is_empty() || c.has_grade => {
                 return Err(RenderError::Unsupported(
-                    "non-generator/non-media clip source (M3-07/M6-09)".into(),
+                    "effects and grades on adjustment clips (M5-01/M6-09)".into(),
                 ));
+            }
+            ClipSource::Adjustment => {}
+            ClipSource::Stage(_) => {
+                return Err(RenderError::Unsupported("Stage clips (M6-09)".into()));
+            }
+            ClipSource::Transition(_) => {
+                return Err(RenderError::Unsupported("transitions (M3-08)".into()));
             }
         }
     }
-
-    Ok(FramePlan { width, height, output_transfer, to_display, stack })
+    Ok(())
 }
 
-/// Straight-alpha "over": `out = src·a + dst·(1 - a)`.
+/// Normal composite of premultiplied `src` at `opacity` over premultiplied `dst`, in the same
+/// operation order as `blend_modes.wgsl` (un-premultiply, mix, re-premultiply via "over").
 fn over(dst: [f32; 4], src: [f32; 4], opacity: f32) -> [f32; 4] {
-    let a = (src[3] * opacity).clamp(0.0, 1.0);
-    [
-        src[0] * a + dst[0] * (1.0 - a),
-        src[1] * a + dst[1] * (1.0 - a),
-        src[2] * a + dst[2] * (1.0 - a),
-        a + dst[3] * (1.0 - a),
-    ]
+    let fa = src[3] * opacity.clamp(0.0, 1.0);
+    let ba = dst[3];
+    let mut out = [0.0_f32; 4];
+    for k in 0..3 {
+        let s = src[k] / src[3].max(1e-6);
+        let mixed = (1.0 - ba) * s + ba * s;
+        out[k] = fa * mixed + (1.0 - fa) * dst[k];
+    }
+    out[3] = fa + ba * (1.0 - fa);
+    out
 }
 
 fn sample_generator(g: &Generator, u: f32, v: f32) -> Result<[f32; 4], RenderError> {
@@ -155,39 +207,6 @@ fn sample_generator(g: &Generator, u: f32, v: f32) -> Result<[f32; 4], RenderErr
     }
 }
 
-enum EvaluatedSource<'a> {
-    Generator(&'a Generator),
-    Media { width: u32, height: u32, pixels: Vec<[f32; 4]> },
-}
-
-/// Bilinear sampler matching `shaders/common/bindings.wgsl::sample_bilinear` texel-for-texel.
-fn sample_bilinear_rgba32f(src: &[[f32; 4]], sw: u32, sh: u32, uv_x: f32, uv_y: f32) -> [f32; 4] {
-    let p_x = uv_x - 0.5;
-    let p_y = uv_y - 0.5;
-    let fl_x = p_x.floor();
-    let fl_y = p_y.floor();
-    let ix = fl_x as i32;
-    let iy = fl_y as i32;
-    let fx = p_x - fl_x;
-    let fy = p_y - fl_y;
-    let max_x = sw.saturating_sub(1) as i32;
-    let max_y = sh.saturating_sub(1) as i32;
-    let load = |x: i32, y: i32| -> [f32; 4] {
-        let cx = x.clamp(0, max_x) as usize;
-        let cy = y.clamp(0, max_y) as usize;
-        src[cy * (sw as usize) + cx]
-    };
-    let a = load(ix, iy);
-    let b = load(ix + 1, iy);
-    let c = load(ix, iy + 1);
-    let d = load(ix + 1, iy + 1);
-    [0, 1, 2, 3].map(|ch| {
-        let top = a[ch] + (b[ch] - a[ch]) * fx;
-        let bot = c[ch] + (d[ch] - c[ch]) * fx;
-        top + (bot - top) * fy
-    })
-}
-
 pub fn render_frame(
     project: &Project,
     frame: i64,
@@ -199,60 +218,76 @@ pub fn render_frame(
         OutputTransfer::Rec709Gamma24 => bt1886::encode,
         OutputTransfer::Srgb => srgb::encode,
     };
+    let black = [0.0_f32, 0.0, 0.0, 1.0];
+    let acc = render_stack(project, &plan.stack, frame, base_dir, (w, h), black)?;
+    let mut img = Image::new(w, h);
+    for (i, px) in acc.iter().enumerate() {
+        let mut rgb = [f64::from(px[0]), f64::from(px[1]), f64::from(px[2])];
+        if let Some(m) = plan.to_display {
+            let o = m * DVec3::from_array(rgb);
+            rgb = [o.x, o.y, o.z];
+        }
+        let out = rgb.map(|c| (encode(c.clamp(0.0, 1.0)) * 255.0).round() as u8);
+        img.put_pixel(i as u32 % w, i as u32 / w, Rgba([out[0], out[1], out[2], 255]));
+    }
+    Ok(img)
+}
 
-    let mut evaluated = Vec::with_capacity(plan.stack.len());
-    for c in &plan.stack {
-        let source = match &c.source {
-            ClipSource::Generator(g) => EvaluatedSource::Generator(g),
+/// Composite `stack` bottom to top over `background` into a scene-linear frame (M3-07):
+/// each layer is sized, transformed and cropped by [`crate::layers`] and blended "over".
+fn render_stack(
+    project: &Project,
+    stack: &[&Clip],
+    frame: i64,
+    base_dir: Option<&Path>,
+    (w, h): (u32, u32),
+    background: [f32; 4],
+) -> Result<Vec<[f32; 4]>, RenderError> {
+    let mut acc = vec![background; (w * h) as usize];
+    for c in stack {
+        let (sw, sh, pixels) = match &c.source {
+            ClipSource::Generator(g) => {
+                let mut px = Vec::with_capacity((w * h) as usize);
+                for y in 0..h {
+                    let v = (y as f32 + 0.5) / h as f32;
+                    for x in 0..w {
+                        px.push(sample_generator(g, (x as f32 + 0.5) / w as f32, v)?);
+                    }
+                }
+                (w, h, px)
+            }
             ClipSource::Media(media_id) => {
                 let loaded = load_clip_media_frame(project, c, *media_id, frame, base_dir, false)?;
-                let (mw, mh, pixels) =
-                    loaded_frame_to_cpu_working_rgba32f(&loaded, project.settings.color_science)?;
-                EvaluatedSource::Media { width: mw, height: mh, pixels }
+                loaded_frame_to_cpu_working_rgba32f(&loaded, project.settings.color_science)?
             }
-            ClipSource::Compound(_)
-            | ClipSource::Stage(_)
-            | ClipSource::Adjustment
-            | ClipSource::Transition(_) => {
+            ClipSource::Compound(id) => {
+                let (nested, f) = compound_stack(project, c, *id, frame)?;
+                let clear = [0.0; 4];
+                (w, h, render_stack(project, &nested, f, base_dir, (w, h), clear)?)
+            }
+            // Without effects an adjustment clip re-composites what is below it, so its
+            // transform and opacity apply to the layers underneath (Resolve behaviour).
+            ClipSource::Adjustment => (w, h, acc.clone()),
+            ClipSource::Stage(_) | ClipSource::Transition(_) => {
                 return Err(RenderError::Unsupported(
-                    "non-generator/non-media clip source (M3-07/M6-09)".into(),
+                    "Stage clips and transitions (M3-08/M6-09)".into(),
                 ));
             }
         };
-        evaluated.push((c.opacity, source));
-    }
-
-    let mut img = Image::new(w, h);
-    for y in 0..h {
-        let v = (y as f32 + 0.5) / h as f32;
-        for x in 0..w {
-            let u = (x as f32 + 0.5) / w as f32;
-            let mut acc = [0.0_f32, 0.0, 0.0, 1.0]; // black, opaque background
-            for (opacity, source) in &evaluated {
-                let sample = match source {
-                    EvaluatedSource::Generator(g) => sample_generator(g, u, v)?,
-                    EvaluatedSource::Media { width: mw, height: mh, pixels } => {
-                        sample_bilinear_rgba32f(
-                            pixels,
-                            *mw,
-                            *mh,
-                            u * (*mw as f32),
-                            v * (*mh as f32),
-                        )
-                    }
-                };
-                acc = over(acc, sample, *opacity);
+        let xf =
+            crate::layers::layer_xf(&c.transform, (sw, sh), (w, h), project.settings.image_scaling);
+        let plane = crate::layers::Plane { width: sw, height: sh, pixels: &pixels };
+        let pass = crate::layers::is_passthrough(&c.transform, (sw, sh), (w, h));
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize;
+                let s =
+                    if pass { pixels[i] } else { crate::layers::sample_layer(&plane, &xf, x, y) };
+                acc[i] = over(acc[i], s, c.opacity);
             }
-            let mut rgb = [f64::from(acc[0]), f64::from(acc[1]), f64::from(acc[2])];
-            if let Some(m) = plan.to_display {
-                let o = m * DVec3::from_array(rgb);
-                rgb = [o.x, o.y, o.z];
-            }
-            let px = rgb.map(|c| (encode(c.clamp(0.0, 1.0)) * 255.0).round() as u8);
-            img.put_pixel(x, y, Rgba([px[0], px[1], px[2], 255]));
         }
     }
-    Ok(img)
+    Ok(acc)
 }
 
 #[cfg(test)]
@@ -310,5 +345,16 @@ mod tests {
             CompositeMode::Normal,
         );
         assert!(matches!(prepare_frame_plan(&compound_proj, 0), Err(RenderError::Unsupported(_))));
+    }
+
+    #[test]
+    fn self_referencing_compound_is_rejected_not_recursed() {
+        let mut p = Project::new("loop");
+        let mut tl = Timeline::new("Main", Rational::FPS_24);
+        let me = ClipSource::Compound(tl.id);
+        let _ = tl.video_tracks[0].insert_clip(Clip::new("me", me, FrameRange::new(0, 10)));
+        p.active_timeline = Some(tl.id);
+        p.timelines.push(tl);
+        assert!(matches!(prepare_frame_plan(&p, 0), Err(RenderError::Unsupported(_))));
     }
 }

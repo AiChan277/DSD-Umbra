@@ -19,7 +19,7 @@ use umbra_color::luma::BT709;
 use umbra_color::transfer::{acescct, bt1886, srgb, umbra_intermediate};
 use umbra_color::ycbcr::InputTransfer;
 use umbra_core::project::{ColorScience, Project};
-use umbra_core::timeline::{ClipSource, Generator};
+use umbra_core::timeline::{Clip, ClipSource, Generator};
 use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher, SharedHwDevice};
 use umbra_gpu::budget::{AdapterMemoryBudgets, OsMemorySnapshot};
 use umbra_gpu::device::{GpuConfig, GpuDevice};
@@ -60,10 +60,7 @@ struct CscParams {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct XfParams {
-    h0: [f32; 4],
-    h1: [f32; 4],
-    h2: [f32; 4],
-    f: [f32; 4],
+    rows: [[f32; 4]; 5],
 }
 
 /// Stateful GPU renderer holding the wgpu device, texture pool, shader cache, and DXGI budget watcher.
@@ -292,101 +289,151 @@ fn add_scene_passes(
     base_dir: Option<&Path>,
     frames_copied_cpu: &mut u64,
 ) -> Result<VirtualImageId, RenderError> {
-    let (w, h) = (plan.width, plan.height);
-    let dispatch = [w.div_ceil(8), h.div_ceil(8), 1];
-    let mut acc = graph.create_image(ImageDesc::rgba32f(w, h, "bg_black"))?;
-    let bg_params =
-        GenParams { from_rgba: [0.0, 0.0, 0.0, 1.0], to_rgba: [0.0; 4], opts: [0.0; 4] };
-    graph.add_compute_pass(ComputePassDesc {
-        name: "bg_solid".to_owned(),
-        shader_path: "compositing/generator.wgsl".to_owned(),
-        entry_point: "cs_main".to_owned(),
-        dispatch,
-        bindings: vec![
-            PassBindingDesc {
-                group: 0,
-                binding: 0,
-                resource: BindingResourceDesc::StorageWriteTexture(acc),
-            },
-            PassBindingDesc {
-                group: 1,
-                binding: 0,
-                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&bg_params).to_vec()),
-            },
-            PassBindingDesc::tile_info(),
-        ],
-    })?;
+    let mut ctx =
+        SceneCtx { gpu, shared_hw, pool, graph, project, base_dir, frames_copied_cpu, next: 0 };
+    ctx.stack(&plan.stack, frame, (plan.width, plan.height), [0.0, 0.0, 0.0, 1.0])
+}
 
-    for (idx, clip) in plan.stack.iter().enumerate() {
-        let clip_img = match &clip.source {
-            ClipSource::Generator(gen_kind) => {
-                let gen_params = match gen_kind {
-                    Generator::Solid { rgba } => {
-                        GenParams { from_rgba: *rgba, to_rgba: [0.0; 4], opts: [0.0; 4] }
-                    }
-                    Generator::Gradient { from, to, angle_deg } => {
-                        let (sin_a, cos_a) = angle_deg.to_radians().sin_cos();
-                        GenParams { from_rgba: *from, to_rgba: *to, opts: [1.0, cos_a, sin_a, 0.0] }
-                    }
-                    Generator::Text { .. } => {
-                        return Err(RenderError::Unsupported("text generator (M3-12)".into()));
-                    }
-                };
-                let dst = graph.create_image(ImageDesc::rgba32f(w, h, format!("clip_{idx}")))?;
-                graph.add_compute_pass(ComputePassDesc {
-                    name: format!("gen_{idx}"),
-                    shader_path: "compositing/generator.wgsl".to_owned(),
-                    entry_point: "cs_main".to_owned(),
-                    dispatch,
-                    bindings: vec![
-                        PassBindingDesc {
-                            group: 0,
-                            binding: 0,
-                            resource: BindingResourceDesc::StorageWriteTexture(dst),
-                        },
-                        PassBindingDesc {
-                            group: 1,
-                            binding: 0,
-                            resource: BindingResourceDesc::Uniform(
-                                bytemuck::bytes_of(&gen_params).to_vec(),
-                            ),
-                        },
-                        PassBindingDesc::tile_info(),
-                    ],
-                })?;
-                dst
-            }
-            ClipSource::Media(media_id) => {
-                let loaded = load_clip_media_frame_with_shared(
-                    project, clip, *media_id, frame, base_dir, true, shared_hw,
-                )?;
-                let (src_w, src_h, working_img) = enqueue_media_working(
-                    gpu,
-                    pool,
-                    graph,
-                    project.settings.color_science,
-                    &loaded,
-                    idx,
-                    frames_copied_cpu,
-                )?;
-                let dst = graph.create_image(ImageDesc::rgba32f(w, h, format!("clip_{idx}")))?;
-                let xf = XfParams {
-                    h0: [src_w as f32 / w as f32, 0.0, 0.0, 0.0],
-                    h1: [0.0, src_h as f32 / h as f32, 0.0, 0.0],
-                    h2: [0.0, 0.0, 1.0, 0.0],
-                    f: [1.0, 0.0, 0.0, 0.0],
-                };
-                graph.add_compute_pass(ComputePassDesc {
-                    name: format!("media_xf_{idx}"),
+/// Shared state while the render graph of one frame is built (M3-07).
+struct SceneCtx<'a, 'g> {
+    gpu: &'a GpuDevice,
+    shared_hw: Option<&'a SharedHwDevice>,
+    pool: &'a mut TexturePool,
+    graph: &'g mut RenderGraph,
+    project: &'a Project,
+    base_dir: Option<&'a Path>,
+    frames_copied_cpu: &'a mut u64,
+    /// Running pass index for unique pass and image names across nested stacks.
+    next: usize,
+}
+
+impl SceneCtx<'_, '_> {
+    fn generator(
+        &mut self,
+        rgba_from: [f32; 4],
+        to: [f32; 4],
+        opts: [f32; 4],
+        name: &str,
+        (w, h): (u32, u32),
+    ) -> Result<VirtualImageId, RenderError> {
+        let params = GenParams { from_rgba: rgba_from, to_rgba: to, opts };
+        let dst = self.graph.create_image(ImageDesc::rgba32f(w, h, name.to_owned()))?;
+        self.graph.add_compute_pass(ComputePassDesc {
+            name: format!("gen_{name}"),
+            shader_path: "compositing/generator.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [w.div_ceil(8), h.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::StorageWriteTexture(dst),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&params).to_vec()),
+                },
+                PassBindingDesc::tile_info(),
+            ],
+        })?;
+        Ok(dst)
+    }
+
+    /// Composite `stack` bottom to top over a solid `background`; mirrors `render_ref::render_stack`.
+    fn stack(
+        &mut self,
+        stack: &[&Clip],
+        frame: i64,
+        (w, h): (u32, u32),
+        background: [f32; 4],
+    ) -> Result<VirtualImageId, RenderError> {
+        let dispatch = [w.div_ceil(8), h.div_ceil(8), 1];
+        let bg_name = format!("bg_{}", self.next);
+        self.next += 1;
+        let mut acc = self.generator(background, [0.0; 4], [0.0; 4], &bg_name, (w, h))?;
+        for clip in stack {
+            let idx = self.next;
+            self.next += 1;
+            let (src, sw, sh) = match &clip.source {
+                ClipSource::Generator(Generator::Solid { rgba }) => (
+                    self.generator(*rgba, [0.0; 4], [0.0; 4], &format!("clip_{idx}"), (w, h))?,
+                    w,
+                    h,
+                ),
+                ClipSource::Generator(Generator::Gradient { from, to, angle_deg }) => {
+                    let (sin_a, cos_a) = angle_deg.to_radians().sin_cos();
+                    (
+                        self.generator(
+                            *from,
+                            *to,
+                            [1.0, cos_a, sin_a, 0.0],
+                            &format!("clip_{idx}"),
+                            (w, h),
+                        )?,
+                        w,
+                        h,
+                    )
+                }
+                ClipSource::Generator(Generator::Text { .. }) => {
+                    return Err(RenderError::Unsupported("text generator (M3-12)".into()));
+                }
+                ClipSource::Media(media_id) => {
+                    let loaded = load_clip_media_frame_with_shared(
+                        self.project,
+                        clip,
+                        *media_id,
+                        frame,
+                        self.base_dir,
+                        true,
+                        self.shared_hw,
+                    )?;
+                    let (sw, sh, img) = enqueue_media_working(
+                        self.gpu,
+                        self.pool,
+                        self.graph,
+                        self.project.settings.color_science,
+                        &loaded,
+                        idx,
+                        self.frames_copied_cpu,
+                    )?;
+                    (img, sw, sh)
+                }
+                ClipSource::Compound(id) => {
+                    let (nested, f) =
+                        crate::render_ref::compound_stack(self.project, clip, *id, frame)?;
+                    (self.stack(&nested, f, (w, h), [0.0; 4])?, w, h)
+                }
+                ClipSource::Adjustment => (acc, w, h),
+                ClipSource::Stage(_) | ClipSource::Transition(_) => {
+                    return Err(RenderError::Unsupported(
+                        "Stage clips and transitions (M3-08/M6-09)".into(),
+                    ));
+                }
+            };
+            let xf = crate::layers::layer_xf(
+                &clip.transform,
+                (sw, sh),
+                (w, h),
+                self.project.settings.image_scaling,
+            );
+            let layer = if crate::layers::is_passthrough(&clip.transform, (sw, sh), (w, h)) {
+                src
+            } else {
+                let dst =
+                    self.graph.create_image(ImageDesc::rgba32f(w, h, format!("layer_{idx}")))?;
+                let params = XfParams { rows: crate::layers::xf_uniform(&xf) };
+                self.graph.add_compute_pass(ComputePassDesc {
+                    name: format!("layer_xf_{idx}"),
                     shader_path: "compositing/layer_transform.wgsl".to_owned(),
                     entry_point: "cs_main".to_owned(),
                     dispatch,
                     bindings: vec![
+                        // Resampled at arbitrary positions: computed whole, never per tile.
                         PassBindingDesc {
                             group: 0,
                             binding: 0,
-                            // Resampled at arbitrary positions: computed whole, never per tile.
-                            resource: BindingResourceDesc::SampledTextureWhole(working_img),
+                            resource: BindingResourceDesc::SampledTextureWhole(src),
                         },
                         PassBindingDesc {
                             group: 0,
@@ -397,63 +444,54 @@ fn add_scene_passes(
                             group: 1,
                             binding: 0,
                             resource: BindingResourceDesc::Uniform(
-                                bytemuck::bytes_of(&xf).to_vec(),
+                                bytemuck::bytes_of(&params).to_vec(),
                             ),
                         },
                         PassBindingDesc::tile_info(),
                     ],
                 })?;
                 dst
-            }
-            ClipSource::Compound(_)
-            | ClipSource::Stage(_)
-            | ClipSource::Adjustment
-            | ClipSource::Transition(_) => {
-                return Err(RenderError::Unsupported(
-                    "non-generator/non-media clip source (M3-07/M6-09)".into(),
-                ));
-            }
-        };
-
-        let next_acc = graph.create_image(ImageDesc::rgba32f(w, h, format!("acc_{idx}")))?;
-        let blend_params = BlendParams {
-            a: [0.0 /* CompositeMode::Normal */, clip.opacity, 0.0, 0.0],
-            luma_k: [BT709.kr, BT709.kg, BT709.kb, 0.0],
-        };
-        graph.add_compute_pass(ComputePassDesc {
-            name: format!("blend_{idx}"),
-            shader_path: "compositing/blend_modes.wgsl".to_owned(),
-            entry_point: "cs_main".to_owned(),
-            dispatch,
-            bindings: vec![
-                PassBindingDesc {
-                    group: 0,
-                    binding: 0,
-                    resource: BindingResourceDesc::SampledTexture(acc),
-                },
-                PassBindingDesc {
-                    group: 0,
-                    binding: 1,
-                    resource: BindingResourceDesc::StorageWriteTexture(next_acc),
-                },
-                PassBindingDesc {
-                    group: 1,
-                    binding: 0,
-                    resource: BindingResourceDesc::Uniform(
-                        bytemuck::bytes_of(&blend_params).to_vec(),
-                    ),
-                },
-                PassBindingDesc {
-                    group: 1,
-                    binding: 1,
-                    resource: BindingResourceDesc::SampledTexture(clip_img),
-                },
-            ],
-        })?;
-        acc = next_acc;
+            };
+            let next_acc =
+                self.graph.create_image(ImageDesc::rgba32f(w, h, format!("acc_{idx}")))?;
+            let blend_params = BlendParams {
+                a: [0.0 /* CompositeMode::Normal */, clip.opacity, 0.0, 0.0],
+                luma_k: [BT709.kr, BT709.kg, BT709.kb, 0.0],
+            };
+            self.graph.add_compute_pass(ComputePassDesc {
+                name: format!("blend_{idx}"),
+                shader_path: "compositing/blend_modes.wgsl".to_owned(),
+                entry_point: "cs_main".to_owned(),
+                dispatch,
+                bindings: vec![
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResourceDesc::SampledTexture(acc),
+                    },
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 1,
+                        resource: BindingResourceDesc::StorageWriteTexture(next_acc),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 0,
+                        resource: BindingResourceDesc::Uniform(
+                            bytemuck::bytes_of(&blend_params).to_vec(),
+                        ),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 1,
+                        resource: BindingResourceDesc::SampledTexture(layer),
+                    },
+                ],
+            })?;
+            acc = next_acc;
+        }
+        Ok(acc)
     }
-
-    Ok(acc)
 }
 
 fn enqueue_media_working(

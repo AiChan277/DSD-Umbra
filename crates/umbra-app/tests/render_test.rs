@@ -101,7 +101,7 @@ fn gradient_over_solid_is_monotonic() {
 #[test]
 fn gpu_matches_cpu_reference() {
     let dir = work_dir("gpu_parity");
-    for scene in ["solid_grey", "gradient_over_solid"] {
+    for scene in ["solid_grey", "gradient_over_solid", "three_track_transform", "compound_nested"] {
         let cpu = render(scene, &dir);
         let gpu = match render_with_backend(scene, &dir, "gpu") {
             Ok(img) => img,
@@ -131,6 +131,29 @@ fn gpu_matches_cpu_reference() {
             max_diff <= 1 && mean_diff <= 0.05,
             "{scene} GPU vs CPU mismatch: max_diff={max_diff} (limit 1), mean_diff={mean_diff:.6} (limit 0.05)"
         );
+    }
+}
+
+/// M3-07 golden scenes: the CPU reference equals the committed golden exactly (GPU parity is
+/// checked by `gpu_matches_cpu_reference`).
+#[test]
+fn m3_07_compositing_scenes_match_golden() {
+    let dir = work_dir("m3_07");
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for scene in ["three_track_transform", "compound_nested"] {
+        let committed = repo_root.join(format!("tests/scenes/{scene}.umbra"));
+        let cpu = render(scene, &dir);
+        assert_eq!(
+            std::fs::read_to_string(dir.join(format!("{scene}.umbra"))).expect("read regen"),
+            std::fs::read_to_string(&committed).expect("read committed scene"),
+            "committed {scene}.umbra drifted from --make-test-scene"
+        );
+        let golden = repo_root.join(format!("tests/golden/expected/{scene}_f0.png"));
+        let expected = image::open(&golden)
+            .unwrap_or_else(|e| panic!("missing golden {}: {e}", golden.display()))
+            .to_rgba8();
+        let (max_diff, _) = diff_stats(&cpu, &expected);
+        assert_eq!(max_diff, 0, "{scene} CPU output differs from its golden");
     }
 }
 

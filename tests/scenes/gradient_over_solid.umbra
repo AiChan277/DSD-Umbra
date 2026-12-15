@@ -20,6 +20,21 @@ UmbraFile(
             output_space: Rec709Gamma24,
             ocio_config: "builtin://umbra-studio-v1",
             proxy_preset: "prores_proxy_half",
+            proxy_mode: Off,
+            cache_root: None,
+            image_scaling: ImageScaling(
+                mismatched_resolution: ScaleEntireImageToFit,
+                resize_filter: Sharper,
+            ),
+            general: GeneralOptions(
+                timeline_start_timecode: "01:00:00:00",
+                use_embedded_timecode: true,
+                assist_reel_names: false,
+            ),
+            capture_playback: CapturePlayback(
+                render_cache: Smart,
+                show_all_frames: false,
+            ),
         ),
         media_pool: MediaPool(
             bins: [],
@@ -72,6 +87,7 @@ UmbraFile(
                                     crop_ltrb: (0.0, 0.0, 0.0, 0.0),
                                     flip_h: false,
                                     flip_v: false,
+                                    crop_softness: 0.0,
                                 ),
                                 gain_db: 0.0,
                                 link_group: None,
@@ -79,6 +95,7 @@ UmbraFile(
                                 effects: [],
                             ),
                         ],
+                        auto_select: true,
                     ),
                     Track(
                         id: "00000000000000000000000005",
@@ -119,6 +136,7 @@ UmbraFile(
                                     crop_ltrb: (0.0, 0.0, 0.0, 0.0),
                                     flip_h: false,
                                     flip_v: false,
+                                    crop_softness: 0.0,
                                 ),
                                 gain_db: 0.0,
                                 link_group: None,
@@ -126,6 +144,7 @@ UmbraFile(
                                 effects: [],
                             ),
                         ],
+                        auto_select: true,
                     ),
                 ],
                 audio_tracks: [
@@ -139,6 +158,7 @@ UmbraFile(
                         solo: false,
                         output_bus: None,
                         clips: [],
+                        auto_select: true,
                     ),
                 ],
                 subtitle_tracks: [],

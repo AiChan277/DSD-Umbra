@@ -5,9 +5,17 @@
 use umbra_core::ids::{BinId, ClipId, MediaId, ProjectId, TimelineId, TrackId};
 use umbra_core::project::{MediaItem, MediaKind, MediaMetadata, Project};
 use umbra_core::time::{FrameRange, Rational};
-use umbra_core::timeline::{Clip, ClipSource, Generator, Timeline, Track, TrackKind};
+use umbra_core::timeline::{
+    Clip, ClipSource, ClipTransform, Generator, Timeline, Track, TrackKind,
+};
 
-pub const NAMES: &[&str] = &["solid_grey", "gradient_over_solid", "media_testsrc2"];
+pub const NAMES: &[&str] = &[
+    "solid_grey",
+    "gradient_over_solid",
+    "media_testsrc2",
+    "three_track_transform",
+    "compound_nested",
+];
 
 fn base(name: &str) -> (Project, Timeline) {
     let mut p = Project::new(name);
@@ -25,6 +33,18 @@ fn clip(id: u128, name: &str, g: Generator, range: FrameRange) -> Clip {
     let mut c = Clip::new(name, ClipSource::Generator(g), range);
     c.id = ClipId::from_u128(id);
     c
+}
+
+fn gradient(from: [f32; 4], to: [f32; 4], angle_deg: f32) -> Generator {
+    Generator::Gradient { from, to, angle_deg }
+}
+
+/// A video track with fixed id holding one clip.
+fn track(id: u128, name: &str, c: Clip) -> anyhow::Result<Track> {
+    let mut t = Track::new(TrackKind::Video, name);
+    t.id = TrackId::from_u128(id);
+    t.insert_clip(c)?;
+    Ok(t)
 }
 
 pub fn build(name: &str) -> anyhow::Result<Project> {
@@ -67,6 +87,8 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
         "media_testsrc2" => {
             p.settings.timeline_width = 640;
             p.settings.timeline_height = 360;
+            // The goldens of this scene are bilinear downscales (M1-07); keep that filter.
+            p.settings.image_scaling.resize_filter = umbra_core::project::ResizeFilter::Bilinear;
             let media_id = MediaId::from_u128(20);
             p.media_pool.items.push(MediaItem {
                 id: media_id,
@@ -97,6 +119,125 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
             let mut c = Clip::new("testsrc2", ClipSource::Media(media_id), FrameRange::new(0, 48));
             c.id = ClipId::from_u128(10);
             tl.video_tracks[0].insert_clip(c)?;
+        }
+        // M3-07: three transformed layers (scale, rotation, position, anchor, flip, crop with
+        // softness, opacity) resampled with Catmull-Rom over a gradient.
+        "three_track_transform" => {
+            p.settings.timeline_width = 128;
+            p.settings.timeline_height = 72;
+            tl.video_tracks[0].insert_clip(clip(
+                10,
+                "bg",
+                gradient([0.05, 0.1, 0.6, 1.0], [0.9, 0.4, 0.1, 1.0], 30.0),
+                FrameRange::new(0, 24),
+            ))?;
+            let mut green = clip(
+                11,
+                "green",
+                Generator::Solid { rgba: [0.1, 0.6, 0.2, 1.0] },
+                FrameRange::new(0, 24),
+            );
+            green.transform = ClipTransform {
+                scale: [0.5, 0.5],
+                rotation_deg: 30.0,
+                position: [20.3, 7.6],
+                ..ClipTransform::default()
+            };
+            green.opacity = 0.8;
+            let mut ramp = clip(
+                12,
+                "ramp",
+                gradient([0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0], 90.0),
+                FrameRange::new(0, 24),
+            );
+            ramp.transform = ClipTransform {
+                scale: [0.75, 0.75],
+                position: [-15.1, -4.3],
+                anchor: [5.0, 3.0],
+                flip_h: true,
+                crop_ltrb: [10.5, 20.25, 6.0, 8.0],
+                crop_softness: 5.0,
+                ..ClipTransform::default()
+            };
+            ramp.opacity = 0.7;
+            tl.video_tracks.push(track(5, "V2", green)?);
+            tl.video_tracks.push(track(6, "V3", ramp)?);
+        }
+        // M3-07: a compound clip holding a compound clip, plus an adjustment clip whose
+        // transform and opacity apply to everything below it.
+        "compound_nested" => {
+            p.settings.timeline_width = 128;
+            p.settings.timeline_height = 72;
+            let mut inner2 = Timeline::new("Inner 2", Rational::FPS_24);
+            inner2.id = TimelineId::from_u128(7);
+            inner2.video_tracks[0].id = TrackId::from_u128(70);
+            inner2.audio_tracks[0].id = TrackId::from_u128(71);
+            inner2.video_tracks[0].insert_clip(clip(
+                30,
+                "red",
+                Generator::Solid { rgba: [0.7, 0.05, 0.05, 1.0] },
+                FrameRange::new(0, 24),
+            ))?;
+            let mut g = clip(
+                31,
+                "ramp",
+                gradient([0.0, 0.2, 0.0, 1.0], [0.9, 0.9, 0.2, 1.0], 0.0),
+                FrameRange::new(0, 24),
+            );
+            g.transform = ClipTransform {
+                scale: [0.6, 0.6],
+                rotation_deg: -20.0,
+                ..ClipTransform::default()
+            };
+            inner2.video_tracks.push(track(72, "V2", g)?);
+
+            let mut inner = Timeline::new("Inner", Rational::FPS_24);
+            inner.id = TimelineId::from_u128(6);
+            inner.video_tracks[0].id = TrackId::from_u128(60);
+            inner.audio_tracks[0].id = TrackId::from_u128(61);
+            let mut nested =
+                Clip::new("inner 2", ClipSource::Compound(inner2.id), FrameRange::new(0, 24));
+            nested.id = ClipId::from_u128(20);
+            nested.transform =
+                ClipTransform { scale: [0.7, 0.7], rotation_deg: 15.0, ..ClipTransform::default() };
+            inner.video_tracks[0].insert_clip(nested)?;
+            let mut dot = clip(
+                21,
+                "yellow",
+                Generator::Solid { rgba: [0.9, 0.8, 0.1, 1.0] },
+                FrameRange::new(0, 24),
+            );
+            dot.transform = ClipTransform {
+                scale: [0.3, 0.3],
+                position: [25.2, -10.7],
+                ..ClipTransform::default()
+            };
+            inner.video_tracks.push(track(62, "V2", dot)?);
+
+            tl.video_tracks[0].insert_clip(clip(
+                10,
+                "bg",
+                gradient([0.02, 0.02, 0.1, 1.0], [0.2, 0.5, 0.8, 1.0], 0.0),
+                FrameRange::new(0, 24),
+            ))?;
+            let mut comp =
+                Clip::new("inner", ClipSource::Compound(inner.id), FrameRange::new(0, 24));
+            comp.id = ClipId::from_u128(11);
+            comp.transform = ClipTransform {
+                scale: [0.8, 0.8],
+                position: [10.4, 5.2],
+                ..ClipTransform::default()
+            };
+            comp.opacity = 0.9;
+            let mut adj = Clip::new("adjust", ClipSource::Adjustment, FrameRange::new(0, 24));
+            adj.id = ClipId::from_u128(12);
+            adj.transform =
+                ClipTransform { scale: [1.1, 1.1], rotation_deg: 2.0, ..ClipTransform::default() };
+            adj.opacity = 0.5;
+            tl.video_tracks.push(track(5, "V2", comp)?);
+            tl.video_tracks.push(track(6, "V3", adj)?);
+            p.timelines.push(inner2);
+            p.timelines.push(inner);
         }
         other => anyhow::bail!("unknown test scene '{other}' (known: {})", NAMES.join(", ")),
     }

@@ -13,6 +13,7 @@
 
 mod gui;
 mod hardware;
+mod layers;
 mod mem_report;
 mod render_gpu;
 mod render_ref;

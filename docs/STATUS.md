@@ -47,7 +47,13 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-06` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-07` done).
+  - M3-07: multitrack compositing on CPU and GPU with input sizing, transform (Catmull-Rom),
+    crop with softness, opacity, compound clips (nested) and adjustment clips; goldens
+    `three_track_transform` and `compound_nested` (GPU equals CPU, max diff 0 on the RTX 5060).
+    `media_testsrc2` goldens re-rendered: the source position is now the shared inverse matrix
+    (14 and 12 of 691 200 values moved by 1). Effects and grades on adjustment clips are not
+    rendered yet (unsupported error, M5-01/M6-09).
   - M3-06: Blade at playhead, Delete, Ripple Delete, Lift (;), Extract ('), Cut/Copy/Paste,
     Select Clips Forward, linked selection, Clip Enable; VG-EDT-001 complete: 10 000 random
     command sequences (edits, trims, blade, deletes, lift, extract) keep I-TL-1 and undo/redo

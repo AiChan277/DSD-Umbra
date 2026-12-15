@@ -85,6 +85,9 @@ pub struct ClipTransform {
     pub crop_ltrb: [f32; 4],
     pub flip_h: bool,
     pub flip_v: bool,
+    /// Crop softness in source pixels (EMAD 4.5).
+    #[serde(default)]
+    pub crop_softness: f32,
 }
 
 impl Default for ClipTransform {
@@ -97,6 +100,7 @@ impl Default for ClipTransform {
             crop_ltrb: [0.0; 4],
             flip_h: false,
             flip_v: false,
+            crop_softness: 0.0,
         }
     }
 }

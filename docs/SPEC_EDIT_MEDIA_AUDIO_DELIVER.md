@@ -396,6 +396,25 @@ Resolve's options.
 
 Edit sizing then Input sizing then effects is the order of ARCHITECTURE section 2.
 
+Implementation rules (`umbra-app::layers`, M3-07; the CPU reference and `layer_transform.wgsl`
+share one inverse homography):
+
+* Input sizing scales the source about its centre into the timeline frame by the project's
+  Mismatched Resolution setting; generators and compound clips are rendered at timeline size.
+* Then, about the anchor point: flip, zoom, counter-clockwise rotation, and the position offset.
+  Position and anchor are timeline pixels with +Y up (Resolve's Inspector axes).
+* Resize filter: Sharper and Bicubic use Catmull-Rom, Smoother and Bilinear use bilinear. The
+  Catmull-Rom result is clamped (alpha to [0, 1], colour to >= 0) so its overshoot at a
+  transparent edge cannot produce negative coverage.
+* Crop Left/Right/Top/Bottom are source pixels; Softness fades the premultiplied layer linearly
+  over that many source pixels inside the crop edges.
+* Layers are premultiplied and combined bottom to top with the Normal composite at the clip
+  opacity over opaque black (the top level) or transparent black (inside a compound clip).
+* A compound clip renders its timeline at `source_in + offset x speed`; nesting deeper than 8 or a
+  compound that contains itself is reported as unsupported, never recursed.
+* An adjustment clip without effects re-composites the layers below it, so its transform and
+  opacity apply to them (effects and grades on adjustment clips come with M5-01 and M6-09).
+
 ### 4.6 Composite modes
 
 29 modes in the order of `umbra_core::timeline::CompositeMode`, which is also the integer id used by
