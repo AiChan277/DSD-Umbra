@@ -222,6 +222,13 @@ pub struct Track {
     pub output_bus: Option<String>,
     /// Clips sorted by `range.start`, non-overlapping (invariant I-TL-1).
     pub clips: Vec<Clip>,
+    /// Auto Track Selector (EMAD 4.2): inserts and ripples move this track.
+    #[serde(default = "default_true")]
+    pub auto_select: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 impl Track {
@@ -237,6 +244,7 @@ impl Track {
             solo: false,
             output_bus: None,
             clips: Vec::new(),
+            auto_select: true,
         }
     }
 

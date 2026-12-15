@@ -268,7 +268,12 @@ pub(crate) fn render_panel_body(
             theme,
             &mut content.pending_command,
         );
-        let _ = crate::timeline_view::draw_timeline(ui, theme, metrics, &mut content.timeline, tl);
+        let ev = crate::timeline_view::draw_timeline(ui, theme, metrics, &mut content.timeline, tl);
+        if let Some(f) = ev.seek {
+            // The timeline playhead may sit past the last clip (Resolve), so no clamping here.
+            content.record.position = f;
+            content.record.speed = 0.0;
+        }
     } else {
         if is_torn_off || in_separate_os_window {
             let _text_col =

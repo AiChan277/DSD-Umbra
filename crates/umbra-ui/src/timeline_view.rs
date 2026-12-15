@@ -20,6 +20,9 @@ pub struct TimelineView {
     /// Snapping (`edit.snapping_toggle`, N).
     pub snapping: bool,
     pub selected: Vec<ClipId>,
+    /// Source patching: destination video and audio track indices (V1 = 0, A1 = 0).
+    pub patch_video: Option<usize>,
+    pub patch_audio: Option<usize>,
     /// CPU time of the last draw in milliseconds (`--bench-timeline`).
     pub last_draw_ms: f64,
 }
@@ -32,6 +35,8 @@ impl Default for TimelineView {
             playhead: 0,
             snapping: true,
             selected: Vec::new(),
+            patch_video: Some(0),
+            patch_audio: Some(0),
             last_draw_ms: 0.0,
         }
     }
@@ -173,6 +178,7 @@ pub fn draw_timeline(
 
     let tracks: Vec<&Track> = tl.video_tracks.iter().rev().chain(tl.audio_tracks.iter()).collect();
     let col = crate::panels::hex_color;
+    let mut header_click = None;
     ui.with_window_draw_list(|dl| {
         let bottom = origin[1] + avail[1];
         let _clip = dl.push_clip_rect(origin, [origin[0] + avail[0], bottom], true);
@@ -210,9 +216,33 @@ pub fn draw_timeline(
             dl.add_rect([origin[0], y0], [lane_x - 2.0, y1], col(theme.colors.tile))
                 .filled(true)
                 .build();
+            let is_audio = track.kind == umbra_core::timeline::TrackKind::Audio;
+            let index = if is_audio {
+                row - tl.video_tracks.len()
+            } else {
+                tl.video_tracks.len() - 1 - row
+            };
+            let patch = if is_audio { view.patch_audio } else { view.patch_video };
+            if patch == Some(index) {
+                dl.add_rect([origin[0], y0], [origin[0] + 4.0 * s, y1], col(theme.colors.accent))
+                    .filled(true)
+                    .build();
+            }
+            // A click on a header patches the source to that track (EMAD 4.2 destination control).
+            if hovered
+                && ui.is_mouse_clicked(MouseButton::Left)
+                && mouse[0] < lane_x
+                && mouse[1] >= y0
+                && mouse[1] < y1
+            {
+                header_click = Some((is_audio, index));
+            }
             let mut label = track.name.clone();
             if track.locked {
                 label.push_str("  locked");
+            }
+            if !track.auto_select {
+                label.push_str("  no auto");
             }
             dl.add_text([origin[0] + 6.0 * s, y0 + 6.0 * s], col(theme.colors.text), label);
             let fill = if track.kind == umbra_core::timeline::TrackKind::Audio {
@@ -260,6 +290,10 @@ pub fn draw_timeline(
             dl.add_line([x, origin[1] + ruler_h], [x, bottom], col(theme.colors.accent)).build();
         }
     });
+    if let Some((is_audio, index)) = header_click {
+        let patch = if is_audio { &mut view.patch_audio } else { &mut view.patch_video };
+        *patch = if *patch == Some(index) { None } else { Some(index) };
+    }
     if let Some((id, toggle)) = ev.clicked {
         if toggle {
             if let Some(i) = view.selected.iter().position(|c| *c == id) {

@@ -293,6 +293,24 @@ except for Fit to Fill):
 Destination (source track patching) controls choose which source channels go to which timeline
 tracks. Every edit is one undo step (`UndoStack` grouping).
 
+Implementation rules (`umbra-core::edit`, M3-04):
+
+* Missing source points default to the first and last media frame; a missing timeline In is the
+  timeline playhead, or is back-timed from the timeline Out. With timeline In and Out set and only
+  a source Out, the source In is back-timed from the source Out.
+* An edit longer than the source media is rejected, except for generators and still images (any
+  length) and for Fit to Fill, which sets a constant speed of source duration / timeline duration.
+* Clips cut by Insert or Overwrite keep their source alignment (the right part continues the
+  source). Video and audio placed by one edit share a new link group.
+* Destination: clicking a track header patches the source video (or audio) to that track or
+  unpatches it; a source without audio places no audio. A locked destination rejects the edit.
+* Auto Track Selector: Insert and Ripple Overwrite move only auto-selected, unlocked tracks.
+  `timeline.auto_select_toggle` toggles it on the patched destination tracks (PAR-EDT-1: Resolve
+  toggles per track header; per-track buttons come with the track header controls).
+* Replace fails when the source has not enough frames around its playhead to cover the target clip.
+* Timeline In/Out are set with the mark commands while the Timeline panel or Timeline Viewer has
+  focus and are saved in the timeline.
+
 ### 4.3 Trimming
 
 Tools: Selection (A), Trim (T), Blade (B) [RM18 p.633], Dynamic trim (W toggles, PAR), Slip/Slide in

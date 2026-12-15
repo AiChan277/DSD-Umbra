@@ -874,7 +874,10 @@ impl UiShellState {
     /// Source viewer transport and mark commands (EMAD 3.4, M3-02).
     fn run_transport_command(&mut self, id: &str) {
         use umbra_core::transport::ShuttleKey;
-        let t = &mut self.panel_content.source;
+        let timeline_focus =
+            matches!(self.focused_panel, Some(Panel::Timeline | Panel::TimelineViewer));
+        let content = &mut self.panel_content;
+        let t = if timeline_focus { &mut content.record } else { &mut content.source };
         match id {
             "transport.play_forward" => t.press(ShuttleKey::L),
             "transport.play_reverse" => t.press(ShuttleKey::J),
@@ -897,7 +900,7 @@ impl UiShellState {
                 t.goto_marker(false);
             }
             "edit.snapping_toggle" => {
-                self.panel_content.timeline.snapping = !self.panel_content.timeline.snapping;
+                content.timeline.snapping = !content.timeline.snapping;
             }
             "timeline.zoom_in" | "timeline.zoom_out" | "timeline.zoom_fit" => {
                 let duration = self
@@ -912,6 +915,102 @@ impl UiShellState {
             }
             _ => {}
         }
+        // Timeline marks live in the timeline (saved with the project).
+        if timeline_focus
+            && id.starts_with("mark.")
+            && let Some((_, project)) = self.current_project.as_mut()
+            && let Some(tl) = project
+                .active_timeline
+                .and_then(|a| project.timelines.iter_mut().find(|t| t.id == a))
+        {
+            tl.in_point = self.panel_content.record.mark_in;
+            tl.out_point = self.panel_content.record.mark_out;
+        }
+    }
+
+    /// Source side of an edit: the clip loaded in the source viewer with its marks.
+    fn edit_source(&self) -> Result<umbra_core::edit::EditSource, String> {
+        use umbra_core::project::MediaKind;
+        let pool = self.current_project.as_ref().map(|(_, p)| &p.media_pool);
+        let id = self.panel_content.source_clip.ok_or("load a clip in the source viewer first")?;
+        let m = pool.and_then(|p| p.item(id)).ok_or("source clip is not in the media pool")?;
+        let t = &self.panel_content.source;
+        let any_length = matches!(m.kind, MediaKind::Image | MediaKind::Vector);
+        Ok(umbra_core::edit::EditSource {
+            source: umbra_core::timeline::ClipSource::Media(id),
+            name: m.name.clone(),
+            media_frames: (!any_length).then_some(m.metadata.duration_frames),
+            mark_in: t.mark_in,
+            mark_out: t.mark_out,
+            playhead: t.position,
+            has_video: m.kind != MediaKind::Audio,
+            has_audio: m.metadata.audio_channels > 0 || m.kind == MediaKind::Audio,
+        })
+    }
+
+    /// EMAD 4.2 edits, selection and auto-select (M3-04); one undo step per edit.
+    fn run_edit_command(&mut self, id: &str) -> Result<String, String> {
+        use umbra_core::edit::{EditKind, EditTarget, TimelineEdit};
+        let kind = match id {
+            "edit.insert" => Some(EditKind::Insert),
+            "edit.overwrite" => Some(EditKind::Overwrite),
+            "edit.replace" => Some(EditKind::Replace),
+            "edit.place_on_top" => Some(EditKind::PlaceOnTop),
+            "edit.append" => Some(EditKind::Append),
+            "edit.fit_to_fill" => Some(EditKind::FitToFill),
+            "edit.ripple_overwrite" => Some(EditKind::RippleOverwrite),
+            _ => None,
+        };
+        let src = if kind.is_some() { Some(self.edit_source()?) } else { None };
+        let view = &mut self.panel_content.timeline;
+        let playhead = self.panel_content.record.position;
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+        let cmd = match (kind, src) {
+            (Some(kind), Some(src)) => {
+                let tgt = EditTarget {
+                    mark_in: tl.in_point,
+                    mark_out: tl.out_point,
+                    playhead,
+                    video_track: view.patch_video,
+                    audio_track: view.patch_audio,
+                };
+                umbra_core::edit::edit_command(project, kind, &src, &tgt)
+            }
+            _ if id == "edit.select_all" => {
+                view.selected = tl
+                    .video_tracks
+                    .iter()
+                    .chain(&tl.audio_tracks)
+                    .flat_map(|t| t.clips.iter().map(|c| c.id))
+                    .collect();
+                return Ok(format!("{} clips selected", view.selected.len()));
+            }
+            _ if id == "edit.deselect_all" => {
+                view.selected.clear();
+                return Ok("Deselect All".to_owned());
+            }
+            // shortcut: toggles the patched destination tracks only; per-track header buttons
+            // come with the M3-16 track header controls.
+            _ => {
+                let (v, a) = (view.patch_video, view.patch_audio);
+                TimelineEdit::on_active("Auto Select", project, |tl| {
+                    if let Some(t) = v.and_then(|i| tl.video_tracks.get_mut(i)) {
+                        t.auto_select = !t.auto_select;
+                    }
+                    if let Some(t) = a.and_then(|i| tl.audio_tracks.get_mut(i)) {
+                        t.auto_select = !t.auto_select;
+                    }
+                    Ok(())
+                })
+            }
+        }
+        .map_err(|e| e.to_string())?;
+        let label = umbra_core::command::Command::label(&cmd);
+        self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+        Ok(label)
     }
 
     /// Handlers of the Media page commands and project undo/redo (M3-01).
@@ -1411,8 +1510,23 @@ impl UiShellState {
             | "app.undo"
             | "app.redo"
             | "timeline.new_timeline"
-            | "timeline.settings" => {
-                let result = self.run_media_command(spec.id);
+            | "timeline.settings"
+            | "edit.insert"
+            | "edit.overwrite"
+            | "edit.replace"
+            | "edit.place_on_top"
+            | "edit.append"
+            | "edit.fit_to_fill"
+            | "edit.ripple_overwrite"
+            | "edit.select_all"
+            | "edit.deselect_all"
+            | "timeline.auto_select_toggle" => {
+                let result =
+                    if spec.id.starts_with("edit.") || spec.id == "timeline.auto_select_toggle" {
+                        self.run_edit_command(spec.id)
+                    } else {
+                        self.run_media_command(spec.id)
+                    };
                 match result {
                     Ok(label) => {
                         // Keep the handler's message (counts, undo label) instead of the title.
@@ -1676,6 +1790,18 @@ impl UiShellState {
         self.panel_content.sync_source_clip(pool);
         let rate = crate::panel_content::source_rate(pool, self.panel_content.source_clip);
         self.panel_content.source.advance(f64::from(ui.io().delta_time()), rate.as_f64());
+        if let Some(tl) = self
+            .current_project
+            .as_ref()
+            .and_then(|(_, p)| umbra_core::edit::active_timeline(p).ok())
+        {
+            let rec = &mut self.panel_content.record;
+            rec.duration = rec.duration.max(tl.duration() + 1);
+            rec.mark_in = tl.in_point;
+            rec.mark_out = tl.out_point;
+            rec.advance(f64::from(ui.io().delta_time()), tl.frame_rate.as_f64());
+            self.panel_content.timeline.playhead = rec.position;
+        }
 
         // 5. Submit all visible docked, torn-off, and floating panels.
         self.draw_panels(ui, &metrics);
@@ -3801,6 +3927,13 @@ mod tests {
         let pool_now = shell.current_project.as_ref().map(|(_, p)| p.media_pool.clone());
         shell.panel_content.sync_source_clip(pool_now.as_ref());
         shell.panel_content.source.seek(50);
+        assert_eq!(
+            shell.dispatch_command("timeline.new_timeline"),
+            CommandOutcome::Executed("timeline.new_timeline")
+        );
+        let timeline = |s: &UiShellState| {
+            s.current_project().and_then(|p| umbra_core::edit::active_timeline(p).ok().cloned())
+        };
         let pool = |s: &UiShellState| s.current_project().map(|p| p.media_pool.clone());
         let status_starts = |s: &UiShellState, p: &str| matches!(&s.last_command_status, Some((m, false)) if m.starts_with(p));
 
@@ -3824,7 +3957,32 @@ mod tests {
                     } else {
                         None
                     };
+                    let source_pos = shell.panel_content.source.position;
+                    if spec.id == "edit.replace" {
+                        shell.panel_content.source.seek(0);
+                        shell.panel_content.record.position = 0;
+                        // Same clip at the same alignment: mark the target so the change shows.
+                        if let Some((_, p)) = shell.current_project.as_mut() {
+                            p.timelines[0].video_tracks[0].clips[0].name = "target".into();
+                        }
+                    }
+                    // timeline.new_timeline ran in between; select in the edited timeline.
+                    if spec.id == "edit.select_all"
+                        && let Some((_, p)) = shell.current_project.as_mut()
+                    {
+                        p.active_timeline = Some(p.timelines[0].id);
+                    }
+                    if spec.id == "edit.fit_to_fill"
+                        && let Some((_, p)) = shell.current_project.as_mut()
+                    {
+                        p.timelines[0].in_point = Some(0);
+                        p.timelines[0].out_point = Some(9);
+                    }
+                    let tl_before = timeline(&shell);
                     let outcome = shell.dispatch_command(spec.id);
+                    if spec.id == "edit.replace" {
+                        shell.panel_content.source.seek(source_pos);
+                    }
                     assert_eq!(
                         outcome,
                         CommandOutcome::Executed(spec.id),
@@ -3875,6 +4033,16 @@ mod tests {
                             .current_project()
                             .is_some_and(|p| umbra_core::edit::active_timeline(p).is_ok()),
                         "timeline.settings" => shell.timeline_settings.is_some(),
+                        "edit.insert"
+                        | "edit.overwrite"
+                        | "edit.replace"
+                        | "edit.place_on_top"
+                        | "edit.append"
+                        | "edit.fit_to_fill"
+                        | "edit.ripple_overwrite"
+                        | "timeline.auto_select_toggle" => timeline(&shell) != tl_before,
+                        "edit.select_all" => !shell.panel_content.timeline.selected.is_empty(),
+                        "edit.deselect_all" => shell.panel_content.timeline.selected.is_empty(),
                         "edit.snapping_toggle" => !shell.panel_content.timeline.snapping,
                         "timeline.zoom_in" => shell.panel_content.timeline.px_per_frame > 4.0,
                         "timeline.zoom_out" => shell.panel_content.timeline.px_per_frame < 5.0,

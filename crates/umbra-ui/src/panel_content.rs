@@ -48,6 +48,8 @@ pub struct PanelContentState {
     pub source_clip: Option<MediaId>,
     /// Edit page timeline view (zoom, scroll, playhead, selection), M3-03.
     pub timeline: crate::timeline_view::TimelineView,
+    /// Timeline (record) transport: playhead, JKL and the timeline In/Out (M3-04).
+    pub record: umbra_core::transport::Transport,
     /// Synthetic timeline drawn instead of the project's (`--bench-timeline`).
     pub bench_timeline: Option<umbra_core::timeline::Timeline>,
     /// Metadata panel text fields being edited: (clip, key, text).

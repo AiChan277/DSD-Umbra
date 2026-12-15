@@ -5,7 +5,7 @@
 use crate::command::Command;
 use crate::ids::TimelineId;
 use crate::project::Project;
-use crate::timeline::Timeline;
+use crate::timeline::{Clip, Timeline, Track};
 use crate::{CoreError, CoreResult};
 
 /// One undoable change of a timeline: its state before and after.
@@ -114,10 +114,658 @@ impl Command for NewTimeline {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// M3-04: Insert, Overwrite, Replace, Place on Top, Append, Fit to Fill, Ripple Overwrite.
+// ---------------------------------------------------------------------------------------------
+
+/// The four-letter edit set plus the Resolve extras (EMAD 4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditKind {
+    Insert,
+    Overwrite,
+    Replace,
+    PlaceOnTop,
+    Append,
+    FitToFill,
+    RippleOverwrite,
+}
+
+/// The source side of an edit: what the source viewer has loaded and marked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditSource {
+    pub source: crate::timeline::ClipSource,
+    pub name: String,
+    /// Frames of source media (generators and stills: any length, `None` = unlimited).
+    pub media_frames: Option<i64>,
+    pub mark_in: Option<i64>,
+    /// Inclusive Out frame.
+    pub mark_out: Option<i64>,
+    pub playhead: i64,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+/// The timeline side: marks, playhead and source patching (destination tracks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EditTarget {
+    pub mark_in: Option<i64>,
+    /// Inclusive Out frame.
+    pub mark_out: Option<i64>,
+    pub playhead: i64,
+    /// Destination video track index (V1 = 0); `None` = video not patched.
+    pub video_track: Option<usize>,
+    /// Destination audio track index (A1 = 0); `None` = audio not patched.
+    pub audio_track: Option<usize>,
+}
+
+/// Resolved three-point edit: source In, timeline In and duration (and the source duration for
+/// Fit to Fill).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThreePoint {
+    pub source_in: i64,
+    pub timeline_in: i64,
+    pub duration: i64,
+    pub source_duration: i64,
+}
+
+/// Three-point rules (EMAD 4.2): any three points define the edit; with all four set the source
+/// Out is ignored, except by Fit to Fill which uses both durations. Missing source points default
+/// to the clip start and end; a missing timeline In is the playhead, or is back-timed from the
+/// timeline Out.
+pub fn three_point(src: &EditSource, tgt: &EditTarget, kind: EditKind) -> CoreResult<ThreePoint> {
+    let media_end = src.media_frames.map(|n| n - 1);
+    let tl_dur = match (tgt.mark_in, tgt.mark_out) {
+        (Some(i), Some(o)) if o >= i => Some(o - i + 1),
+        _ => None,
+    };
+    let src_points = (src.mark_in, src.mark_out.or(media_end));
+    let src_dur = match src_points {
+        (Some(i), Some(o)) => Some(o - i + 1),
+        (None, Some(o)) => Some(o + 1),
+        _ => None,
+    };
+    let (source_in, duration) = match (kind, tl_dur) {
+        (EditKind::FitToFill, Some(d)) => (src.mark_in.unwrap_or(0), d),
+        (EditKind::FitToFill, None) => {
+            return Err(CoreError::EditRejected("Fit to Fill needs timeline In and Out".into()));
+        }
+        (_, Some(d)) if src.mark_in.is_none() && src.mark_out.is_some() => {
+            (src.mark_out.unwrap_or(0) - d + 1, d)
+        }
+        (_, Some(d)) => (src.mark_in.unwrap_or(0), d),
+        (_, None) => {
+            let i = src.mark_in.unwrap_or(0);
+            let d = src_dur
+                .map(|sd| if src.mark_in.is_some() { sd } else { sd - i })
+                .ok_or_else(|| CoreError::EditRejected("source has no Out and no length".into()))?;
+            (i, d)
+        }
+    };
+    let timeline_in = match (tgt.mark_in, tgt.mark_out) {
+        (Some(i), _) => i,
+        (None, Some(o)) => o - duration + 1,
+        (None, None) => tgt.playhead,
+    };
+    let source_duration = match kind {
+        EditKind::FitToFill => {
+            src_dur.map_or(duration, |sd| if src.mark_in.is_some() { sd } else { sd - source_in })
+        }
+        _ => duration,
+    };
+    if duration <= 0 || source_in < 0 || timeline_in < 0 {
+        return Err(CoreError::EditRejected("edit range is empty or before the start".into()));
+    }
+    if kind != EditKind::FitToFill
+        && let Some(end) = media_end
+        && source_in + duration - 1 > end
+    {
+        return Err(CoreError::EditRejected("edit is longer than the source media".into()));
+    }
+    Ok(ThreePoint { source_in, timeline_in, duration, source_duration })
+}
+
+/// Remove `[start, end)` from a track, trimming or splitting clips that cross it.
+pub fn clear_range(track: &mut Track, start: i64, end: i64) {
+    let mut out = Vec::with_capacity(track.clips.len() + 1);
+    for c in track.clips.drain(..) {
+        let (cs, ce) = (c.range.start, c.range.end());
+        if ce <= start || cs >= end {
+            out.push(c);
+            continue;
+        }
+        if cs < start {
+            let mut left = c.clone();
+            left.range.duration = start - cs;
+            out.push(left);
+        }
+        if ce > end {
+            let mut right = c.clone();
+            right.id = crate::ids::ClipId::new();
+            right.source_in += source_frames(&c, end - cs);
+            right.range = crate::time::FrameRange::new(end, ce - end);
+            out.push(right);
+        }
+    }
+    track.clips = out;
+}
+
+/// Source frames covered by `frames` timeline frames of `clip` (constant speed).
+fn source_frames(clip: &Clip, frames: i64) -> i64 {
+    match &clip.speed {
+        crate::timeline::Speed::Constant(r) if r.den != 0 => frames * r.num / r.den,
+        _ => frames,
+    }
+}
+
+/// Split the clip crossing `frame` into two (blade); no-op on a boundary or gap.
+pub fn split_at(track: &mut Track, frame: i64) {
+    let Some(i) = track.clips.iter().position(|c| c.range.start < frame && c.range.end() > frame)
+    else {
+        return;
+    };
+    let c = track.clips[i].clone();
+    let mut right = c.clone();
+    right.id = crate::ids::ClipId::new();
+    right.source_in += source_frames(&c, frame - c.range.start);
+    right.range = crate::time::FrameRange::new(frame, c.range.end() - frame);
+    track.clips[i].range.duration = frame - c.range.start;
+    track.clips.insert(i + 1, right);
+}
+
+/// Move every clip starting at or after `frame` by `delta` frames.
+pub fn shift_from(track: &mut Track, frame: i64, delta: i64) {
+    for c in track.clips.iter_mut().filter(|c| c.range.start >= frame) {
+        c.range.start += delta;
+    }
+}
+
+/// Tracks that ripple: auto-selected and unlocked.
+fn ripple_tracks(tl: &mut Timeline) -> impl Iterator<Item = &mut Track> {
+    tl.video_tracks
+        .iter_mut()
+        .chain(tl.audio_tracks.iter_mut())
+        .filter(|t| t.auto_select && !t.locked)
+}
+
+fn next_link_group(tl: &Timeline) -> u64 {
+    tl.video_tracks
+        .iter()
+        .chain(&tl.audio_tracks)
+        .flat_map(|t| t.clips.iter().filter_map(|c| c.link_group))
+        .max()
+        .map_or(1, |g| g + 1)
+}
+
+fn make_clip(
+    src: &EditSource,
+    tp: &ThreePoint,
+    start: i64,
+    kind: EditKind,
+    link: Option<u64>,
+) -> Clip {
+    let mut c = Clip::new(
+        src.name.clone(),
+        src.source.clone(),
+        crate::time::FrameRange::new(start, tp.duration),
+    );
+    c.source_in = tp.source_in;
+    c.link_group = link;
+    if kind == EditKind::FitToFill && tp.source_duration != tp.duration {
+        c.speed = crate::timeline::Speed::Constant(crate::time::Rational {
+            num: tp.source_duration,
+            den: tp.duration,
+        });
+    }
+    c
+}
+
+fn dest<'a>(
+    tracks: &'a mut [Track],
+    idx: Option<usize>,
+    what: &str,
+) -> CoreResult<Option<&'a mut Track>> {
+    match idx {
+        None => Ok(None),
+        Some(i) => {
+            let t = tracks
+                .get_mut(i)
+                .ok_or_else(|| CoreError::EditRejected(format!("no {what} track {}", i + 1)))?;
+            if t.locked {
+                return Err(CoreError::EditRejected(format!("track {} is locked", t.name)));
+            }
+            Ok(Some(t))
+        }
+    }
+}
+
+/// Apply one edit of the EMAD 4.2 table to `tl`.
+pub fn apply_edit(
+    tl: &mut Timeline,
+    kind: EditKind,
+    src: &EditSource,
+    tgt: &EditTarget,
+) -> CoreResult<()> {
+    let tgt = EditTarget {
+        video_track: tgt.video_track.filter(|_| src.has_video),
+        audio_track: tgt.audio_track.filter(|_| src.has_audio),
+        ..*tgt
+    };
+    if tgt.video_track.is_none() && tgt.audio_track.is_none() {
+        return Err(CoreError::EditRejected("no destination track is patched".into()));
+    }
+    let link =
+        (tgt.video_track.is_some() && tgt.audio_track.is_some()).then(|| next_link_group(tl));
+    match kind {
+        EditKind::Replace => return replace(tl, src, &tgt),
+        EditKind::RippleOverwrite => return ripple_overwrite(tl, src, &tgt, link),
+        _ => {}
+    }
+    let mut tp = three_point(src, &tgt, kind)?;
+    match kind {
+        EditKind::Append => tp.timeline_in = tl.duration(),
+        EditKind::Insert => {
+            for t in ripple_tracks(tl) {
+                split_at(t, tp.timeline_in);
+                shift_from(t, tp.timeline_in, tp.duration);
+            }
+        }
+        EditKind::PlaceOnTop => return place_on_top(tl, src, &tgt, &tp, link),
+        _ => {}
+    }
+    let end = tp.timeline_in + tp.duration;
+    if let Some(v) = dest(&mut tl.video_tracks, tgt.video_track, "video")? {
+        clear_range(v, tp.timeline_in, end);
+        v.insert_clip(make_clip(src, &tp, tp.timeline_in, kind, link))?;
+    }
+    if let Some(a) = dest(&mut tl.audio_tracks, tgt.audio_track, "audio")? {
+        clear_range(a, tp.timeline_in, end);
+        a.insert_clip(make_clip(src, &tp, tp.timeline_in, kind, link))?;
+    }
+    Ok(())
+}
+
+/// Place on Top: the first track above the destination with the range free, else a new track.
+fn place_on_top(
+    tl: &mut Timeline,
+    src: &EditSource,
+    tgt: &EditTarget,
+    tp: &ThreePoint,
+    link: Option<u64>,
+) -> CoreResult<()> {
+    let range = crate::time::FrameRange::new(tp.timeline_in, tp.duration);
+    for (tracks, idx, kind, prefix) in [
+        (&mut tl.video_tracks, tgt.video_track, crate::timeline::TrackKind::Video, "V"),
+        (&mut tl.audio_tracks, tgt.audio_track, crate::timeline::TrackKind::Audio, "A"),
+    ] {
+        let Some(base) = idx else { continue };
+        let free = (base + 1..tracks.len()).find(|&i| {
+            !tracks[i].locked && !tracks[i].clips.iter().any(|c| c.range.overlaps(range))
+        });
+        let i = match free {
+            Some(i) => i,
+            None => {
+                tracks.push(Track::new(kind, format!("{prefix}{}", tracks.len() + 1)));
+                tracks.len() - 1
+            }
+        };
+        tracks[i].insert_clip(make_clip(src, tp, tp.timeline_in, EditKind::PlaceOnTop, link))?;
+    }
+    Ok(())
+}
+
+/// Replace: the clip under the playhead takes the source, aligned so the source playhead frame
+/// sits at the timeline playhead, keeping the clip's duration and position.
+fn replace(tl: &mut Timeline, src: &EditSource, tgt: &EditTarget) -> CoreResult<()> {
+    let mut replaced = false;
+    for (tracks, idx) in
+        [(&mut tl.video_tracks, tgt.video_track), (&mut tl.audio_tracks, tgt.audio_track)]
+    {
+        let Some(track) = dest(tracks, idx, "destination")? else { continue };
+        let Some(i) = track.clips.iter().position(|c| c.range.contains(tgt.playhead)) else {
+            continue;
+        };
+        let c = &mut track.clips[i];
+        let source_in = src.playhead - (tgt.playhead - c.range.start);
+        if source_in < 0 || src.media_frames.is_some_and(|n| source_in + c.range.duration > n) {
+            return Err(CoreError::EditRejected(
+                "source has not enough frames around its playhead".into(),
+            ));
+        }
+        c.source = src.source.clone();
+        c.name = src.name.clone();
+        c.source_in = source_in;
+        c.speed = crate::timeline::Speed::default();
+        replaced = true;
+    }
+    if replaced {
+        Ok(())
+    } else {
+        Err(CoreError::EditRejected("no clip under the playhead".into()))
+    }
+}
+
+/// Ripple Overwrite: the clip under the playhead on the destination track is replaced by the
+/// source range and the timeline ripples by the difference in duration.
+fn ripple_overwrite(
+    tl: &mut Timeline,
+    src: &EditSource,
+    tgt: &EditTarget,
+    link: Option<u64>,
+) -> CoreResult<()> {
+    let probe = tgt
+        .video_track
+        .map(|i| (&tl.video_tracks, i))
+        .or(tgt.audio_track.map(|i| (&tl.audio_tracks, i)));
+    let (tracks, i) =
+        probe.ok_or_else(|| CoreError::EditRejected("no destination track".into()))?;
+    let target = tracks
+        .get(i)
+        .and_then(|t| t.clips.iter().find(|c| c.range.contains(tgt.playhead)))
+        .map(|c| c.range)
+        .ok_or_else(|| CoreError::EditRejected("no clip under the playhead".into()))?;
+    let at = EditTarget { mark_in: Some(target.start), mark_out: None, ..*tgt };
+    let tp =
+        three_point(src, &EditTarget { mark_in: None, mark_out: None, ..at }, EditKind::Overwrite)?;
+    let tp = ThreePoint { timeline_in: target.start, ..tp };
+    let delta = tp.duration - target.duration;
+    for t in ripple_tracks(tl) {
+        clear_range(t, target.start, target.end());
+        shift_from(t, target.end(), delta);
+    }
+    let end = tp.timeline_in + tp.duration;
+    if let Some(v) = dest(&mut tl.video_tracks, tgt.video_track, "video")? {
+        clear_range(v, tp.timeline_in, end);
+        v.insert_clip(make_clip(src, &tp, tp.timeline_in, EditKind::RippleOverwrite, link))?;
+    }
+    if let Some(a) = dest(&mut tl.audio_tracks, tgt.audio_track, "audio")? {
+        clear_range(a, tp.timeline_in, end);
+        a.insert_clip(make_clip(src, &tp, tp.timeline_in, EditKind::RippleOverwrite, link))?;
+    }
+    Ok(())
+}
+
+/// One undoable edit on the active timeline.
+pub fn edit_command(
+    project: &Project,
+    kind: EditKind,
+    src: &EditSource,
+    tgt: &EditTarget,
+) -> CoreResult<TimelineEdit> {
+    TimelineEdit::on_active(format!("{kind:?}"), project, |tl| apply_edit(tl, kind, src, tgt))
+}
+
+/// Every track keeps I-TL-1 (sorted, non-overlapping, positive durations).
+#[must_use]
+pub fn timeline_is_consistent(tl: &Timeline) -> bool {
+    tl.video_tracks.iter().chain(&tl.audio_tracks).all(|t| {
+        t.is_consistent() && t.clips.iter().all(|c| c.range.duration > 0 && c.range.start >= 0)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::command::UndoStack;
+
+    use crate::time::FrameRange;
+    use crate::timeline::{ClipSource, Generator, Speed};
+
+    fn solid_src(frames: i64) -> EditSource {
+        EditSource {
+            source: ClipSource::Generator(Generator::Solid { rgba: [1.0; 4] }),
+            name: "src".into(),
+            media_frames: Some(frames),
+            mark_in: None,
+            mark_out: None,
+            playhead: 0,
+            has_video: true,
+            has_audio: true,
+        }
+    }
+
+    /// V1 and A1 each hold clips "a" [0,10) and "b" [10,20).
+    fn two_clip_timeline() -> CoreResult<Timeline> {
+        let mut tl = Timeline::new("t", crate::time::Rational::FPS_24);
+        for t in [&mut tl.video_tracks[0], &mut tl.audio_tracks[0]] {
+            for (name, start) in [("a", 0), ("b", 10)] {
+                let mut c = Clip::new(
+                    name,
+                    ClipSource::Generator(Generator::Solid { rgba: [0.0; 4] }),
+                    FrameRange::new(start, 10),
+                );
+                c.name = name.into();
+                t.insert_clip(c)?;
+            }
+        }
+        Ok(tl)
+    }
+
+    fn layout(t: &Track) -> Vec<(String, i64, i64)> {
+        t.clips.iter().map(|c| (c.name.clone(), c.range.start, c.range.duration)).collect()
+    }
+
+    fn patched() -> EditTarget {
+        EditTarget { video_track: Some(0), audio_track: Some(0), ..EditTarget::default() }
+    }
+
+    fn row(s: &str, a: i64, b: i64) -> (String, i64, i64) {
+        (s.to_owned(), a, b)
+    }
+
+    #[test]
+    fn three_point_rules() -> CoreResult<()> {
+        let mut src = solid_src(100);
+        src.mark_in = Some(10);
+        src.mark_out = Some(19);
+        // Source In/Out + playhead.
+        let tp = three_point(&src, &EditTarget { playhead: 5, ..patched() }, EditKind::Overwrite)?;
+        assert_eq!((tp.source_in, tp.timeline_in, tp.duration), (10, 5, 10));
+        // Four points: source Out ignored, timeline range wins.
+        let tgt = EditTarget { mark_in: Some(30), mark_out: Some(34), ..patched() };
+        let tp = three_point(&src, &tgt, EditKind::Overwrite)?;
+        assert_eq!((tp.source_in, tp.timeline_in, tp.duration), (10, 30, 5));
+        // Timeline Out only: back-timed.
+        let tgt = EditTarget { mark_out: Some(39), ..patched() };
+        let tp = three_point(&src, &tgt, EditKind::Overwrite)?;
+        assert_eq!((tp.timeline_in, tp.duration), (30, 10));
+        // Source Out only with timeline In/Out: back-timed source.
+        src.mark_in = None;
+        let tgt = EditTarget { mark_in: Some(0), mark_out: Some(4), ..patched() };
+        assert_eq!(three_point(&src, &tgt, EditKind::Overwrite)?.source_in, 15);
+        // No marks: whole source.
+        let tp = three_point(&solid_src(48), &patched(), EditKind::Overwrite)?;
+        assert_eq!(tp.duration, 48);
+        Ok(())
+    }
+
+    #[test]
+    fn insert_splits_and_ripples_auto_selected_tracks() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let mut src = solid_src(100);
+        src.mark_out = Some(4);
+        apply_edit(&mut tl, EditKind::Insert, &src, &EditTarget { playhead: 5, ..patched() })?;
+        let want = vec![row("a", 0, 5), row("src", 5, 5), row("a", 10, 5), row("b", 15, 10)];
+        assert_eq!(layout(&tl.video_tracks[0]), want);
+        assert_eq!(layout(&tl.audio_tracks[0]), want);
+        // The right half continues the source of "a".
+        assert_eq!(tl.video_tracks[0].clips[2].source_in, 5);
+        // A track without auto-select does not move.
+        let mut tl = two_clip_timeline()?;
+        tl.audio_tracks[0].auto_select = false;
+        let tgt = EditTarget { playhead: 5, audio_track: None, ..patched() };
+        apply_edit(&mut tl, EditKind::Insert, &src, &tgt)?;
+        assert_eq!(layout(&tl.audio_tracks[0]), vec![row("a", 0, 10), row("b", 10, 10)]);
+        assert!(timeline_is_consistent(&tl));
+        Ok(())
+    }
+
+    #[test]
+    fn overwrite_replaces_the_range_and_nothing_moves() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let mut src = solid_src(100);
+        src.mark_out = Some(5);
+        apply_edit(&mut tl, EditKind::Overwrite, &src, &EditTarget { playhead: 7, ..patched() })?;
+        let want = vec![row("a", 0, 7), row("src", 7, 6), row("b", 13, 7)];
+        assert_eq!(layout(&tl.video_tracks[0]), want);
+        assert_eq!(tl.duration(), 20);
+        Ok(())
+    }
+
+    #[test]
+    fn replace_aligns_playheads_and_keeps_duration() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let mut src = solid_src(100);
+        src.playhead = 50;
+        apply_edit(&mut tl, EditKind::Replace, &src, &EditTarget { playhead: 13, ..patched() })?;
+        let c = &tl.video_tracks[0].clips[1];
+        assert_eq!((c.name.as_str(), c.range, c.source_in), ("src", FrameRange::new(10, 10), 47));
+        // Not enough source frames before the source playhead.
+        src.playhead = 1;
+        let r =
+            apply_edit(&mut tl, EditKind::Replace, &src, &EditTarget { playhead: 13, ..patched() });
+        assert!(r.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn place_on_top_uses_the_first_free_track_or_creates_one() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let mut src = solid_src(100);
+        src.has_audio = false;
+        src.mark_out = Some(4);
+        let tgt = EditTarget { playhead: 2, ..patched() };
+        apply_edit(&mut tl, EditKind::PlaceOnTop, &src, &tgt)?;
+        assert_eq!(tl.video_tracks.len(), 2);
+        assert_eq!(tl.video_tracks[1].name, "V2");
+        // V2 is busy at 2..7, so the next one goes to a new V3; at 12 V2 is free.
+        apply_edit(&mut tl, EditKind::PlaceOnTop, &src, &tgt)?;
+        assert_eq!(tl.video_tracks.len(), 3);
+        apply_edit(&mut tl, EditKind::PlaceOnTop, &src, &EditTarget { playhead: 12, ..patched() })?;
+        assert_eq!(tl.video_tracks.len(), 3);
+        assert_eq!(layout(&tl.video_tracks[1]), vec![row("src", 2, 5), row("src", 12, 5)]);
+        assert_eq!(layout(&tl.video_tracks[0]), vec![row("a", 0, 10), row("b", 10, 10)]);
+        Ok(())
+    }
+
+    #[test]
+    fn append_goes_after_the_last_clip() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let mut src = solid_src(100);
+        src.mark_out = Some(23);
+        apply_edit(&mut tl, EditKind::Append, &src, &EditTarget { playhead: 3, ..patched() })?;
+        assert_eq!(tl.video_tracks[0].clips[2].range, FrameRange::new(20, 24));
+        assert_eq!(tl.duration(), 44);
+        Ok(())
+    }
+
+    #[test]
+    fn fit_to_fill_retimes_the_source_range() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let mut src = solid_src(100);
+        src.mark_in = Some(0);
+        src.mark_out = Some(19);
+        let tgt = EditTarget { mark_in: Some(0), mark_out: Some(9), ..patched() };
+        apply_edit(&mut tl, EditKind::FitToFill, &src, &tgt)?;
+        let c = &tl.video_tracks[0].clips[0];
+        assert_eq!(c.range, FrameRange::new(0, 10));
+        assert_eq!(c.speed, Speed::Constant(crate::time::Rational { num: 20, den: 10 }));
+        assert!(apply_edit(&mut tl, EditKind::FitToFill, &src, &patched()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ripple_overwrite_ripples_the_duration_difference() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let mut src = solid_src(100);
+        src.mark_out = Some(3);
+        apply_edit(
+            &mut tl,
+            EditKind::RippleOverwrite,
+            &src,
+            &EditTarget { playhead: 2, ..patched() },
+        )?;
+        assert_eq!(layout(&tl.video_tracks[0]), vec![row("src", 0, 4), row("b", 4, 10)]);
+        assert_eq!(layout(&tl.audio_tracks[0]), vec![row("src", 0, 4), row("b", 4, 10)]);
+        assert_eq!(tl.video_tracks[0].clips[0].link_group, tl.audio_tracks[0].clips[0].link_group);
+        Ok(())
+    }
+
+    #[test]
+    fn locked_destination_rejects_and_patching_follows_source_channels() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        tl.video_tracks[0].locked = true;
+        let src = solid_src(5);
+        assert!(apply_edit(&mut tl, EditKind::Overwrite, &src, &patched()).is_err());
+        let mut tl = two_clip_timeline()?;
+        let mut video_only = solid_src(5);
+        video_only.has_audio = false;
+        apply_edit(&mut tl, EditKind::Overwrite, &video_only, &patched())?;
+        assert_eq!(tl.audio_tracks[0].clips[0].name, "a");
+        assert_eq!(tl.video_tracks[0].clips[0].name, "src");
+        Ok(())
+    }
+
+    /// Deterministic xorshift for the property tests (no `rand` dependency).
+    pub(crate) struct Rng(pub u64);
+    impl Rng {
+        pub(crate) fn below(&mut self, n: i64) -> i64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n.max(1) as u64) as i64
+        }
+    }
+
+    /// VG-EDT-001 part 1: random edits keep I-TL-1 and undo restores the prior timeline.
+    #[test]
+    fn vg_edt_001_random_edits_keep_invariants() -> CoreResult<()> {
+        const KINDS: [EditKind; 7] = [
+            EditKind::Insert,
+            EditKind::Overwrite,
+            EditKind::Replace,
+            EditKind::PlaceOnTop,
+            EditKind::Append,
+            EditKind::FitToFill,
+            EditKind::RippleOverwrite,
+        ];
+        let mut rng = Rng(0x5eed_1234);
+        let mut p = Project::new("p");
+        let mut undo = UndoStack::new(100_000);
+        let c = NewTimeline::new(&p);
+        undo.execute(&mut p, Box::new(c))?;
+        for _ in 0..2000 {
+            let kind = KINDS[rng.below(7) as usize];
+            let mut src = solid_src(50 + rng.below(200));
+            src.mark_in = (rng.below(2) == 0).then(|| rng.below(40));
+            src.mark_out = (rng.below(2) == 0).then(|| 40 + rng.below(9));
+            src.playhead = rng.below(50);
+            src.has_audio = rng.below(3) != 0;
+            let tl_in = rng.below(400);
+            let tgt = EditTarget {
+                mark_in: (rng.below(2) == 0).then_some(tl_in),
+                mark_out: (rng.below(2) == 0).then(|| tl_in + rng.below(30)),
+                playhead: rng.below(400),
+                video_track: Some(0),
+                audio_track: Some(0),
+            };
+            let before = active_timeline(&p)?.clone();
+            if let Ok(cmd) = edit_command(&p, kind, &src, &tgt) {
+                undo.execute(&mut p, Box::new(cmd))?;
+                assert!(timeline_is_consistent(active_timeline(&p)?), "{kind:?} broke I-TL-1");
+                if rng.below(10) == 0 {
+                    undo.undo(&mut p)?;
+                    let a = ron::to_string(active_timeline(&p)?)
+                        .map_err(|e| CoreError::Serialize(e.to_string()))?;
+                    let b =
+                        ron::to_string(&before).map_err(|e| CoreError::Serialize(e.to_string()))?;
+                    assert_eq!(a, b, "undo of {kind:?} is not exact");
+                }
+            } else {
+                assert_eq!(active_timeline(&p)?, &before, "a rejected edit changed the timeline");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn new_timeline_uses_project_rate_and_start_timecode_and_undoes() -> CoreResult<()> {
