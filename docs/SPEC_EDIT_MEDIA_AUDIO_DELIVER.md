@@ -356,6 +356,15 @@ Implementation rules (`umbra-core::trim`, M3-05):
   [RM18 p.558]); Blade tool (B) cuts at the click.
 * Delete (lift, leaves a gap) and Ripple Delete (Shift+Backspace / Shift+Delete).
 * Lift / Extract of a marked range (; and ' PAR).
+* Implementation rules (`umbra-core::edit`, M3-06): Blade cuts the selected clips under the
+  playhead, or every auto-selected unlocked track when nothing is selected. Delete and Ripple
+  Delete act on the selection (with linked clips when linked selection is on) and fall back to Lift
+  and Extract of the marked In/Out range. Ripple Delete closes each gap on the auto-selected
+  unlocked tracks and is rejected when a clip on such a track lies inside the gap (PAR-EDT-2:
+  check Resolve's behaviour in M3-PAR). Cut copies then lifts; Paste overwrites at the playhead on
+  the original tracks (created if missing) with new clip ids. Clip Enable (D) toggles the selected
+  clips. Clips created by any edit (split parts, pasted clips) get new link groups, so the right
+  half of a cut linked clip links to the right half of its partner.
 * Selection: click, Shift-range, Ctrl-toggle, Select Clips Forward on all tracks (Alt+Y, described as
   "Option-Y (Timeline > Select Clips Forward > On All Tracks)" in [RM18 p.706]; the shortcut table on
   [RM18 p.694] lists Option-Y as "Select clips backward", so M3-PAR settles the direction against

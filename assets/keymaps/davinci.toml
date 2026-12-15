@@ -112,3 +112,7 @@ name = "davinci"
 "timeline.zoom_in" = ["Ctrl+="]
 "timeline.zoom_out" = ["Ctrl+-"]
 "timeline.zoom_fit" = ["Shift+Z"]
+
+# M3-06 lift and extract of the marked range (EMAD 4.4, PAR with M3-PAR)
+"edit.lift" = [";"]
+"edit.extract" = ["'"]

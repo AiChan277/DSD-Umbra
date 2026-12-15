@@ -105,6 +105,21 @@ struct CompiledPresetState {
     dock_layouts: [DockLayout; 6],
 }
 
+/// EMAD 4.4 commands handled by `run_cut_command` (M3-06).
+const CUT_COMMANDS: &[&str] = &[
+    "edit.blade",
+    "edit.delete",
+    "edit.ripple_delete",
+    "edit.lift",
+    "edit.extract",
+    "edit.cut",
+    "edit.copy",
+    "edit.paste",
+    "edit.select_clips_forward",
+    "edit.link_toggle",
+    "clip.enable_toggle",
+];
+
 /// EMAD 4.3 commands handled by `run_trim_command` (M3-05).
 const TRIM_COMMANDS: &[&str] = &[
     "edit.select_mode",
@@ -959,8 +974,9 @@ impl UiShellState {
         let pool = &project.media_pool;
         let len = |c: &umbra_core::timeline::Clip| trim::pool_media_length(pool, c);
         let label = format!("{op:?} {delta:+}");
+        let linked = self.panel_content.timeline.linked;
         let cmd = umbra_core::edit::TimelineEdit::on_active(label.clone(), project, |tl| {
-            let ids = trim::linked(tl, clip);
+            let ids = if linked { trim::linked(tl, clip) } else { vec![clip] };
             match op {
                 TrimOp::Ripple(side) => trim::ripple_trim(tl, &ids, side, delta, &len),
                 TrimOp::Roll => trim::roll(tl, &ids, delta, &len),
@@ -979,8 +995,9 @@ impl UiShellState {
         let Some((_, project)) = self.current_project.as_mut() else {
             return Err("no project is open".to_owned());
         };
+        let linked = self.panel_content.timeline.linked;
         let cmd = umbra_core::edit::TimelineEdit::on_active("Blade", project, |tl| {
-            let ids = umbra_core::trim::linked(tl, clip);
+            let ids = if linked { umbra_core::trim::linked(tl, clip) } else { vec![clip] };
             umbra_core::trim::blade(tl, &ids, frame)
         })
         .map_err(|e| e.to_string())?;
@@ -1033,6 +1050,118 @@ impl UiShellState {
             .filter(|t| t.clip_at(p).is_some())
             .or_else(|| view.patch_audio.and_then(|i| tl.audio_tracks.get(i)))?;
         track.clip_at(p).map(|c| (c.id, c.range))
+    }
+
+    /// EMAD 4.4 blade, delete, lift, extract, clipboard and selection commands (M3-06).
+    fn run_cut_command(&mut self, id: &str) -> Result<String, String> {
+        use umbra_core::edit as e;
+        let playhead = self.panel_content.record.position;
+        let view = &mut self.panel_content.timeline;
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let tl = e::active_timeline(project).map_err(|e| e.to_string())?;
+        // The selection with linked clips (when linked selection is on), still in this timeline.
+        let mut ids: Vec<umbra_core::ids::ClipId> = Vec::new();
+        for id in &view.selected {
+            let group = if view.linked { umbra_core::trim::linked(tl, *id) } else { vec![*id] };
+            for g in group {
+                if !ids.contains(&g) {
+                    ids.push(g);
+                }
+            }
+        }
+        ids.retain(|id| {
+            tl.video_tracks
+                .iter()
+                .chain(&tl.audio_tracks)
+                .any(|t| t.clips.iter().any(|c| c.id == *id))
+        });
+        let range = tl.in_point.zip(tl.out_point).map(|(i, o)| (i, o + 1));
+        let (label, cmd) = match id {
+            "edit.link_toggle" => {
+                view.linked = !view.linked;
+                return Ok(format!("Linked selection {}", if view.linked { "on" } else { "off" }));
+            }
+            "edit.select_clips_forward" => {
+                view.selected = tl
+                    .video_tracks
+                    .iter()
+                    .chain(&tl.audio_tracks)
+                    .flat_map(|t| {
+                        t.clips.iter().filter(|c| c.range.start >= playhead).map(|c| c.id)
+                    })
+                    .collect();
+                return Ok(format!("{} clips selected", view.selected.len()));
+            }
+            "edit.copy" => {
+                view.clipboard = e::copy_clips(tl, &ids);
+                return Ok(format!("{} clips copied", view.clipboard.len()));
+            }
+            "edit.blade" => (
+                "Blade",
+                e::TimelineEdit::on_active("Blade", project, |t| e::blade_at(t, &ids, playhead)),
+            ),
+            "edit.paste" => {
+                let clips = view.clipboard.clone();
+                (
+                    "Paste",
+                    e::TimelineEdit::on_active("Paste", project, |t| {
+                        e::paste_clips(t, &clips, playhead)
+                    }),
+                )
+            }
+            "clip.enable_toggle" => {
+                if ids.is_empty() {
+                    return Err("select a clip first".to_owned());
+                }
+                (
+                    "Enable Clip",
+                    e::TimelineEdit::on_active("Enable Clip", project, |t| {
+                        for c in t
+                            .video_tracks
+                            .iter_mut()
+                            .chain(t.audio_tracks.iter_mut())
+                            .flat_map(|t| t.clips.iter_mut())
+                        {
+                            if ids.contains(&c.id) {
+                                c.enabled = !c.enabled;
+                            }
+                        }
+                        Ok(())
+                    }),
+                )
+            }
+            // Delete, ripple delete and cut act on the selection, else on the marked range.
+            "edit.delete" | "edit.ripple_delete" | "edit.cut" if !ids.is_empty() => {
+                if id == "edit.cut" {
+                    view.clipboard = e::copy_clips(tl, &ids);
+                }
+                let ripple = id == "edit.ripple_delete";
+                view.selected.clear();
+                (
+                    "Delete",
+                    e::TimelineEdit::on_active("Delete", project, |t| {
+                        e::delete_clips(t, &ids, ripple)
+                    }),
+                )
+            }
+            "edit.lift" | "edit.delete" | "edit.cut" => {
+                let (s, o) = range.ok_or("select clips or mark an In and Out range")?;
+                ("Lift", e::TimelineEdit::on_active("Lift", project, |t| e::lift_range(t, s, o)))
+            }
+            "edit.extract" | "edit.ripple_delete" => {
+                let (s, o) = range.ok_or("select clips or mark an In and Out range")?;
+                (
+                    "Extract",
+                    e::TimelineEdit::on_active("Extract", project, |t| e::extract_range(t, s, o)),
+                )
+            }
+            _ => return Err(format!("{id} is not a timeline command")),
+        };
+        let cmd = cmd.map_err(|e| e.to_string())?;
+        self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+        Ok(label.to_owned())
     }
 
     /// EMAD 4.3 tool, trim and nudge commands (M3-05).
@@ -1094,7 +1223,12 @@ impl UiShellState {
                 let (clip, range) = self.clip_at_playhead().ok_or("no clip under the playhead")?;
                 let p = self.panel_content.record.position;
                 return if id == "edit.ripple_trim_start" {
-                    self.apply_trim(TrimOp::Ripple(TrimSide::Head), clip, p - range.start)
+                    let r = self.apply_trim(TrimOp::Ripple(TrimSide::Head), clip, p - range.start);
+                    // The clip keeps its start, so the frame that was under the playhead is there now.
+                    if r.is_ok() {
+                        self.panel_content.record.position = range.start;
+                    }
+                    r
                 } else {
                     self.apply_trim(TrimOp::Ripple(TrimSide::Tail), clip, p - range.end())
                 };
@@ -1708,9 +1842,22 @@ impl UiShellState {
             | "edit.dynamic_trim"
             | "edit.extend_edit"
             | "edit.nudge_left"
-            | "edit.nudge_right" => {
+            | "edit.nudge_right"
+            | "edit.blade"
+            | "edit.delete"
+            | "edit.ripple_delete"
+            | "edit.lift"
+            | "edit.extract"
+            | "edit.cut"
+            | "edit.copy"
+            | "edit.paste"
+            | "edit.select_clips_forward"
+            | "edit.link_toggle"
+            | "clip.enable_toggle" => {
                 let result = if TRIM_COMMANDS.contains(&spec.id) {
                     self.run_trim_command(spec.id)
+                } else if CUT_COMMANDS.contains(&spec.id) {
+                    self.run_cut_command(spec.id)
                 } else if spec.id.starts_with("edit.") || spec.id == "timeline.auto_select_toggle" {
                     self.run_edit_command(spec.id)
                 } else {
@@ -4201,8 +4348,68 @@ mod tests {
                                 roll: false,
                             });
                     }
-                    if spec.id == "edit.ripple_trim_start" {
-                        shell.panel_content.record.position = 5;
+                    // Extend the tail of the longest V1 clip back by one frame.
+                    if spec.id == "edit.extend_edit"
+                        && let Some(c) = timeline(&shell).and_then(|t| {
+                            t.video_tracks[0].clips.iter().max_by_key(|c| c.range.duration).cloned()
+                        })
+                    {
+                        shell.panel_content.timeline.edit_sel =
+                            Some(crate::timeline_view::EditPoint {
+                                clip: c.id,
+                                side: umbra_core::trim::TrimSide::Tail,
+                                roll: false,
+                            });
+                        shell.panel_content.record.position = c.range.end() - 1;
+                    }
+                    if spec.id == "edit.select_clips_forward" {
+                        shell.panel_content.record.position = 0;
+                    }
+                    if spec.id == "edit.blade" {
+                        shell.panel_content.record.position = 3;
+                    }
+                    // The earlier deletes may have emptied the timeline: give cut and copy a clip.
+                    if (spec.id == "edit.cut" || spec.id == "edit.copy")
+                        && timeline(&shell).is_some_and(|t| t.duration() == 0)
+                    {
+                        let _ = shell.dispatch_command("edit.overwrite");
+                    }
+                    // Selection and marked range for the EMAD 4.4 commands.
+                    if [
+                        "edit.delete",
+                        "edit.ripple_delete",
+                        "edit.cut",
+                        "edit.copy",
+                        "clip.enable_toggle",
+                        "edit.lift",
+                        "edit.extract",
+                    ]
+                    .contains(&spec.id)
+                        && let Some((_, p)) = shell.current_project.as_mut()
+                        && let Ok(tl) = umbra_core::edit::active_timeline(p).cloned()
+                    {
+                        // The first clip of every track, so a ripple has no clip left in its gap.
+                        shell.panel_content.timeline.selected = tl
+                            .video_tracks
+                            .iter()
+                            .chain(&tl.audio_tracks)
+                            .filter_map(|t| t.clips.first().map(|c| c.id))
+                            .collect();
+                        if let Some(t) = p.timelines.iter_mut().find(|t| t.id == tl.id) {
+                            t.in_point = Some(0);
+                            t.out_point = Some(1);
+                        }
+                        if spec.id.ends_with("lift") || spec.id.ends_with("extract") {
+                            shell.panel_content.timeline.selected.clear();
+                        }
+                    }
+                    // Inside the longest V1 clip so both ripple trims have room.
+                    if spec.id.starts_with("edit.ripple_trim_")
+                        && let Some(c) = timeline(&shell).and_then(|t| {
+                            t.video_tracks[0].clips.iter().max_by_key(|c| c.range.duration).cloned()
+                        })
+                    {
+                        shell.panel_content.record.position = c.range.start + c.range.duration / 2;
                     }
                     // timeline.new_timeline ran in between; select in the edited timeline.
                     if spec.id == "edit.select_all"
@@ -4301,6 +4508,15 @@ mod tests {
                             shell.panel_content.timeline.edit_sel.is_some_and(|e| e.roll)
                         }
                         "edit.dynamic_trim" => shell.panel_content.timeline.dynamic,
+                        "edit.blade" | "edit.delete" | "edit.ripple_delete" | "edit.lift"
+                        | "edit.extract" | "edit.cut" | "edit.paste" | "clip.enable_toggle" => {
+                            timeline(&shell) != tl_before
+                        }
+                        "edit.copy" => !shell.panel_content.timeline.clipboard.is_empty(),
+                        "edit.select_clips_forward" => {
+                            !shell.panel_content.timeline.selected.is_empty()
+                        }
+                        "edit.link_toggle" => !shell.panel_content.timeline.linked,
                         "edit.ripple_trim_start"
                         | "edit.ripple_trim_end"
                         | "edit.extend_edit"

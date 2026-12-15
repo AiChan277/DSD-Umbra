@@ -89,6 +89,8 @@ pub const MENU_BAR: &[MenuDef] = &[
             C("edit.paste_attributes"),
             C("edit.delete"),
             C("edit.ripple_delete"),
+            C("edit.lift"),
+            C("edit.extract"),
             S,
             C("edit.select_all"),
             C("edit.deselect_all"),

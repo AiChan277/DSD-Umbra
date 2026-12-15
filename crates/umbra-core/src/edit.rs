@@ -27,6 +27,7 @@ impl TimelineEdit {
         let tl = active_timeline(project)?;
         let mut after = tl.clone();
         edit(&mut after)?;
+        relink_new_clips(tl, &mut after);
         Ok(Self { label: label.into(), id: tl.id, before: tl.clone(), after })
     }
 
@@ -59,6 +60,34 @@ impl Command for TimelineEdit {
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+/// Clips an edit created (split parts, pasted or placed clips) get link groups of their own, so
+/// the right half of a cut linked clip is linked to the right half of its partner, not to the left.
+fn relink_new_clips(before: &Timeline, after: &mut Timeline) {
+    let old: std::collections::HashSet<crate::ids::ClipId> = before
+        .video_tracks
+        .iter()
+        .chain(&before.audio_tracks)
+        .flat_map(|t| t.clips.iter().map(|c| c.id))
+        .collect();
+    let mut next = next_link_group(before).max(next_link_group(after));
+    let mut map = std::collections::HashMap::new();
+    for c in after
+        .video_tracks
+        .iter_mut()
+        .chain(after.audio_tracks.iter_mut())
+        .flat_map(|t| t.clips.iter_mut())
+    {
+        if let Some(g) = c.link_group
+            && !old.contains(&c.id)
+        {
+            c.link_group = Some(*map.entry(g).or_insert_with(|| {
+                next += 1;
+                next - 1
+            }));
+        }
     }
 }
 
@@ -502,6 +531,142 @@ pub fn timeline_is_consistent(tl: &Timeline) -> bool {
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// M3-06: blade, delete, ripple delete, lift, extract, clipboard.
+// ---------------------------------------------------------------------------------------------
+
+fn all_tracks_mut(tl: &mut Timeline) -> impl Iterator<Item = &mut Track> {
+    tl.video_tracks.iter_mut().chain(tl.audio_tracks.iter_mut())
+}
+
+fn check(tl: &Timeline) -> CoreResult<()> {
+    if timeline_is_consistent(tl) {
+        Ok(())
+    } else {
+        Err(CoreError::EditRejected("the edit would overlap clips on another track".into()))
+    }
+}
+
+/// Blade at `frame`: cut `ids` when given (a selection), else every auto-selected unlocked track.
+pub fn blade_at(tl: &mut Timeline, ids: &[crate::ids::ClipId], frame: i64) -> CoreResult<()> {
+    for t in all_tracks_mut(tl).filter(|t| !t.locked) {
+        let hit = t.clip_at(frame).map(|c| c.id);
+        let cut =
+            if ids.is_empty() { t.auto_select } else { hit.is_some_and(|h| ids.contains(&h)) };
+        if cut {
+            split_at(t, frame);
+        }
+    }
+    Ok(())
+}
+
+/// Delete `ids`; with `ripple`, close each gap on the clip's own track and on every
+/// auto-selected unlocked track (rejected if that would overlap clips).
+pub fn delete_clips(tl: &mut Timeline, ids: &[crate::ids::ClipId], ripple: bool) -> CoreResult<()> {
+    let mut removed: Vec<(crate::ids::TrackId, crate::time::FrameRange)> = Vec::new();
+    for t in all_tracks_mut(tl) {
+        if t.locked && t.clips.iter().any(|c| ids.contains(&c.id)) {
+            return Err(CoreError::EditRejected(format!("track {} is locked", t.name)));
+        }
+        let id = t.id;
+        t.clips.retain(|c| {
+            let hit = ids.contains(&c.id);
+            if hit {
+                removed.push((id, c.range));
+            }
+            !hit
+        });
+    }
+    if removed.is_empty() {
+        return Err(CoreError::EditRejected("nothing selected to delete".into()));
+    }
+    if ripple {
+        // Close gaps from the last one backwards so earlier positions stay valid. Linked clips
+        // share a range: each distinct range ripples once.
+        removed.sort_by_key(|(_, r)| std::cmp::Reverse(r.start));
+        removed.dedup_by_key(|(_, r)| *r);
+        for (_, r) in &removed {
+            for t in all_tracks_mut(tl).filter(|t| t.auto_select && !t.locked) {
+                shift_from(t, r.end(), -r.duration);
+            }
+        }
+        check(tl)?;
+    }
+    Ok(())
+}
+
+/// Lift: remove `[start, end)` from the auto-selected unlocked tracks, leaving a gap.
+pub fn lift_range(tl: &mut Timeline, start: i64, end: i64) -> CoreResult<()> {
+    if end <= start {
+        return Err(CoreError::EditRejected("mark an In and Out range first".into()));
+    }
+    for t in all_tracks_mut(tl).filter(|t| t.auto_select && !t.locked) {
+        clear_range(t, start, end);
+    }
+    Ok(())
+}
+
+/// Extract: lift `[start, end)` and close the gap on the auto-selected unlocked tracks.
+pub fn extract_range(tl: &mut Timeline, start: i64, end: i64) -> CoreResult<()> {
+    lift_range(tl, start, end)?;
+    for t in all_tracks_mut(tl).filter(|t| t.auto_select && !t.locked) {
+        shift_from(t, end, start - end);
+    }
+    check(tl)
+}
+
+/// Copied clips: (video track?, track index, clip) with starts relative to the earliest clip.
+pub type Clipboard = Vec<(bool, usize, Clip)>;
+
+/// Copy `ids` with their track positions.
+#[must_use]
+pub fn copy_clips(tl: &Timeline, ids: &[crate::ids::ClipId]) -> Clipboard {
+    let mut out: Clipboard = Vec::new();
+    for (video, tracks) in [(true, &tl.video_tracks), (false, &tl.audio_tracks)] {
+        for (i, t) in tracks.iter().enumerate() {
+            out.extend(
+                t.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| (video, i, c.clone())),
+            );
+        }
+    }
+    let first = out.iter().map(|(_, _, c)| c.range.start).min().unwrap_or(0);
+    for (_, _, c) in &mut out {
+        c.range.start -= first;
+    }
+    out
+}
+
+/// Paste `clips` at `frame` as an overwrite on their original tracks (created if missing), with
+/// new clip ids and new link groups.
+pub fn paste_clips(tl: &mut Timeline, clips: &Clipboard, frame: i64) -> CoreResult<()> {
+    if clips.is_empty() {
+        return Err(CoreError::EditRejected("the clipboard is empty".into()));
+    }
+    let base = next_link_group(tl);
+    for (video, index, clip) in clips {
+        let (tracks, kind, prefix) = if *video {
+            (&mut tl.video_tracks, crate::timeline::TrackKind::Video, "V")
+        } else {
+            (&mut tl.audio_tracks, crate::timeline::TrackKind::Audio, "A")
+        };
+        while tracks.len() <= *index {
+            let name = format!("{prefix}{}", tracks.len() + 1);
+            tracks.push(Track::new(kind, name));
+        }
+        let t = &mut tracks[*index];
+        if t.locked {
+            return Err(CoreError::EditRejected(format!("track {} is locked", t.name)));
+        }
+        let mut c = clip.clone();
+        c.id = crate::ids::ClipId::new();
+        c.link_group = c.link_group.map(|g| base + g);
+        c.range.start += frame;
+        clear_range(t, c.range.start, c.range.end());
+        t.insert_clip(c)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -733,7 +898,7 @@ mod tests {
         let mut undo = UndoStack::new(100_000);
         let c = NewTimeline::new(&p);
         undo.execute(&mut p, Box::new(c))?;
-        for _ in 0..2000 {
+        for _ in 0..500 {
             let kind = KINDS[rng.below(7) as usize];
             let mut src = solid_src(50 + rng.below(200));
             src.mark_in = (rng.below(2) == 0).then(|| rng.below(40));
@@ -762,6 +927,174 @@ mod tests {
                 }
             } else {
                 assert_eq!(active_timeline(&p)?, &before, "a rejected edit changed the timeline");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn blade_cuts_auto_selected_tracks_or_the_selection() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        blade_at(&mut tl, &[], 5)?;
+        assert_eq!(
+            layout(&tl.video_tracks[0]),
+            vec![row("a", 0, 5), row("a", 5, 5), row("b", 10, 10)]
+        );
+        assert_eq!(tl.audio_tracks[0].clips.len(), 3);
+        let mut tl = two_clip_timeline()?;
+        let b = tl.video_tracks[0].clips[1].id;
+        blade_at(&mut tl, &[b], 15)?;
+        assert_eq!(tl.video_tracks[0].clips.len(), 3);
+        assert_eq!(tl.audio_tracks[0].clips.len(), 2, "unselected audio is not cut");
+        Ok(())
+    }
+
+    #[test]
+    fn delete_lifts_and_ripple_delete_closes_the_gap() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let a = [tl.video_tracks[0].clips[0].id, tl.audio_tracks[0].clips[0].id];
+        let mut lifted = tl.clone();
+        delete_clips(&mut lifted, &a, false)?;
+        assert_eq!(layout(&lifted.video_tracks[0]), vec![row("b", 10, 10)]);
+        delete_clips(&mut tl, &a, true)?;
+        assert_eq!(layout(&tl.video_tracks[0]), vec![row("b", 0, 10)]);
+        assert_eq!(layout(&tl.audio_tracks[0]), vec![row("b", 0, 10)]);
+        assert!(delete_clips(&mut tl, &a, true).is_err(), "nothing left to delete");
+        Ok(())
+    }
+
+    #[test]
+    fn lift_and_extract_a_marked_range() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let mut extracted = tl.clone();
+        lift_range(&mut tl, 5, 15)?;
+        assert_eq!(layout(&tl.video_tracks[0]), vec![row("a", 0, 5), row("b", 15, 5)]);
+        extract_range(&mut extracted, 5, 15)?;
+        assert_eq!(layout(&extracted.video_tracks[0]), vec![row("a", 0, 5), row("b", 5, 5)]);
+        assert_eq!(extracted.video_tracks[0].clips[1].source_in, 5);
+        assert!(lift_range(&mut tl, 5, 5).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn copy_paste_overwrites_at_the_playhead_with_new_ids() -> CoreResult<()> {
+        let mut tl = two_clip_timeline()?;
+        let a = tl.video_tracks[0].clips[0].id;
+        let clip = copy_clips(&tl, &[a]);
+        paste_clips(&mut tl, &clip, 15)?;
+        assert_eq!(
+            layout(&tl.video_tracks[0]),
+            vec![row("a", 0, 10), row("b", 10, 5), row("a", 15, 10)]
+        );
+        assert_ne!(tl.video_tracks[0].clips[2].id, a);
+        assert!(paste_clips(&mut tl, &Vec::new(), 0).is_err());
+        Ok(())
+    }
+
+    /// VG-EDT-001 complete: 10 000 random command sequences over edits, trims, blade, delete,
+    /// lift and extract keep I-TL-1, and undo restores the exact prior timeline (RON equality).
+    #[test]
+    fn vg_edt_001_random_command_sequences() -> CoreResult<()> {
+        use crate::trim::{self, TrimSide};
+        const KINDS: [EditKind; 7] = [
+            EditKind::Insert,
+            EditKind::Overwrite,
+            EditKind::Replace,
+            EditKind::PlaceOnTop,
+            EditKind::Append,
+            EditKind::FitToFill,
+            EditKind::RippleOverwrite,
+        ];
+        let ron_of =
+            |tl: &Timeline| ron::to_string(tl).map_err(|e| CoreError::Serialize(e.to_string()));
+        let len = |c: &Clip| match c.source {
+            ClipSource::Media(_) => Some(300),
+            _ => None,
+        };
+        let mut rng = Rng(0x0ed1_7001);
+        let media = ClipSource::Media(crate::ids::MediaId::new());
+        for _ in 0..10_000 {
+            let mut p = Project::new("p");
+            let mut undo = UndoStack::new(64);
+            let c = NewTimeline::new(&p);
+            undo.execute(&mut p, Box::new(c))?;
+            for _ in 0..8 {
+                let before = active_timeline(&p)?.clone();
+                let clips: Vec<crate::ids::ClipId> = before
+                    .video_tracks
+                    .iter()
+                    .chain(&before.audio_tracks)
+                    .flat_map(|t| t.clips.iter().map(|c| c.id))
+                    .collect();
+                let pick =
+                    |rng: &mut Rng| clips.get(rng.below(clips.len() as i64) as usize).copied();
+                let at = rng.below(200);
+                let d = rng.below(21) - 10;
+                let op = rng.below(9);
+                let cmd = match op {
+                    0..=2 => {
+                        let mut src = solid_src(300);
+                        src.source = media.clone();
+                        src.mark_in = (rng.below(2) == 0).then(|| rng.below(100));
+                        src.mark_out = (rng.below(2) == 0).then(|| 100 + rng.below(50));
+                        src.playhead = rng.below(300);
+                        src.has_audio = rng.below(3) != 0;
+                        let tgt = EditTarget {
+                            mark_in: (rng.below(2) == 0).then_some(at),
+                            mark_out: (rng.below(2) == 0).then(|| at + rng.below(40)),
+                            playhead: at,
+                            video_track: Some(0),
+                            audio_track: Some(0),
+                        };
+                        edit_command(&p, KINDS[rng.below(7) as usize], &src, &tgt)
+                    }
+                    3 => match pick(&mut rng) {
+                        Some(id) => TimelineEdit::on_active("trim", &p, |tl| {
+                            let ids = trim::linked(tl, id);
+                            match rng.below(5) {
+                                0 => trim::ripple_trim(tl, &ids, TrimSide::Head, d, &len),
+                                1 => trim::ripple_trim(tl, &ids, TrimSide::Tail, d, &len),
+                                2 => trim::roll(tl, &ids, d, &len),
+                                3 => trim::slip(tl, &ids, d, &len),
+                                _ => trim::slide(tl, &ids, d, &len),
+                            }
+                        }),
+                        None => continue,
+                    },
+                    4 => TimelineEdit::on_active("blade", &p, |tl| blade_at(tl, &[], at)),
+                    5 | 6 => match pick(&mut rng) {
+                        Some(id) => TimelineEdit::on_active("delete", &p, |tl| {
+                            let ids = trim::linked(tl, id);
+                            delete_clips(tl, &ids, op == 6)
+                        }),
+                        None => continue,
+                    },
+                    7 => TimelineEdit::on_active("lift", &p, |tl| {
+                        lift_range(tl, at, at + 1 + rng.below(30))
+                    }),
+                    _ => TimelineEdit::on_active("extract", &p, |tl| {
+                        extract_range(tl, at, at + 1 + rng.below(30))
+                    }),
+                };
+                let Ok(cmd) = cmd else {
+                    assert_eq!(
+                        active_timeline(&p)?,
+                        &before,
+                        "a rejected command changed the timeline"
+                    );
+                    continue;
+                };
+                undo.execute(&mut p, Box::new(cmd))?;
+                let after = active_timeline(&p)?.clone();
+                assert!(timeline_is_consistent(&after), "command {op} broke I-TL-1");
+                undo.undo(&mut p)?;
+                assert_eq!(
+                    ron_of(active_timeline(&p)?)?,
+                    ron_of(&before)?,
+                    "undo of {op} is not exact"
+                );
+                undo.redo(&mut p)?;
+                assert_eq!(active_timeline(&p)?, &after);
             }
         }
         Ok(())

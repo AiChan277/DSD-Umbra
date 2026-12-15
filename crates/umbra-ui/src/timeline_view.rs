@@ -77,6 +77,9 @@ pub struct TimelineView {
     pub dynamic: bool,
     pub dynamic_from: Option<i64>,
     pub gesture: Option<Gesture>,
+    /// Linked selection (`edit.link_toggle`): trims, blades and deletes include linked clips.
+    pub linked: bool,
+    pub clipboard: umbra_core::edit::Clipboard,
     /// CPU time of the last draw in milliseconds (`--bench-timeline`).
     pub last_draw_ms: f64,
 }
@@ -97,6 +100,8 @@ impl Default for TimelineView {
             dynamic: false,
             dynamic_from: None,
             gesture: None,
+            linked: true,
+            clipboard: Vec::new(),
             last_draw_ms: 0.0,
         }
     }
