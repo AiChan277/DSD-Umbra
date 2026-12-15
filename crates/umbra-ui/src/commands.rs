@@ -136,6 +136,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     spec("app.new_project", "New project", "File", ACTIVE),
     spec("app.save", "Save project", "File", ACTIVE),
     spec("app.project_manager", "Project Manager", "File", ACTIVE),
+    spec("app.project_settings", "Project Settings", "File", ACTIVE),
     spec(
         "app.import_media",
         "Import media",
@@ -505,6 +506,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("app.new_project", "New project"),
     ("app.save", "Save project"),
     ("app.project_manager", "Project Manager"),
+    ("app.project_settings", "Project Settings"),
     ("app.import_media", "Import media"),
     ("app.preferences", "Preferences"),
     ("app.command_palette", "Command palette"),

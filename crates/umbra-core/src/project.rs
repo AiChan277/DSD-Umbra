@@ -47,6 +47,79 @@ pub enum ProxyMode {
     PreferProxies,
 }
 
+/// Project Settings > Image Scaling > mismatched resolution files (`EMAD 2.2`, [RM21]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MismatchedResolution {
+    /// Scale the whole image to fit inside the timeline frame (letterbox or pillarbox).
+    #[default]
+    ScaleEntireImageToFit,
+    /// Scale to fill the frame and crop the overflow.
+    ScaleFullFrameWithCrop,
+    /// One source pixel per timeline pixel, centred, cropped or padded.
+    CenterCropNoResize,
+    /// Stretch the source to all four corners (aspect not preserved).
+    StretchToCorners,
+}
+
+/// Project Settings > Image Scaling > resize filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ResizeFilter {
+    /// Catmull-Rom (the `layer_transform.wgsl` kernel).
+    #[default]
+    Sharper,
+    Smoother,
+    Bicubic,
+    Bilinear,
+}
+
+/// Project Settings > Image Scaling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageScaling {
+    pub mismatched_resolution: MismatchedResolution,
+    pub resize_filter: ResizeFilter,
+}
+
+/// Project Settings > General Options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneralOptions {
+    /// Start timecode of new timelines (SMPTE, `01:00:00:00` as in Resolve).
+    pub timeline_start_timecode: String,
+    /// Use the timecode embedded in the source clip (true) or count from the file start (false).
+    pub use_embedded_timecode: bool,
+    /// Derive reel names from the source file name or folder (conform, `EMAD 9`).
+    pub assist_reel_names: bool,
+}
+
+impl Default for GeneralOptions {
+    fn default() -> Self {
+        Self {
+            timeline_start_timecode: "01:00:00:00".to_owned(),
+            use_embedded_timecode: true,
+            assist_reel_names: false,
+        }
+    }
+}
+
+/// Render cache mode (Playback > Render Cache, mirrored in Project Settings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RenderCacheMode {
+    None,
+    #[default]
+    Smart,
+    User,
+}
+
+/// Project Settings > Capture and Playback (playback-related project values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CapturePlayback {
+    pub render_cache: RenderCacheMode,
+    /// Show every frame during playback (drop to slower than real time instead of skipping).
+    pub show_all_frames: bool,
+}
+
 /// Content fingerprint used to keep proxies, thumbnails, waveforms, and relinking valid
 /// even after originals are moved across folders (`SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §2.3, §8).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -80,6 +153,15 @@ pub struct ProjectSettings {
     /// Optional explicit project cache directory root (`M2-06`).
     #[serde(default)]
     pub cache_root: Option<String>,
+    /// Image Scaling category (`M3-00b`).
+    #[serde(default)]
+    pub image_scaling: ImageScaling,
+    /// General Options category (`M3-00b`).
+    #[serde(default)]
+    pub general: GeneralOptions,
+    /// Capture and Playback category (`M3-00b`).
+    #[serde(default)]
+    pub capture_playback: CapturePlayback,
 }
 
 impl Default for ProjectSettings {
@@ -96,8 +178,53 @@ impl Default for ProjectSettings {
             proxy_preset: "prores_proxy_half".to_owned(),
             proxy_mode: ProxyMode::Off,
             cache_root: None,
+            image_scaling: ImageScaling::default(),
+            general: GeneralOptions::default(),
+            capture_playback: CapturePlayback::default(),
         }
     }
+}
+
+impl ProjectSettings {
+    /// Range checks of `EMAD 2.6`; the Project Settings dialog refuses to save a failing draft.
+    pub fn validate(&self) -> crate::CoreResult<()> {
+        let bad = |m: &str| Err(crate::CoreError::EditRejected(m.to_owned()));
+        if !(16..=32_768).contains(&self.timeline_width)
+            || !(16..=32_768).contains(&self.timeline_height)
+        {
+            return bad("timeline resolution must be 16 to 32768 pixels per side");
+        }
+        if self.pixel_aspect.num <= 0 || self.pixel_aspect.den <= 0 {
+            return bad("pixel aspect ratio must be positive");
+        }
+        if self.frame_rate.num <= 0 || self.frame_rate.den <= 0 {
+            return bad("frame rate must be positive");
+        }
+        if !matches!(self.audio_sample_rate, 44_100 | 48_000 | 96_000 | 192_000) {
+            return bad("audio sample rate must be 44100, 48000, 96000 or 192000 Hz");
+        }
+        if !is_smpte_timecode(&self.general.timeline_start_timecode) {
+            return bad("timeline start timecode must be HH:MM:SS:FF");
+        }
+        Ok(())
+    }
+}
+
+/// `HH:MM:SS:FF` or drop-frame `HH:MM:SS;FF`, hours < 24, minutes and seconds < 60.
+fn is_smpte_timecode(tc: &str) -> bool {
+    let b = tc.as_bytes();
+    if b.len() != 11 || b[2] != b':' || b[5] != b':' || !(b[8] == b':' || b[8] == b';') {
+        return false;
+    }
+    let field = |i: usize| -> Option<u32> {
+        let (hi, lo) = (b[i], b[i + 1]);
+        (hi.is_ascii_digit() && lo.is_ascii_digit())
+            .then(|| u32::from(hi - b'0') * 10 + u32::from(lo - b'0'))
+    };
+    matches!(
+        (field(0), field(3), field(6), field(9)),
+        (Some(h), Some(m), Some(s), Some(_)) if h < 24 && m < 60 && s < 60
+    )
 }
 
 /// What kind of media an item references.

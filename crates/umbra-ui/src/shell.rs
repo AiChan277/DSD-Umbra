@@ -19,6 +19,7 @@ use crate::panels::{
     PanelChromeAction, PanelObservation, PanelRenderCtx, ShellRenderHandles, hex_color,
     render_panel_body,
 };
+use crate::preferences::{self as prefs, Preferences, PreferencesDialog, ProjectSettingsDialog};
 use crate::project_manager::{PmAction, PmOutcome, ProjectManagerState};
 use crate::theme::{Theme, ThemeError};
 use crate::viewer::ViewerState;
@@ -164,6 +165,15 @@ pub struct UiShellState {
     project_manager_open: bool,
     /// Library key and document of the loaded project.
     current_project: Option<(String, umbra_core::project::Project)>,
+    /// Preferences dialog draft (`EMAD 2.6`) and its file (`None` in smoke runs and tests).
+    prefs_dialog: PreferencesDialog,
+    prefs_path: Option<PathBuf>,
+    prefs_status: Option<(String, bool)>,
+    preferences_category: usize,
+    project_settings_open: bool,
+    project_settings: Option<ProjectSettingsDialog>,
+    project_settings_category: usize,
+    project_settings_status: Option<(String, bool)>,
 }
 
 impl UiShellState {
@@ -233,6 +243,14 @@ impl UiShellState {
             project_manager: ProjectManagerState::default(),
             project_manager_open: false,
             current_project: None,
+            prefs_dialog: PreferencesDialog::new(Preferences::default()),
+            prefs_path: None,
+            prefs_status: None,
+            preferences_category: 0,
+            project_settings_open: false,
+            project_settings: None,
+            project_settings_category: 0,
+            project_settings_status: None,
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
             preferences_open: false,
@@ -645,6 +663,108 @@ impl UiShellState {
         }
     }
 
+    /// Load `<data>/preferences.toml` (`EMAD 2.6`); Save in the dialog writes it back. Returns
+    /// the loaded preferences so the caller can apply start-up values (reload last project).
+    pub fn configure_preferences(
+        &mut self,
+        path: PathBuf,
+    ) -> Result<Preferences, prefs::PreferencesError> {
+        let loaded = Preferences::load(&path)?;
+        self.prefs_dialog = PreferencesDialog::new(loaded.clone());
+        self.prefs_path = Some(path);
+        Ok(loaded)
+    }
+
+    /// The committed preferences.
+    #[must_use]
+    pub fn preferences(&self) -> &Preferences {
+        self.prefs_dialog.committed()
+    }
+
+    /// Mutable access to the Preferences draft (dialog fields and scripting).
+    pub fn preferences_draft_mut(&mut self) -> &mut Preferences {
+        &mut self.prefs_dialog.draft
+    }
+
+    /// Preferences Save: validate, write the file when one is configured, commit, close.
+    pub fn save_preferences(&mut self) -> Result<(), prefs::PreferencesError> {
+        let result = match self.prefs_path.clone() {
+            Some(path) => self.prefs_dialog.save_to(&path),
+            None => self.prefs_dialog.draft.validate().map(|()| self.prefs_dialog.mark_saved()),
+        };
+        match &result {
+            Ok(()) => {
+                self.prefs_status = None;
+                self.preferences_open = false;
+            }
+            Err(e) => self.prefs_status = Some((e.to_string(), true)),
+        }
+        result
+    }
+
+    /// Preferences Cancel: drop the draft and close; no file is written.
+    pub fn cancel_preferences(&mut self) {
+        self.prefs_dialog.cancel();
+        self.prefs_status = None;
+        self.preferences_open = false;
+    }
+
+    /// Open Project Settings on a draft of the loaded project's settings.
+    pub fn open_project_settings(&mut self) -> bool {
+        let Some((_, project)) = self.current_project.as_ref() else {
+            return false;
+        };
+        self.project_settings = Some(ProjectSettingsDialog::new(project.settings.clone()));
+        self.project_settings_status = None;
+        self.project_settings_open = true;
+        true
+    }
+
+    /// Mutable access to the Project Settings draft, if the dialog is open.
+    pub fn project_settings_draft_mut(
+        &mut self,
+    ) -> Option<&mut umbra_core::project::ProjectSettings> {
+        self.project_settings.as_mut().map(|d| &mut d.draft)
+    }
+
+    /// Project Settings Save: validate, apply to the loaded project, save it through the
+    /// library, close. On error nothing is applied.
+    pub fn save_project_settings(&mut self) -> Result<(), umbra_core::CoreError> {
+        let result = (|| {
+            let dialog = self
+                .project_settings
+                .as_ref()
+                .ok_or_else(|| umbra_core::CoreError::NotFound("project settings".to_owned()))?;
+            dialog.draft.validate()?;
+            let (Some(lib), Some((key, project))) =
+                (self.project_library.as_mut(), self.current_project.as_mut())
+            else {
+                return Err(umbra_core::CoreError::NotFound("loaded project".to_owned()));
+            };
+            let mut updated = project.clone();
+            updated.settings = dialog.draft.clone();
+            lib.save_project(key, &updated)?;
+            *project = updated;
+            Ok(())
+        })();
+        match &result {
+            Ok(()) => {
+                self.project_settings = None;
+                self.project_settings_open = false;
+                self.project_settings_status = None;
+            }
+            Err(e) => self.project_settings_status = Some((e.to_string(), true)),
+        }
+        result
+    }
+
+    /// Project Settings Cancel: drop the draft and close; the project file is not written.
+    pub fn cancel_project_settings(&mut self) {
+        self.project_settings = None;
+        self.project_settings_open = false;
+        self.project_settings_status = None;
+    }
+
     /// Whether the Project Manager window is showing.
     #[must_use]
     pub fn project_manager_open(&self) -> bool {
@@ -796,7 +916,8 @@ impl UiShellState {
     /// Open Preferences directly on the Hardware tab.
     pub fn open_preferences_hardware(&mut self) {
         self.preferences_open = true;
-        self.preferences_tab = 1;
+        self.preferences_tab = 0;
+        self.preferences_category = 0;
     }
 
     /// Consume a pending hardware switch request submitted from Preferences > Hardware.
@@ -1036,6 +1157,13 @@ impl UiShellState {
             "app.command_palette" => self.open_command_palette(),
             "app.keyboard_customization" => self.open_keyboard_customization(),
             "app.quit" => self.quit_requested = true,
+            "app.project_settings" => {
+                if !self.open_project_settings() {
+                    let message = "Project Settings needs a loaded project".to_owned();
+                    self.last_command_status = Some((message.clone(), true));
+                    return CommandOutcome::Failed { id: spec.id, message };
+                }
+            }
             "app.project_manager" => self.project_manager_open = self.project_library.is_some(),
             "app.new_project" => {
                 self.project_manager_open = self.project_library.is_some();
@@ -1308,6 +1436,57 @@ impl UiShellState {
         }
         if self.project_manager_open {
             self.draw_project_manager(ui, &metrics);
+        }
+        if self.project_settings_open {
+            self.draw_project_settings_dialog(ui, &metrics);
+        }
+    }
+
+    fn draw_project_settings_dialog(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let mut opened = true;
+        let mut save = false;
+        let mut cancel = false;
+        let footer_h = ui.frame_height_with_spacing() * 2.2;
+        ui.window("Project Settings###umbra_project_settings")
+            .size([760.0 * metrics.dpi_scale, 480.0 * metrics.dpi_scale], Condition::Appearing)
+            .opened(&mut opened)
+            .flags(WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
+            .build(|| {
+                let mut cat =
+                    self.project_settings_category.min(prefs::PROJECT_CATEGORIES.len() - 1);
+                ui.child_window("##ps_cats")
+                    .size([190.0 * metrics.dpi_scale, -footer_h])
+                    .border(true)
+                    .build(|| {
+                        for (i, name) in prefs::PROJECT_CATEGORIES.iter().enumerate() {
+                            if ui.selectable_config(*name).selected(i == cat).build() {
+                                cat = i;
+                            }
+                        }
+                    });
+                self.project_settings_category = cat;
+                ui.same_line();
+                ui.child_window("##ps_body").size([0.0, -footer_h]).build(|| {
+                    if let Some(d) = self.project_settings.as_mut() {
+                        prefs::draw_project_category(ui, &mut d.draft, cat);
+                    }
+                });
+                ui.separator();
+                if ui.button("Cancel##ps") {
+                    cancel = true;
+                }
+                ui.same_line();
+                if ui.button("Save##ps") {
+                    save = true;
+                }
+                if let Some((text, _)) = &self.project_settings_status {
+                    ui.text_colored(self.theme.colors.warning.to_rgba_f32(), text);
+                }
+            });
+        if save {
+            let _ = self.save_project_settings();
+        } else if cancel || !opened {
+            self.cancel_project_settings();
         }
     }
 
@@ -2788,14 +2967,17 @@ impl UiShellState {
         let mut switch_preset: Option<KeymapPresetId> = None;
         let mut open_kbd = false;
         let mut apply_hw: Option<HardwareApplyRequest> = None;
+        let mut save_prefs = false;
+        let mut cancel_prefs = false;
+        let footer_h = ui.frame_height_with_spacing() * 2.2;
 
         ui.window("Preferences###umbra_preferences")
-            .size([620.0 * metrics.dpi_scale, 440.0 * metrics.dpi_scale], Condition::Appearing)
+            .size([820.0 * metrics.dpi_scale, 520.0 * metrics.dpi_scale], Condition::Appearing)
             .opened(&mut opened)
             .flags(WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
             .build(|| {
                 let mut tab_idx = self.preferences_tab;
-                for (idx, label) in ["General & Keymap", "Hardware"].into_iter().enumerate() {
+                for (idx, label) in ["System", "User"].into_iter().enumerate() {
                     if idx > 0 {
                         ui.same_line();
                     }
@@ -2809,10 +2991,37 @@ impl UiShellState {
                         tab_idx = idx;
                     }
                 }
+                if self.preferences_tab != tab_idx {
+                    self.preferences_category = 0;
+                }
                 self.preferences_tab = tab_idx;
                 ui.separator();
-
+                let cats: &[&str] = if tab_idx == 0 {
+                    &prefs::SYSTEM_CATEGORIES
+                } else {
+                    &prefs::USER_CATEGORIES
+                };
+                let mut cat = self.preferences_category.min(cats.len() - 1);
+                ui.child_window("##pref_cats")
+                    .size([190.0 * metrics.dpi_scale, -footer_h])
+                    .border(true)
+                    .build(|| {
+                        for (i, name) in cats.iter().enumerate() {
+                            if ui.selectable_config(*name).selected(i == cat).build() {
+                                cat = i;
+                            }
+                        }
+                    });
+                self.preferences_category = cat;
+                ui.same_line();
+                ui.child_window("##pref_body").size([0.0, -footer_h]).build(|| {
                 if tab_idx == 0 {
+                    prefs::draw_system_category(ui, &mut self.prefs_dialog.draft.system, cat);
+                } else {
+                    prefs::draw_user_category(ui, &mut self.prefs_dialog.draft.user, cat);
+                }
+                if tab_idx == 1 && cat == 3 {
+                    ui.separator();
                     ui.text(format!(
                         "Theme: {} (density {:.2})",
                         self.theme.name, self.theme.metrics.density
@@ -2837,7 +3046,8 @@ impl UiShellState {
                     if ui.button("Open Keyboard Customization...") {
                         open_kbd = true;
                     }
-                } else {
+                } else if tab_idx == 0 && cat == 0 {
+                    ui.separator();
                     let st = &self.hardware_status;
                     ui.text(format!(
                         "Active GPU: {} ({}, 0x{:04X}:0x{:04X}, {}, {})",
@@ -2946,7 +3156,26 @@ impl UiShellState {
                         });
                     }
                 }
+                });
+                ui.separator();
+                if ui.button("Cancel##prefs") {
+                    cancel_prefs = true;
+                }
+                ui.same_line();
+                if ui.button("Save##prefs") {
+                    save_prefs = true;
+                }
+                if let Some((text, _)) = &self.prefs_status {
+                    ui.text_colored(self.theme.colors.warning.to_rgba_f32(), text);
+                }
             });
+        if save_prefs {
+            let _ = self.save_preferences();
+            opened = self.preferences_open;
+        } else if cancel_prefs || !opened {
+            self.cancel_preferences();
+            opened = false;
+        }
 
         self.preferences_open = opened;
         if let Some(id) = switch_preset {
@@ -3247,6 +3476,83 @@ mod tests {
         Ok(())
     }
 
+    /// M3-00b Accept (Project Settings half): every listed field round-trips through the
+    /// `.umbra` file and Cancel leaves it byte-identical.
+    #[test]
+    fn project_settings_round_trip_and_cancel_is_byte_identical()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use umbra_core::project::{
+            ColorScience, MismatchedResolution, OutputSpace, RenderCacheMode, ResizeFilter,
+        };
+        let theme = Theme::builtin("umbra-dark")?;
+        let strings = LocaleStrings::builtin_en()?;
+        let default_preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell = UiShellState::new(default_preset, theme, strings)?;
+        assert!(!shell.open_project_settings(), "needs a loaded project");
+        let root = std::env::temp_dir().join(format!(
+            "umbra-shell-ps-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()
+        ));
+        shell.configure_project_library(
+            umbra_core::library::ProjectLibrary::open(&root)?,
+            root.join("exports"),
+            false,
+        );
+        shell.apply_project_manager_action(PmAction::CreateProject("Settings".into()))?;
+        let key = shell.project_manager.selected.clone().ok_or("selected")?;
+        shell.apply_project_manager_action(PmAction::Open(key.clone()))?;
+        let file = shell.project_library.as_ref().ok_or("library")?.project_path(&key)?;
+        let before = std::fs::read(&file)?;
+
+        assert!(shell.open_project_settings());
+        let draft = shell.project_settings_draft_mut().ok_or("draft")?;
+        draft.timeline_width = 1920;
+        draft.timeline_height = 1080;
+        draft.pixel_aspect = umbra_core::time::Rational { num: 2, den: 1 };
+        draft.frame_rate = umbra_core::time::Rational::FPS_29_97;
+        draft.audio_sample_rate = 96_000;
+        draft.image_scaling.mismatched_resolution = MismatchedResolution::CenterCropNoResize;
+        draft.image_scaling.resize_filter = ResizeFilter::Bilinear;
+        draft.color_science = ColorScience::AcesCct;
+        draft.output_space = OutputSpace::Rec2100Hlg;
+        draft.ocio_config = "configs/show.ocio".into();
+        draft.general.timeline_start_timecode = "00:59:50;00".into();
+        draft.general.use_embedded_timecode = false;
+        draft.general.assist_reel_names = true;
+        draft.capture_playback.render_cache = RenderCacheMode::User;
+        draft.capture_playback.show_all_frames = true;
+        draft.proxy_preset = "dnxhr_lb_quarter".into();
+        let expected = draft.clone();
+        shell.cancel_project_settings();
+        assert_eq!(std::fs::read(&file)?, before, "Cancel leaves the project byte-identical");
+
+        assert!(shell.open_project_settings());
+        *shell.project_settings_draft_mut().ok_or("draft")? = expected.clone();
+        shell.project_settings_draft_mut().ok_or("draft")?.general.timeline_start_timecode =
+            "25:00:00:00".into();
+        assert!(shell.save_project_settings().is_err(), "invalid draft is refused");
+        assert_eq!(std::fs::read(&file)?, before);
+        *shell.project_settings_draft_mut().ok_or("draft")? = expected.clone();
+        shell.save_project_settings()?;
+        assert!(!shell.project_settings_open);
+        assert_eq!(umbra_core::io::load(&file)?.settings, expected, "every field round-trips");
+        assert_eq!(shell.current_project().map(|p| &p.settings), Some(&expected));
+
+        // Preferences dialog: Cancel does not write, Save does.
+        let prefs_path = root.join("preferences.toml");
+        shell.configure_preferences(prefs_path.clone())?;
+        shell.preferences_draft_mut().user.ui_settings.reload_last_project = true;
+        shell.cancel_preferences();
+        assert!(!prefs_path.exists());
+        assert!(!shell.preferences().user.ui_settings.reload_last_project);
+        shell.preferences_draft_mut().user.ui_settings.reload_last_project = true;
+        shell.save_preferences()?;
+        assert!(Preferences::load(&prefs_path)?.user.ui_settings.reload_last_project);
+
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
     #[test]
     fn every_active_command_has_real_handler_arm() -> Result<(), Box<dyn std::error::Error>> {
         let theme = Theme::builtin("umbra-dark")?;
@@ -3307,6 +3613,7 @@ mod tests {
                         "app.quit" => shell.quit_requested(),
                         "app.save" => matches!(shell.last_command_status, Some((_, false))),
                         "app.project_manager" => shell.project_manager_open(),
+                        "app.project_settings" => shell.project_settings_open,
                         "app.new_project" => {
                             shell.project_manager_open()
                                 && shell.project_manager.new_project_dialog_open()

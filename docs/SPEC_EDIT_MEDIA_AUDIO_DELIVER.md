@@ -171,6 +171,47 @@ PAR-PM-1: Resolve offers network and cloud project libraries; Umbra v1 has local
 PAR-PM-2: Resolve's Delete removes a project after a confirmation; Umbra moves it to a library
 trash first. Decision pending with the Licensor; both behaviours satisfy the M3-00a Accept.
 
+### 2.6 Preferences and Project Settings
+
+Category dialogs following Resolve 21.1.1 (survey section 5, [RM21] Preferences and Project
+Settings chapters), task M3-00b. Model: `umbra-ui::preferences` (user preferences) and
+`umbra-core::project::ProjectSettings` (2.2, project values). Both dialogs edit a draft copy:
+**Save** validates the draft, writes it and closes; **Cancel** (or the window close button) drops
+the draft and writes nothing, so the files stay byte-identical.
+
+**Preferences** (`Ctrl+,`, `app.preferences`) are per user in `<data>/preferences.toml` (TOML,
+written atomically; a missing file means defaults; unknown keys are ignored and missing keys take
+their defaults). Two tabs with Resolve's category names:
+
+| Tab | Category | Fields (default) |
+|---|---|---|
+| System | Memory and GPU | RAM cache limit in GiB (0 = automatic, 50 % of RAM; at most 4096), GPU processing mode Auto / DX12 / Vulkan (Auto), GPU selection (empty = automatic, else a `--gpu-adapter` selector); the live adapter list and Apply Hardware Selection of `M1-13` sit below |
+| System | Media Storage | cache locations in priority order (empty = beside the project), show mounted volumes (off) |
+| System | Decode Options | hardware decode H.264/H.265 (on), hardware decode AV1 (on), GPU ProRes and DNxHR (on) |
+| System | Audio I/O | output device (empty = system default), buffer size in frames (0 = device default) |
+| User | UI Settings | language (`en`), reload last project at startup (off, 2.5), theme (`umbra-dark`), show focus indicators (on) |
+| User | Project Save and Load | autosave (on), interval 1..60 min (2), copies 1..100 (10) |
+| User | Playback | performance mode Auto / Off (Auto), hide UI overlays (off), show all video frames (off), minimize interface updates during playback (off) |
+| User | Keyboard | keymap preset `davinci` / `premiere` / `blender` (`davinci`); Keyboard Customization opens from here |
+
+Resolve categories not listed (Video plugins, Control Panels, accounts, Fairlight, Metadata and
+others) arrive with the tasks that own the feature; the dialog shows only categories with fields.
+
+**Project Settings** (`Shift+9`, `app.project_settings`, needs a loaded project) save into the
+project file through the library (2.5):
+
+| Category | Fields |
+|---|---|
+| Master Settings | timeline width and height (16..32768), pixel aspect ratio, timeline frame rate, audio sample rate (44.1, 48, 96 or 192 kHz) |
+| Image Scaling | mismatched resolution: scale entire image to fit (default), scale full frame with crop, centre crop with no resizing, stretch frame to all corners; resize filter: Sharper (default, Catmull-Rom), Smoother, Bicubic, Bilinear |
+| Color Management | colour science, output colour space, OCIO config (SPEC_COLOR_PAGE 4.1) |
+| General Options | timeline start timecode (`01:00:00:00`, `HH:MM:SS:FF` or drop-frame `;`), use timecode embedded in the source clip (on), assist using reel names (off) |
+| Capture and Playback | render cache None / Smart / User (Smart), show all frames during playback (off), proxy preset |
+
+The new fields default when absent, so older `.umbra` files load unchanged (no format version
+bump). Settings that change pixels invalidate the render caches (2.2). The image scaling and resize
+filter values are consumed by the compositor of M3-07; until then they are stored only.
+
 ---
 
 ## 3. Media page

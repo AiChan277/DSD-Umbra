@@ -555,14 +555,24 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
     };
     shell.configure_keymaps(Some(&assets_dir.join("keymaps")), preset_override, overlay_path)?;
     shell.set_page(options.initial_page);
-    // Project Manager at boot (`EMAD 2.5`): interactive runs without an explicit project file.
-    // `--gui-smoke` never touches the user's library. The "reload last project" preference is
-    // stored by M3-00b; until then it is off, the Resolve default.
-    if !options.smoke && options.project_path.is_none() {
+    // Preferences (`EMAD 2.6`) and the Project Manager at boot (`EMAD 2.5`). `--gui-smoke`
+    // never touches the user's preferences or library.
+    if !options.smoke {
         let data = umbra_ui::commands::default_user_data_dir();
-        match umbra_core::library::ProjectLibrary::open(data.join("projects")) {
-            Ok(library) => shell.configure_project_library(library, data.join("exports"), false),
-            Err(e) => tracing::warn!("project library unavailable: {e}"),
+        let reload_last = match shell.configure_preferences(data.join("preferences.toml")) {
+            Ok(p) => p.user.ui_settings.reload_last_project,
+            Err(e) => {
+                tracing::warn!("preferences unreadable, using defaults: {e}");
+                false
+            }
+        };
+        if options.project_path.is_none() {
+            match umbra_core::library::ProjectLibrary::open(data.join("projects")) {
+                Ok(library) => {
+                    shell.configure_project_library(library, data.join("exports"), reload_last);
+                }
+                Err(e) => tracing::warn!("project library unavailable: {e}"),
+            }
         }
     }
 

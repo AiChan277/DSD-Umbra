@@ -15,6 +15,7 @@ name = "davinci"
 "app.redo" = ["Ctrl+Shift+Z"]
 "app.save" = ["Ctrl+S"]
 "app.project_manager" = ["Shift+1"]
+"app.project_settings" = ["Shift+9"]
 "app.new_project" = ["Ctrl+N"]
 "app.import_media" = ["Ctrl+I"]
 "app.preferences" = ["Ctrl+,"]
