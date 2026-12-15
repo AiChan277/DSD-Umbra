@@ -8,6 +8,52 @@ use crate::theme::{ScaledMetrics, Theme};
 use dear_imgui_rs::{MouseButton, Ui};
 use umbra_core::ids::ClipId;
 use umbra_core::timeline::{Clip, Timeline, Track};
+use umbra_core::trim::TrimSide;
+
+/// Timeline pointer tool (`edit.select_mode` A, `edit.trim_mode` T, `edit.blade_mode` B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tool {
+    #[default]
+    Select,
+    Trim,
+    Blade,
+}
+
+/// What a nudge (`,` / `.`) does to selected clips: move them, slip or slide (`edit.slip`,
+/// `edit.slide`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NudgeMode {
+    #[default]
+    Move,
+    Slip,
+    Slide,
+}
+
+/// One trim operation of EMAD 4.3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrimOp {
+    Ripple(TrimSide),
+    Roll,
+    Slip,
+    Slide,
+    Move,
+}
+
+/// A selected edit point: a clip side, or the cut after the clip when `roll` is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditPoint {
+    pub clip: ClipId,
+    pub side: TrimSide,
+    pub roll: bool,
+}
+
+/// Pointer drag in progress.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gesture {
+    pub op: TrimOp,
+    pub clip: ClipId,
+    pub start_x: f32,
+}
 
 /// View state of the timeline panel (not saved with the project).
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +69,14 @@ pub struct TimelineView {
     /// Source patching: destination video and audio track indices (V1 = 0, A1 = 0).
     pub patch_video: Option<usize>,
     pub patch_audio: Option<usize>,
+    pub tool: Tool,
+    pub nudge_mode: NudgeMode,
+    pub edit_sel: Option<EditPoint>,
+    /// Dynamic trim (W): playback moves the selected edit; `dynamic_from` is the playhead when
+    /// playback started.
+    pub dynamic: bool,
+    pub dynamic_from: Option<i64>,
+    pub gesture: Option<Gesture>,
     /// CPU time of the last draw in milliseconds (`--bench-timeline`).
     pub last_draw_ms: f64,
 }
@@ -37,6 +91,12 @@ impl Default for TimelineView {
             selected: Vec::new(),
             patch_video: Some(0),
             patch_audio: Some(0),
+            tool: Tool::Select,
+            nudge_mode: NudgeMode::Move,
+            edit_sel: None,
+            dynamic: false,
+            dynamic_from: None,
+            gesture: None,
             last_draw_ms: 0.0,
         }
     }
@@ -113,6 +173,32 @@ pub fn snap_target(tl: &Timeline, frame: i64, max_frames: i64) -> Option<i64> {
 pub struct TimelineEvents {
     pub seek: Option<i64>,
     pub clicked: Option<(ClipId, bool)>,
+    /// A finished drag: operation, clip and delta in frames.
+    pub trim: Option<(TrimOp, ClipId, i64)>,
+    /// Blade tool click: cut this clip (and its linked clips) at the frame.
+    pub blade: Option<(ClipId, i64)>,
+}
+
+/// Edge zone in pixels for trim handles; the roll zone is the inner part around a cut.
+pub const EDGE_PX: f32 = 6.0;
+pub const ROLL_PX: f32 = 2.5;
+
+/// Trim tool operation for a pointer at `(mx, my)` on a clip spanning `x0..x1`, `y0..y1`
+/// (EMAD 4.3): edges ripple, the exact cut between two adjacent clips rolls, the name bar (top
+/// third) slides, the rest slips.
+#[must_use]
+pub fn trim_zone(mx: f32, my: f32, x0: f32, x1: f32, y0: f32, y1: f32, cut_after: bool) -> TrimOp {
+    if cut_after && (mx - x1).abs() <= ROLL_PX {
+        TrimOp::Roll
+    } else if (mx - x1).abs() <= EDGE_PX {
+        TrimOp::Ripple(TrimSide::Tail)
+    } else if (mx - x0).abs() <= EDGE_PX {
+        TrimOp::Ripple(TrimSide::Head)
+    } else if my < y0 + (y1 - y0) / 3.0 {
+        TrimOp::Slide
+    } else {
+        TrimOp::Slip
+    }
 }
 
 /// Draw `tl` into the remaining panel area.
@@ -179,6 +265,9 @@ pub fn draw_timeline(
     let tracks: Vec<&Track> = tl.video_tracks.iter().rev().chain(tl.audio_tracks.iter()).collect();
     let col = crate::panels::hex_color;
     let mut header_click = None;
+    let mut pick: Option<(TrimOp, ClipId)> = None;
+    let drag_delta =
+        view.gesture.map(|g| ((mouse_x(ui) - g.start_x) / view.px_per_frame).round() as i64);
     ui.with_window_draw_list(|dl| {
         let bottom = origin[1] + avail[1];
         let _clip = dl.push_clip_rect(origin, [origin[0] + avail[0], bottom], true);
@@ -250,7 +339,9 @@ pub fn draw_timeline(
             } else {
                 theme.colors.track_video
             };
-            for clip in visible_clips(track, first, last) {
+            let vis = visible_clips(track, first, last);
+            for (k, clip) in vis.iter().enumerate() {
+                let cut_after = vis.get(k + 1).is_some_and(|n| n.range.start == clip.range.end());
                 let x0 = x_of(clip.range.start).max(lane_x);
                 let x1 = (x_of(clip.range.end()) - s).min(lane_x + lane_w);
                 let selected = view.selected.contains(&clip.id);
@@ -267,14 +358,41 @@ pub fn draw_timeline(
                         &clip.name,
                     );
                 }
+                if let Some(e) = view.edit_sel.filter(|e| e.clip == clip.id) {
+                    let x = if e.side == TrimSide::Head {
+                        x_of(clip.range.start)
+                    } else {
+                        x_of(clip.range.end())
+                    };
+                    let w = if e.roll { 3.0 * s } else { 2.0 * s };
+                    dl.add_rect([x - w, y0], [x + w, y1], col(theme.colors.accent))
+                        .filled(true)
+                        .build();
+                }
+                let (xs, xe) = (x_of(clip.range.start), x_of(clip.range.end()));
                 if hovered
                     && ui.is_mouse_clicked(MouseButton::Left)
-                    && mouse[0] >= x0
-                    && mouse[0] < x1
+                    && mouse[0] >= xs - EDGE_PX
+                    && mouse[0] < xe + EDGE_PX
                     && mouse[1] >= y0
                     && mouse[1] < y1
                 {
-                    ev.clicked = Some((clip.id, io.key_ctrl()));
+                    let zone = trim_zone(mouse[0], mouse[1], xs, xe, y0, y1, cut_after);
+                    let on_edge = matches!(zone, TrimOp::Ripple(_) | TrimOp::Roll);
+                    match view.tool {
+                        Tool::Blade => {
+                            ev.blade = Some((clip.id, frame_at(mouse[0])));
+                        }
+                        Tool::Trim => {
+                            pick = Some((zone, clip.id));
+                        }
+                        Tool::Select if on_edge => pick = Some((zone, clip.id)),
+                        Tool::Select if mouse[0] >= xs && mouse[0] < xe => {
+                            ev.clicked = Some((clip.id, io.key_ctrl()));
+                            pick = Some((TrimOp::Move, clip.id));
+                        }
+                        Tool::Select => {}
+                    }
                 }
             }
         }
@@ -285,11 +403,49 @@ pub fn draw_timeline(
                 .thickness(1.5 * s)
                 .build();
         }
+        if let (Some(g), Some(d)) = (view.gesture, drag_delta)
+            && d != 0
+        {
+            let label = match g.op {
+                TrimOp::Ripple(TrimSide::Head) => "Ripple head",
+                TrimOp::Ripple(TrimSide::Tail) => "Ripple tail",
+                TrimOp::Roll => "Roll",
+                TrimOp::Slip => "Slip",
+                TrimOp::Slide => "Slide",
+                TrimOp::Move => "Move",
+            };
+            // shortcut: the trim display shows the operation and offset; the two edit frames
+            // side by side need decoded frames from the M3-10 playback path.
+            let text = format!("{label} {d:+} frames");
+            dl.add_text(
+                [lane_x + 8.0 * s, origin[1] + ruler_h + 4.0 * s],
+                col(theme.colors.accent),
+                text,
+            );
+        }
         if let Some(t) = snapped {
             let x = x_of(t);
             dl.add_line([x, origin[1] + ruler_h], [x, bottom], col(theme.colors.accent)).build();
         }
     });
+    if let Some((op, clip)) = pick {
+        view.gesture = Some(Gesture { op, clip, start_x: mouse[0] });
+        view.edit_sel = match op {
+            TrimOp::Ripple(side) => Some(EditPoint { clip, side, roll: false }),
+            TrimOp::Roll => Some(EditPoint { clip, side: TrimSide::Tail, roll: true }),
+            _ => None,
+        };
+    } else if let Some(g) = view.gesture
+        && !ui.is_mouse_down(MouseButton::Left)
+    {
+        view.gesture = None;
+        let d = drag_delta.unwrap_or(0);
+        if d != 0 {
+            // Slip drags the picture: moving right shows earlier source frames.
+            let d = if g.op == TrimOp::Slip { -d } else { d };
+            ev.trim = Some((g.op, g.clip, d));
+        }
+    }
     if let Some((is_audio, index)) = header_click {
         let patch = if is_audio { &mut view.patch_audio } else { &mut view.patch_video };
         *patch = if *patch == Some(index) { None } else { Some(index) };
@@ -307,6 +463,10 @@ pub fn draw_timeline(
     }
     view.last_draw_ms = started.elapsed().as_secs_f64() * 1000.0;
     ev
+}
+
+fn mouse_x(ui: &Ui) -> f32 {
+    ui.io().mouse_pos()[0]
 }
 
 /// `n` back-to-back one-second clips on V1 and A1 (the `--bench-timeline` fixture).
@@ -343,6 +503,17 @@ mod tests {
         assert_eq!(vis[0].range.start, 240);
         assert!(visible_clips(v1, 10_000_000, 10_000_100).is_empty());
         assert_eq!(visible_clips(v1, 250, 251).len(), 1, "partial overlap counts");
+    }
+
+    #[test]
+    fn trim_zones_follow_emad_4_3() {
+        let z = |mx, my, cut| trim_zone(mx, my, 100.0, 200.0, 0.0, 30.0, cut);
+        assert_eq!(z(101.0, 20.0, false), TrimOp::Ripple(TrimSide::Head));
+        assert_eq!(z(196.0, 20.0, false), TrimOp::Ripple(TrimSide::Tail));
+        assert_eq!(z(200.0, 20.0, true), TrimOp::Roll);
+        assert_eq!(z(196.0, 20.0, true), TrimOp::Ripple(TrimSide::Tail));
+        assert_eq!(z(150.0, 5.0, false), TrimOp::Slide);
+        assert_eq!(z(150.0, 20.0, false), TrimOp::Slip);
     }
 
     #[test]

@@ -47,7 +47,12 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-04` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-05` done).
+  - M3-05: Selection, Trim and Blade tools; ripple, roll, slip, slide, nudge and extend edit with
+    handle and lock limits (`umbra-core::trim`), dynamic trim on JKL, Shift+[ / ] ripple trim to
+    playhead; unit test per EMAD 4.3 row and VG-EDT-001 part 2 (random trims keep I-TL-1 and
+    handles). The trim viewer shows operation and offset only: the two edit frames come with the
+    M3-10 decoded-frame path.
   - M3-04: Insert, Overwrite, Replace, Place on Top, Append, Fit to Fill, Ripple Overwrite with
     three-point rules, source patching (track header click), auto-select, select all; one unit
     test per EMAD 4.2 row and the VG-EDT-001 part 1 property test (2 000 random edits keep I-TL-1,

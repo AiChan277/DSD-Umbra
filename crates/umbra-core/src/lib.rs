@@ -32,6 +32,7 @@ pub mod sequence;
 pub mod time;
 pub mod timeline;
 pub mod transport;
+pub mod trim;
 
 pub use error::{CoreError, CoreResult};
 

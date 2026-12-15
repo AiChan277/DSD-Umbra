@@ -329,6 +329,27 @@ Trims are limited by media handles (a trim never extends a clip beyond its sourc
 source is a generator or still image) and by locked tracks. The trim viewer shows the two frames of
 the edit side by side while trimming (Resolve trim display).
 
+Implementation rules (`umbra-core::trim`, M3-05):
+
+* Trim tool zones on a clip: within 6 px of an edge = ripple that side; within 2.5 px of a cut
+  between two adjacent clips = roll; top third (name bar) = slide; the rest = slip. Dragging right
+  in slip shows earlier source frames. In Selection mode an edge click selects the edit and a body
+  drag moves the clip (rejected if it would overlap).
+* Every trim acts on the clip and its linked clips and is one undo step per drag or command. A trim
+  that would overlap a clip, shorten a clip below one frame or pass the media handles changes
+  nothing and reports why.
+* Ripple head keeps the clip start and moves its first frame; everything after the clip's end on
+  the auto-selected, unlocked tracks moves by the duration change.
+* `,` / `.` nudge the selected edit by one frame (roll when the edit is a roll, else ripple), or the
+  selected clips (move, or slip / slide after `edit.slip` / `edit.slide`). U toggles roll on the
+  selected edit (or the cut nearest the playhead). Extend Edit (E) moves the selected edit to the
+  playhead. Shift+[ / Shift+] ripple-trim the clip under the playhead on the patched track so it
+  starts / ends at the playhead.
+* Dynamic trim (W): while it is on and an edit is selected, the distance played between a JKL start
+  and stop becomes one trim of that edit.
+* The trim display currently shows the operation and the frame offset; the two edit frames need the
+  decoded-frame path of M3-10 (STATUS).
+
 ### 4.4 Other editing
 
 * Blade at playhead (`edit.blade`, Ctrl+\\, matches Resolve Split Clip "Command-Backslash"

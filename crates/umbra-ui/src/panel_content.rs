@@ -48,6 +48,8 @@ pub struct PanelContentState {
     pub source_clip: Option<MediaId>,
     /// Edit page timeline view (zoom, scroll, playhead, selection), M3-03.
     pub timeline: crate::timeline_view::TimelineView,
+    /// Finished timeline gestures (trim drags, blade clicks) applied by the shell after drawing.
+    pub pending_timeline: Vec<crate::timeline_view::TimelineEvents>,
     /// Timeline (record) transport: playhead, JKL and the timeline In/Out (M3-04).
     pub record: umbra_core::transport::Transport,
     /// Synthetic timeline drawn instead of the project's (`--bench-timeline`).

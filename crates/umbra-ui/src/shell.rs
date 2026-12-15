@@ -105,6 +105,22 @@ struct CompiledPresetState {
     dock_layouts: [DockLayout; 6],
 }
 
+/// EMAD 4.3 commands handled by `run_trim_command` (M3-05).
+const TRIM_COMMANDS: &[&str] = &[
+    "edit.select_mode",
+    "edit.trim_mode",
+    "edit.blade_mode",
+    "edit.slip",
+    "edit.slide",
+    "edit.roll",
+    "edit.ripple_trim_start",
+    "edit.ripple_trim_end",
+    "edit.dynamic_trim",
+    "edit.extend_edit",
+    "edit.nudge_left",
+    "edit.nudge_right",
+];
+
 /// Runtime state of the DSD Umbra GUI shell.
 #[derive(Debug)]
 pub struct UiShellState {
@@ -928,6 +944,166 @@ impl UiShellState {
         }
     }
 
+    /// Run one EMAD 4.3 trim on `clip` and its linked clips as one undo step.
+    fn apply_trim(
+        &mut self,
+        op: crate::timeline_view::TrimOp,
+        clip: umbra_core::ids::ClipId,
+        delta: i64,
+    ) -> Result<String, String> {
+        use crate::timeline_view::TrimOp;
+        use umbra_core::trim;
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let pool = &project.media_pool;
+        let len = |c: &umbra_core::timeline::Clip| trim::pool_media_length(pool, c);
+        let label = format!("{op:?} {delta:+}");
+        let cmd = umbra_core::edit::TimelineEdit::on_active(label.clone(), project, |tl| {
+            let ids = trim::linked(tl, clip);
+            match op {
+                TrimOp::Ripple(side) => trim::ripple_trim(tl, &ids, side, delta, &len),
+                TrimOp::Roll => trim::roll(tl, &ids, delta, &len),
+                TrimOp::Slip => trim::slip(tl, &ids, delta, &len),
+                TrimOp::Slide => trim::slide(tl, &ids, delta, &len),
+                TrimOp::Move => trim::nudge(tl, &ids, delta, &len),
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+        Ok(label)
+    }
+
+    /// Blade tool click or `edit.blade`: cut `clip` and its linked clips at `frame`.
+    fn apply_blade(&mut self, clip: umbra_core::ids::ClipId, frame: i64) -> Result<String, String> {
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let cmd = umbra_core::edit::TimelineEdit::on_active("Blade", project, |tl| {
+            let ids = umbra_core::trim::linked(tl, clip);
+            umbra_core::trim::blade(tl, &ids, frame)
+        })
+        .map_err(|e| e.to_string())?;
+        self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+        Ok("Blade".to_owned())
+    }
+
+    /// The selected edit if its clip is still in the active timeline.
+    fn selected_edit(&self) -> Option<crate::timeline_view::EditPoint> {
+        let e = self.panel_content.timeline.edit_sel?;
+        let project = self.current_project.as_ref().map(|(_, p)| p)?;
+        let tl = umbra_core::edit::active_timeline(project).ok()?;
+        tl.video_tracks
+            .iter()
+            .chain(&tl.audio_tracks)
+            .any(|t| t.clips.iter().any(|c| c.id == e.clip))
+            .then_some(e)
+    }
+
+    /// The selected edit, or the cut nearest the playhead on the patched video (else audio) track.
+    fn current_edit(&self) -> Option<crate::timeline_view::EditPoint> {
+        if let Some(e) = self.selected_edit() {
+            return Some(e);
+        }
+        let view = &self.panel_content.timeline;
+        let project = self.current_project.as_ref().map(|(_, p)| p)?;
+        let tl = umbra_core::edit::active_timeline(project).ok()?;
+        let track = view
+            .patch_video
+            .and_then(|i| tl.video_tracks.get(i))
+            .or_else(|| view.patch_audio.and_then(|i| tl.audio_tracks.get(i)))?;
+        let p = self.panel_content.record.position;
+        let c = track.clips.iter().min_by_key(|c| (c.range.end() - p).abs())?;
+        Some(crate::timeline_view::EditPoint {
+            clip: c.id,
+            side: umbra_core::trim::TrimSide::Tail,
+            roll: false,
+        })
+    }
+
+    /// Clip under the playhead on the patched video (else audio) track.
+    fn clip_at_playhead(&self) -> Option<(umbra_core::ids::ClipId, umbra_core::time::FrameRange)> {
+        let view = &self.panel_content.timeline;
+        let project = self.current_project.as_ref().map(|(_, p)| p)?;
+        let tl = umbra_core::edit::active_timeline(project).ok()?;
+        let p = self.panel_content.record.position;
+        let track = view
+            .patch_video
+            .and_then(|i| tl.video_tracks.get(i))
+            .filter(|t| t.clip_at(p).is_some())
+            .or_else(|| view.patch_audio.and_then(|i| tl.audio_tracks.get(i)))?;
+        track.clip_at(p).map(|c| (c.id, c.range))
+    }
+
+    /// EMAD 4.3 tool, trim and nudge commands (M3-05).
+    fn run_trim_command(&mut self, id: &str) -> Result<String, String> {
+        use crate::timeline_view::{NudgeMode, Tool, TrimOp};
+        use umbra_core::trim::TrimSide;
+        let view = &mut self.panel_content.timeline;
+        match id {
+            "edit.select_mode" => view.tool = Tool::Select,
+            "edit.trim_mode" => view.tool = Tool::Trim,
+            "edit.blade_mode" => view.tool = Tool::Blade,
+            "edit.slip" | "edit.slide" => {
+                view.tool = Tool::Trim;
+                view.nudge_mode =
+                    if id == "edit.slip" { NudgeMode::Slip } else { NudgeMode::Slide };
+            }
+            "edit.dynamic_trim" => {
+                view.dynamic = !view.dynamic;
+                view.dynamic_from = None;
+            }
+            "edit.roll" => {
+                let mut e = self.current_edit().ok_or("no edit to select")?;
+                e.roll = !e.roll;
+                self.panel_content.timeline.edit_sel = Some(e);
+            }
+            "edit.nudge_left" | "edit.nudge_right" => {
+                let delta = if id == "edit.nudge_left" { -1 } else { 1 };
+                if let Some(e) = self.selected_edit() {
+                    let op = if e.roll { TrimOp::Roll } else { TrimOp::Ripple(e.side) };
+                    return self.apply_trim(op, e.clip, delta);
+                }
+                let view = &self.panel_content.timeline;
+                let clip = *view.selected.first().ok_or("select a clip or an edit")?;
+                let op = match view.nudge_mode {
+                    NudgeMode::Move => TrimOp::Move,
+                    NudgeMode::Slip => TrimOp::Slip,
+                    NudgeMode::Slide => TrimOp::Slide,
+                };
+                return self.apply_trim(op, clip, delta);
+            }
+            "edit.extend_edit" => {
+                let e = self.current_edit().ok_or("no edit to extend")?;
+                let project = self.current_project.as_ref().map(|(_, p)| p).ok_or("no project")?;
+                let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+                let range = tl
+                    .video_tracks
+                    .iter()
+                    .chain(&tl.audio_tracks)
+                    .flat_map(|t| &t.clips)
+                    .find(|c| c.id == e.clip)
+                    .map(|c| c.range)
+                    .ok_or("edit clip is gone")?;
+                let at = if e.side == TrimSide::Head { range.start } else { range.end() };
+                let delta = self.panel_content.record.position - at;
+                let op = if e.roll { TrimOp::Roll } else { TrimOp::Ripple(e.side) };
+                return self.apply_trim(op, e.clip, delta);
+            }
+            "edit.ripple_trim_start" | "edit.ripple_trim_end" => {
+                let (clip, range) = self.clip_at_playhead().ok_or("no clip under the playhead")?;
+                let p = self.panel_content.record.position;
+                return if id == "edit.ripple_trim_start" {
+                    self.apply_trim(TrimOp::Ripple(TrimSide::Head), clip, p - range.start)
+                } else {
+                    self.apply_trim(TrimOp::Ripple(TrimSide::Tail), clip, p - range.end())
+                };
+            }
+            _ => return Err(format!("{id} is not a trim command")),
+        }
+        Ok(id.to_owned())
+    }
+
     /// Source side of an edit: the clip loaded in the source viewer with its marks.
     fn edit_source(&self) -> Result<umbra_core::edit::EditSource, String> {
         use umbra_core::project::MediaKind;
@@ -1520,13 +1696,26 @@ impl UiShellState {
             | "edit.ripple_overwrite"
             | "edit.select_all"
             | "edit.deselect_all"
-            | "timeline.auto_select_toggle" => {
-                let result =
-                    if spec.id.starts_with("edit.") || spec.id == "timeline.auto_select_toggle" {
-                        self.run_edit_command(spec.id)
-                    } else {
-                        self.run_media_command(spec.id)
-                    };
+            | "timeline.auto_select_toggle"
+            | "edit.select_mode"
+            | "edit.trim_mode"
+            | "edit.blade_mode"
+            | "edit.slip"
+            | "edit.slide"
+            | "edit.roll"
+            | "edit.ripple_trim_start"
+            | "edit.ripple_trim_end"
+            | "edit.dynamic_trim"
+            | "edit.extend_edit"
+            | "edit.nudge_left"
+            | "edit.nudge_right" => {
+                let result = if TRIM_COMMANDS.contains(&spec.id) {
+                    self.run_trim_command(spec.id)
+                } else if spec.id.starts_with("edit.") || spec.id == "timeline.auto_select_toggle" {
+                    self.run_edit_command(spec.id)
+                } else {
+                    self.run_media_command(spec.id)
+                };
                 match result {
                     Ok(label) => {
                         // Keep the handler's message (counts, undo label) instead of the title.
@@ -1800,7 +1989,30 @@ impl UiShellState {
             rec.mark_in = tl.in_point;
             rec.mark_out = tl.out_point;
             rec.advance(f64::from(ui.io().delta_time()), tl.frame_rate.as_f64());
-            self.panel_content.timeline.playhead = rec.position;
+            let (pos, playing) = (rec.position, rec.speed != 0.0);
+            let view = &mut self.panel_content.timeline;
+            view.playhead = pos;
+            // Dynamic trim: the playback distance becomes one trim of the selected edit.
+            if view.dynamic
+                && let Some(e) = view.edit_sel
+            {
+                if playing && view.dynamic_from.is_none() {
+                    view.dynamic_from = Some(pos);
+                } else if !playing && let Some(from) = view.dynamic_from.take() {
+                    let op = if e.roll {
+                        crate::timeline_view::TrimOp::Roll
+                    } else {
+                        crate::timeline_view::TrimOp::Ripple(e.side)
+                    };
+                    if pos != from {
+                        let status = self.apply_trim(op, e.clip, pos - from);
+                        self.last_command_status = Some(match status {
+                            Ok(l) => (l, false),
+                            Err(m) => (m, true),
+                        });
+                    }
+                }
+            }
         }
 
         // 5. Submit all visible docked, torn-off, and floating panels.
@@ -1809,6 +2021,17 @@ impl UiShellState {
         // Panel toolbar clicks (M3-00d) go through the dispatcher like menus and shortcuts.
         if let Some(cmd) = self.panel_content.pending_command.take() {
             let _ = self.dispatch_command(&cmd);
+        }
+        for ev in std::mem::take(&mut self.panel_content.pending_timeline) {
+            let status = match (ev.trim, ev.blade) {
+                (Some((op, clip, delta)), _) => self.apply_trim(op, clip, delta),
+                (None, Some((clip, frame))) => self.apply_blade(clip, frame),
+                (None, None) => continue,
+            };
+            self.last_command_status = Some(match status {
+                Ok(label) => (label, false),
+                Err(e) => (e, true),
+            });
         }
         for action in std::mem::take(&mut self.panel_content.pending_pool) {
             let status = self.apply_pool_action(action);
@@ -3966,6 +4189,21 @@ mod tests {
                             p.timelines[0].video_tracks[0].clips[0].name = "target".into();
                         }
                     }
+                    // Fit to Fill replaced the clip the roll selection pointed at.
+                    if spec.id == "edit.nudge_left"
+                        && let Some(c) =
+                            timeline(&shell).and_then(|t| t.video_tracks[0].clips.last().cloned())
+                    {
+                        shell.panel_content.timeline.edit_sel =
+                            Some(crate::timeline_view::EditPoint {
+                                clip: c.id,
+                                side: umbra_core::trim::TrimSide::Tail,
+                                roll: false,
+                            });
+                    }
+                    if spec.id == "edit.ripple_trim_start" {
+                        shell.panel_content.record.position = 5;
+                    }
                     // timeline.new_timeline ran in between; select in the edited timeline.
                     if spec.id == "edit.select_all"
                         && let Some((_, p)) = shell.current_project.as_mut()
@@ -4042,6 +4280,32 @@ mod tests {
                         | "edit.ripple_overwrite"
                         | "timeline.auto_select_toggle" => timeline(&shell) != tl_before,
                         "edit.select_all" => !shell.panel_content.timeline.selected.is_empty(),
+                        "edit.select_mode" => {
+                            shell.panel_content.timeline.tool == crate::timeline_view::Tool::Select
+                        }
+                        "edit.trim_mode" => {
+                            shell.panel_content.timeline.tool == crate::timeline_view::Tool::Trim
+                        }
+                        "edit.blade_mode" => {
+                            shell.panel_content.timeline.tool == crate::timeline_view::Tool::Blade
+                        }
+                        "edit.slip" => {
+                            shell.panel_content.timeline.nudge_mode
+                                == crate::timeline_view::NudgeMode::Slip
+                        }
+                        "edit.slide" => {
+                            shell.panel_content.timeline.nudge_mode
+                                == crate::timeline_view::NudgeMode::Slide
+                        }
+                        "edit.roll" => {
+                            shell.panel_content.timeline.edit_sel.is_some_and(|e| e.roll)
+                        }
+                        "edit.dynamic_trim" => shell.panel_content.timeline.dynamic,
+                        "edit.ripple_trim_start"
+                        | "edit.ripple_trim_end"
+                        | "edit.extend_edit"
+                        | "edit.nudge_left"
+                        | "edit.nudge_right" => timeline(&shell) != tl_before,
                         "edit.deselect_all" => shell.panel_content.timeline.selected.is_empty(),
                         "edit.snapping_toggle" => !shell.panel_content.timeline.snapping,
                         "timeline.zoom_in" => shell.panel_content.timeline.px_per_frame > 4.0,

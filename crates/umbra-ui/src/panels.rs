@@ -269,6 +269,9 @@ pub(crate) fn render_panel_body(
             &mut content.pending_command,
         );
         let ev = crate::timeline_view::draw_timeline(ui, theme, metrics, &mut content.timeline, tl);
+        if ev.trim.is_some() || ev.blade.is_some() {
+            content.pending_timeline.push(ev.clone());
+        }
         if let Some(f) = ev.seek {
             // The timeline playhead may sit past the last clip (Resolve), so no clamping here.
             content.record.position = f;
