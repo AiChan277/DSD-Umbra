@@ -107,3 +107,8 @@ name = "davinci"
 "mark.next_marker" = ["Shift+Down"]
 "mark.clear_in" = ["Alt+I"]
 "mark.clear_out" = ["Alt+O"]
+
+# M3-03 timeline zoom (EMAD 4.8, PAR with M3-PAR)
+"timeline.zoom_in" = ["Ctrl+="]
+"timeline.zoom_out" = ["Ctrl+-"]
+"timeline.zoom_fit" = ["Shift+Z"]

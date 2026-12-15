@@ -170,6 +170,10 @@ pub const MENU_BAR: &[MenuDef] = &[
         title: "View",
         entries: &[
             C("view.safe_area"),
+            S,
+            C("timeline.zoom_in"),
+            C("timeline.zoom_out"),
+            C("timeline.zoom_fit"),
             C("view.cinema_mode"),
             C("view.scopes"),
             S,

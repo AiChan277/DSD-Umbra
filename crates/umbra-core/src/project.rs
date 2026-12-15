@@ -212,6 +212,19 @@ impl ProjectSettings {
 }
 
 /// `HH:MM:SS:FF` or drop-frame `HH:MM:SS;FF`, hours < 24, minutes and seconds < 60.
+/// Frame number of an `HH:MM:SS:FF` timecode at the nominal integer rate of `rate`.
+/// shortcut: drop-frame (`;`) timecodes are counted non-drop; exact drop-frame parsing comes with
+/// the 29.97 interchange work of M3-14.
+#[must_use]
+pub fn parse_smpte_frames(tc: &str, rate: crate::time::Rational) -> Option<i64> {
+    if !is_smpte_timecode(tc) {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| tc.get(r).and_then(|v| v.parse::<i64>().ok());
+    let fps = (rate.num + rate.den - 1) / rate.den.max(1);
+    Some(((n(0..2)? * 60 + n(3..5)?) * 60 + n(6..8)?) * fps + n(9..11)?)
+}
+
 fn is_smpte_timecode(tc: &str) -> bool {
     let b = tc.as_bytes();
     if b.len() != 11 || b[2] != b':' || b[5] != b':' || !(b[8] == b':' || b[8] == b';') {

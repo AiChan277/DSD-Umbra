@@ -117,6 +117,9 @@ struct Cli {
     /// Optional window dimensions `WIDTHxHEIGHT` (physical pixels when `--offscreen` or given explicitly).
     #[arg(long, value_name = "WxH")]
     window_size: Option<String>,
+    /// Draw a 10 000-clip timeline during `--gui-smoke` and check the 2 ms CPU budget (M3-03).
+    #[arg(long)]
+    bench_timeline: bool,
     /// Save PNG captures of each visited page during `--gui-smoke` (layout PAR).
     #[arg(long, value_name = "DIR")]
     screenshot_dir: Option<PathBuf>,
@@ -322,6 +325,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         smoke: cli.gui_smoke,
         offscreen: cli.offscreen,
         screenshot_dir: cli.screenshot_dir,
+        bench_timeline: cli.bench_timeline,
         window_size,
         physical_size,
         lose_device_after: cli.debug_lose_device_after,
@@ -362,6 +366,18 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             report.idle_max_ms,
             target_str
         );
+        if let Some(ms) = report.timeline_bench_max_ms {
+            println!(
+                "timeline-bench: clips={} max_ms={ms:.3} target_ms={:.1}",
+                gui::BENCH_TIMELINE_CLIPS,
+                gui::BENCH_TIMELINE_TARGET_MS
+            );
+            anyhow::ensure!(
+                ms <= gui::BENCH_TIMELINE_TARGET_MS,
+                "timeline draw {ms:.3} ms exceeds {:.1} ms",
+                gui::BENCH_TIMELINE_TARGET_MS
+            );
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

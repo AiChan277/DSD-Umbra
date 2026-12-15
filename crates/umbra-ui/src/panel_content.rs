@@ -46,6 +46,10 @@ pub struct PanelContentState {
     pub source: umbra_core::transport::Transport,
     /// Clip loaded in the source viewer.
     pub source_clip: Option<MediaId>,
+    /// Edit page timeline view (zoom, scroll, playhead, selection), M3-03.
+    pub timeline: crate::timeline_view::TimelineView,
+    /// Synthetic timeline drawn instead of the project's (`--bench-timeline`).
+    pub bench_timeline: Option<umbra_core::timeline::Timeline>,
     /// Metadata panel text fields being edited: (clip, key, text).
     metadata_edit: Option<(MediaId, String, String)>,
     volumes: Option<Vec<PathBuf>>,
@@ -278,6 +282,11 @@ fn display_name(p: &Path) -> String {
 
 /// Draw the toolbar row of `panel`; a click goes to `state.pending_command`.
 pub fn draw_toolbar(ui: &Ui, panel: Panel, theme: &Theme, state: &mut PanelContentState) {
+    draw_toolbar_cmds(ui, panel, theme, &mut state.pending_command);
+}
+
+/// Toolbar row writing the clicked command into `pending`.
+pub fn draw_toolbar_cmds(ui: &Ui, panel: Panel, theme: &Theme, pending: &mut Option<String>) {
     let cmds = toolbar_commands(panel);
     for (i, id) in cmds.iter().enumerate() {
         let Some(spec) = command_spec(id) else {
@@ -290,7 +299,7 @@ pub fn draw_toolbar(ui: &Ui, panel: Panel, theme: &Theme, state: &mut PanelConte
         let _disabled = (!enabled).then(|| ui.begin_disabled());
         let _c = ui.push_style_color(StyleColor::Button, theme.colors.tile.to_rgba_f32());
         if ui.small_button(format!("{}##tb_{id}", spec.title)) {
-            state.pending_command = Some(spec.id.to_owned());
+            *pending = Some(spec.id.to_owned());
         }
         if ui.is_item_hovered_with_flags(ItemHoveredFlags::ALLOW_WHEN_DISABLED) {
             match spec.availability {

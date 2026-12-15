@@ -19,6 +19,7 @@
 pub mod cache;
 pub mod color_graph;
 pub mod command;
+pub mod edit;
 pub mod error;
 pub mod ids;
 pub mod io;

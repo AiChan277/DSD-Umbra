@@ -96,10 +96,11 @@ pub(crate) fn render_panel_body(
     deliver_probe: &DeliverAdapterProbeSnapshot,
     deliver_settings: &mut DeliverRenderSettings,
     content: &mut crate::panel_content::PanelContentState,
-    pool: Option<&umbra_core::project::MediaPool>,
+    project: Option<&umbra_core::project::Project>,
 ) -> PanelObservation {
     let page = ctx.page;
     let panel = ctx.panel;
+    let pool = project.map(|p| &p.media_pool);
     let is_torn_off = ctx.is_torn_off;
     let theme = ctx.theme;
     let metrics = ctx.metrics;
@@ -255,6 +256,19 @@ pub(crate) fn render_panel_body(
         crate::panel_content::draw_media_pool(ui, theme, metrics, content, pool);
     } else if panel == Panel::Metadata {
         crate::panel_content::draw_metadata(ui, theme, metrics, content, pool);
+    } else if panel == Panel::Timeline
+        && let Some(tl) = content
+            .bench_timeline
+            .as_ref()
+            .or_else(|| project.and_then(|p| umbra_core::edit::active_timeline(p).ok()))
+    {
+        crate::panel_content::draw_toolbar_cmds(
+            ui,
+            Panel::Timeline,
+            theme,
+            &mut content.pending_command,
+        );
+        let _ = crate::timeline_view::draw_timeline(ui, theme, metrics, &mut content.timeline, tl);
     } else {
         if is_torn_off || in_separate_os_window {
             let _text_col =

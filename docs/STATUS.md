@@ -47,7 +47,13 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-02` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-03` done).
+  - M3-03: Edit page timeline widget (`umbra-ui::timeline_view`): headers, ruler, Ctrl+wheel and
+    key zoom, virtualised clips, playhead, In/Out overlay, snapping indicator, selection;
+    `timeline.new_timeline`, `timeline.settings`, `edit.snapping_toggle` and the zoom commands are
+    active. `--bench-timeline`: 10 000 clips draw in 0.03 ms CPU per frame (debug build, RTX 5060).
+    Clip thumbnails and audio waveforms on clips are not drawn yet: they need decoded frames and
+    peak files from the M3-10 playback path.
   - M3-02: `umbra-core::transport` JKL state machine (EMAD 3.4) drives the source viewer: shuttle
     1x to 32x both ways, K+J/K+L step, K-hold slow play, Space, frame step, edit-point jumps, In/Out,
     markers and marker navigation; the viewer header shows clip, source timecode, speed and marks.

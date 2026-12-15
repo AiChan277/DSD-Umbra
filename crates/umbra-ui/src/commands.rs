@@ -245,12 +245,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         "Timeline",
         until("M3-06", "Linked selection toggle wired in M3-06"),
     ),
-    spec(
-        "edit.snapping_toggle",
-        "Toggle snapping",
-        "Timeline",
-        until("M3-06", "Timeline snapping toggle wired in M3-06"),
-    ),
+    spec("edit.snapping_toggle", "Toggle snapping", "Timeline", ACTIVE),
     spec(
         "edit.add_transition",
         "Add standard transition",
@@ -426,12 +421,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         until("M7-15", "Deliver execution wired in M7-15"),
     ),
     spec("media.new_bin", "New Bin", "File", ACTIVE),
-    spec(
-        "timeline.new_timeline",
-        "New Timeline",
-        "File",
-        until("M3-03", "Timeline creation with the timeline widget in M3-03"),
-    ),
+    spec("timeline.new_timeline", "New Timeline", "File", ACTIVE),
     spec(
         "app.import_timeline",
         "Import Timeline",
@@ -503,12 +493,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         "Timeline",
         until("M3-04", "Auto-select controls in M3-04"),
     ),
-    spec(
-        "timeline.settings",
-        "Timeline Settings",
-        "Timeline",
-        until("M3-03", "Per-timeline settings with the timeline widget in M3-03"),
-    ),
+    spec("timeline.settings", "Timeline Settings", "Timeline", ACTIVE),
     spec(
         "clip.enable_toggle",
         "Enable Clip",
@@ -554,6 +539,9 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         until("M7-11", "Audio page processing in M7-11"),
     ),
     spec("view.safe_area", "Safe Area", "View", ACTIVE),
+    spec("timeline.zoom_in", "Zoom In", "View", ACTIVE),
+    spec("timeline.zoom_out", "Zoom Out", "View", ACTIVE),
+    spec("timeline.zoom_fit", "Zoom to Fit", "View", ACTIVE),
     spec("help.memory", "Memory", "Help", ACTIVE),
     spec("help.about", "About DSD Umbra", "Help", ACTIVE),
     spec(
@@ -690,6 +678,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("audio.mixer", "Mixer"),
     ("audio.normalize_levels", "Normalize Audio Levels"),
     ("view.safe_area", "Safe Area"),
+    ("timeline.zoom_in", "Zoom In"),
+    ("timeline.zoom_out", "Zoom Out"),
+    ("timeline.zoom_fit", "Zoom to Fit"),
     ("help.memory", "Memory"),
     ("help.about", "About DSD Umbra"),
     ("script.console", "Toggle script console"),

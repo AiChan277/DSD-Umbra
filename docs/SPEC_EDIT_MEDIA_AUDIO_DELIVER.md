@@ -400,6 +400,17 @@ Track headers (name, lock, enable, auto-select, mute/solo, height), timecode rul
 waveforms), playhead in the `playhead` colour token, In/Out range overlay, snapping indicators,
 linked clip indicators, retime and composite badges.
 
+Widget rules (`umbra-ui::timeline_view`, M3-03): video tracks are listed top-down from the highest,
+audio tracks below; each track draws only the clips overlapping the visible frame range (binary
+search in the sorted clip list), so a frame costs the same for 100 or 10 000 clips (budget 2 ms CPU,
+checked by `--gui-smoke --bench-timeline`). Ctrl+wheel zooms around the pointer, the wheel scrolls;
+`timeline.zoom_in` / `zoom_out` step by x1.25, `timeline.zoom_fit` shows the whole timeline. Ruler
+ticks use the smallest of 1 frame, 1 s, 5 s, 10 s, 30 s, 1, 5, 10, 30 min, 1 h that keeps 80 px
+between labels. Clicking or dragging in the ruler moves the playhead; with snapping on, it snaps to
+clip edges and In/Out within 8 px and draws the snap line. New timelines (`timeline.new_timeline`)
+use the project frame rate and the project's timeline start timecode and start with V1 and A1;
+Timeline Settings edits the name and start timecode (one undo step).
+
 ---
 
 ## 5. Audio page

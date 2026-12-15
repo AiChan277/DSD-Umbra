@@ -195,6 +195,8 @@ pub struct UiShellState {
     panel_content: crate::panel_content::PanelContentState,
     /// Undo history of the open project (M3-01 pool edits; gesture grouping is M3-11).
     project_undo: umbra_core::command::UndoStack,
+    /// Timeline Settings dialog draft: (name, start timecode), M3-03.
+    timeline_settings: Option<(String, String)>,
     /// Media probe for imports (FFmpeg in the app); `None` reports imports as unsupported.
     media_probe: Option<MediaProbe>,
 }
@@ -277,6 +279,7 @@ impl UiShellState {
             panel_content: crate::panel_content::PanelContentState::default(),
             project_undo: umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT),
             media_probe: None,
+            timeline_settings: None,
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
             preferences_open: false,
@@ -893,6 +896,17 @@ impl UiShellState {
             "mark.prev_marker" => {
                 t.goto_marker(false);
             }
+            "edit.snapping_toggle" => {
+                self.panel_content.timeline.snapping = !self.panel_content.timeline.snapping;
+            }
+            "timeline.zoom_in" | "timeline.zoom_out" | "timeline.zoom_fit" => {
+                let duration = self
+                    .current_project
+                    .as_ref()
+                    .and_then(|(_, p)| umbra_core::edit::active_timeline(p).ok())
+                    .map_or(0, umbra_core::timeline::Timeline::duration);
+                self.panel_content.timeline.zoom(id, duration);
+            }
             "mark.next_marker" => {
                 t.goto_marker(true);
             }
@@ -942,6 +956,23 @@ impl UiShellState {
                         report.still_offline.len()
                     )
                 })
+            }
+            "timeline.new_timeline" => {
+                let Some((_, project)) = self.current_project.as_mut() else {
+                    return Err("no project is open".to_owned());
+                };
+                let cmd = umbra_core::edit::NewTimeline::new(project);
+                let label = umbra_core::command::Command::label(&cmd);
+                self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+                Ok(label)
+            }
+            "timeline.settings" => {
+                let project =
+                    self.current_project.as_ref().map(|(_, p)| p).ok_or("no project is open")?;
+                let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+                let tc = umbra_core::time::timecode(tl.start_timecode_frame, tl.frame_rate);
+                self.timeline_settings = Some((tl.name.clone(), tc));
+                Ok("Timeline Settings".to_owned())
             }
             "app.undo" | "app.redo" => {
                 let Some((_, project)) = self.current_project.as_mut() else {
@@ -1366,11 +1397,21 @@ impl UiShellState {
                 self.project_manager_open = self.project_library.is_some();
                 self.project_manager.open_new_project_dialog();
             }
-            id if id.starts_with("transport.") || id.starts_with("mark.") => {
+            id if id.starts_with("transport.")
+                || id.starts_with("mark.")
+                || id == "edit.snapping_toggle"
+                || id.starts_with("timeline.zoom_") =>
+            {
                 self.run_transport_command(id);
             }
-            "app.import_media" | "media.new_bin" | "clip.color" | "media.relink" | "app.undo"
-            | "app.redo" => {
+            "app.import_media"
+            | "media.new_bin"
+            | "clip.color"
+            | "media.relink"
+            | "app.undo"
+            | "app.redo"
+            | "timeline.new_timeline"
+            | "timeline.settings" => {
                 let result = self.run_media_command(spec.id);
                 match result {
                     Ok(label) => {
@@ -1652,6 +1693,9 @@ impl UiShellState {
         }
 
         // 6. Command Palette, Keyboard Customization, Preferences, Save Workspace, and About dialogs.
+        if self.timeline_settings.is_some() {
+            self.draw_timeline_settings(ui, &metrics);
+        }
         if self.command_palette_open {
             self.draw_command_palette(ui, &metrics);
         }
@@ -1676,6 +1720,56 @@ impl UiShellState {
         if self.project_settings_open {
             self.draw_project_settings_dialog(ui, &metrics);
         }
+    }
+
+    fn draw_timeline_settings(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let mut open = true;
+        let mut save = false;
+        let mut cancel = false;
+        if let Some((name, tc)) = self.timeline_settings.as_mut() {
+            ui.window("Timeline Settings###umbra_timeline_settings")
+                .size([420.0 * metrics.dpi_scale, 160.0 * metrics.dpi_scale], Condition::Appearing)
+                .opened(&mut open)
+                .flags(WindowFlags::NO_DOCKING | WindowFlags::NO_COLLAPSE)
+                .build(|| {
+                    ui.input_text("Name", name).build();
+                    ui.input_text("Start timecode", tc).build();
+                    save = ui.button("Save");
+                    ui.same_line();
+                    cancel = ui.button("Cancel");
+                });
+        }
+        if save && let Err(e) = self.save_timeline_settings() {
+            self.last_command_status = Some((e, true));
+            return;
+        }
+        if save || cancel || !open {
+            self.timeline_settings = None;
+        }
+    }
+
+    /// Apply the Timeline Settings draft as one undo step.
+    fn save_timeline_settings(&mut self) -> Result<(), String> {
+        let Some((name, tc)) = self.timeline_settings.clone() else {
+            return Ok(());
+        };
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let rate =
+            umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?.frame_rate;
+        let start = umbra_core::project::parse_smpte_frames(&tc, rate)
+            .ok_or_else(|| format!("{tc} is not an HH:MM:SS:FF timecode"))?;
+        if name.trim().is_empty() {
+            return Err("timeline name is empty".to_owned());
+        }
+        let edit = umbra_core::edit::TimelineEdit::on_active("Timeline settings", project, |t| {
+            t.name = name.trim().to_owned();
+            t.start_timecode_frame = start;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+        self.project_undo.execute(project, Box::new(edit)).map_err(|e| e.to_string())
     }
 
     fn draw_project_settings_dialog(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
@@ -2310,7 +2404,7 @@ impl UiShellState {
                     &self.deliver_probe,
                     &mut self.deliver_settings,
                     &mut self.panel_content,
-                    self.current_project.as_ref().map(|(_, p)| &p.media_pool),
+                    self.current_project.as_ref().map(|(_, p)| p),
                 )
             });
             if let Some(obs) = obs {
@@ -2377,7 +2471,7 @@ impl UiShellState {
                     &self.deliver_probe,
                     &mut self.deliver_settings,
                     &mut self.panel_content,
-                    self.current_project.as_ref().map(|(_, p)| &p.media_pool),
+                    self.current_project.as_ref().map(|(_, p)| p),
                 )
             });
             if let Some(obs) = obs {
@@ -3777,6 +3871,14 @@ mod tests {
                         "view.safe_area" => shell.viewer.safe_area,
                         "help.memory" => shell.memory_open,
                         "app.undo" => status_starts(&shell, "Undo"),
+                        "timeline.new_timeline" => shell
+                            .current_project()
+                            .is_some_and(|p| umbra_core::edit::active_timeline(p).is_ok()),
+                        "timeline.settings" => shell.timeline_settings.is_some(),
+                        "edit.snapping_toggle" => !shell.panel_content.timeline.snapping,
+                        "timeline.zoom_in" => shell.panel_content.timeline.px_per_frame > 4.0,
+                        "timeline.zoom_out" => shell.panel_content.timeline.px_per_frame < 5.0,
+                        "timeline.zoom_fit" => shell.panel_content.timeline.scroll == 0.0,
                         "transport.play_forward" => shell.panel_content.source.speed > 0.0,
                         "transport.play_reverse" => shell.panel_content.source.speed < 0.0,
                         "transport.stop" => {

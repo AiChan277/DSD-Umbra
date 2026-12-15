@@ -37,6 +37,11 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
+/// Clip count of the `--bench-timeline` fixture (M3-03 Accept).
+pub const BENCH_TIMELINE_CLIPS: usize = 10_000;
+/// CPU budget of one timeline draw (M3-03 Accept).
+pub const BENCH_TIMELINE_TARGET_MS: f64 = 2.0;
+
 /// Options launching the Umbra GUI (interactive or `--gui-smoke`).
 #[derive(Debug, Clone)]
 pub struct GuiOptions {
@@ -53,6 +58,8 @@ pub struct GuiOptions {
     pub window_size: [u32; 2],
     pub physical_size: bool,
     pub lose_device_after: Option<u32>,
+    /// Draw a 10 000-clip timeline on the Edit page during `--gui-smoke` (M3-03).
+    pub bench_timeline: bool,
 }
 
 impl Default for GuiOptions {
@@ -71,6 +78,7 @@ impl Default for GuiOptions {
             window_size: [1280, 720],
             physical_size: false,
             lose_device_after: None,
+            bench_timeline: false,
         }
     }
 }
@@ -97,6 +105,8 @@ pub struct GuiSmokeReport {
     pub idle_p95_ms: f64,
     pub idle_max_ms: f64,
     pub idle_target_ms: Option<f64>,
+    /// Slowest timeline draw on the Edit page with `--bench-timeline`, in CPU milliseconds.
+    pub timeline_bench_max_ms: Option<f64>,
 }
 
 /// Idle UI frame-time p95 budget in milliseconds (`ARCHITECTURE.md` §6.1.1, §12).
@@ -174,6 +184,7 @@ struct SmokeDriver {
     screenshot_dir: Option<PathBuf>,
     report: Option<GuiSmokeReport>,
     failure: Option<String>,
+    timeline_ms: Vec<f64>,
 }
 
 impl SmokeDriver {
@@ -200,6 +211,7 @@ impl SmokeDriver {
             screenshot_dir,
             report: None,
             failure: None,
+            timeline_ms: Vec::new(),
         }
     }
 
@@ -293,6 +305,10 @@ impl SmokeDriver {
                 *f += 1;
             }
             SmokePhase::WalkPages(idx, f) => {
+                // The first Edit frame builds the dock layout; later frames are steady state.
+                if Page::ALL[*idx] == Page::Edit && *f >= 1 {
+                    self.timeline_ms.push(shell.panel_content_mut().timeline.last_draw_ms);
+                }
                 *f += 1;
                 if *f >= 4 {
                     if *idx + 1 < Page::ALL.len() {
@@ -555,6 +571,10 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
     };
     shell.configure_keymaps(Some(&assets_dir.join("keymaps")), preset_override, overlay_path)?;
     shell.set_page(options.initial_page);
+    if options.bench_timeline {
+        shell.panel_content_mut().bench_timeline =
+            Some(umbra_ui::timeline_view::bench_timeline(BENCH_TIMELINE_CLIPS));
+    }
     // Preferences (`EMAD 2.6`) and the Project Manager at boot (`EMAD 2.5`). `--gui-smoke`
     // never touches the user's preferences or library.
     if !options.smoke {
@@ -1414,6 +1434,10 @@ impl GuiRunner {
                             idle_p95_ms: p95,
                             idle_max_ms: max_ms,
                             idle_target_ms: target_ms,
+                            timeline_bench_max_ms: self
+                                .options
+                                .bench_timeline
+                                .then(|| driver.timeline_ms.iter().copied().fold(0.0, f64::max)),
                         });
                     }
                 }
