@@ -476,8 +476,10 @@ Rules:
   the 8-bit tolerance).
 * Luma Matte: the layer's luminance becomes the alpha of the result of the layers below
   (track matte); Alpha Matte: the layer's alpha is used.
-* The CPU twin in `crates/umbra-app/src/render_ref.rs` implements the same formulas (M3-09; until then
-  it returns `Unsupported` for any mode other than Normal, listed in `docs/STATUS.md`).
+* The CPU twin `crates/umbra-app/src/blend.rs` implements the same formulas in the same f32
+  operation order; VG-EDT-002 compares it with the shader on 1 000 random premultiplied pairs per
+  mode (values up to 1.5) at 1e-5, relative for results above 1 (f32 spacing grows with the value,
+  Divide reaches large results). A transition's combined layer composites Normal.
 
 ### 4.7 Effects
 

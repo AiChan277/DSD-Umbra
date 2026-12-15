@@ -47,7 +47,10 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-08` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-09` done).
+  - M3-09: all 29 composite modes on GPU and in the CPU twin (`umbra-app::blend`) with the excess
+    pass-through rule; VG-EDT-002 passes (29 x 1 000 random pairs, 1e-5). Resolve comparison of
+    the modes on 0..1 inputs is part of M3-PAR.
   - M3-08: transitions (Cross Dissolve, Dip to Colour, Wipe, Push, Slide, Iris) on CPU and GPU,
     Ctrl+T standard transition with handle check, timeline band; golden `transitions` (18 frames,
     progress 0, 0.5, 1 of each, GPU vs CPU max 1); equal-power audio crossfade gains (-3 dB at
@@ -144,12 +147,11 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 
 | Symbol / Subsystem | File | Current Behaviour | Owning Task |
 |---|---|---|---|
-| Headless `--render-test` unsupported path | `crates/umbra-app/src/main.rs` | exits `3` (`EXIT_UNSUPPORTED`) when `render_ref` / `render_gpu` reports an unimplemented clip/colour feature or compiled-out native backend | M3-09 |
+| Headless `--render-test` unsupported path | `crates/umbra-app/src/main.rs` | exits `3` (`EXIT_UNSUPPORTED`) when `render_ref` / `render_gpu` reports an unimplemented clip/colour feature or compiled-out native backend (behaviour, not a stub) | n/a |
 | CPU reference: text generator | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("text generator (M3-12)")`, exit `3` | M3-12 |
 | CPU reference: output spaces other than Rec.709 Gamma 2.4 and sRGB | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("output space ... (M4-02)")` | M4-02 |
 | CPU reference: ACEScct colour science | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("ACEScct project (M4-02)")` | M4-02 |
-| CPU reference: composite modes other than Normal | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("composite mode ... (M3-09)")` | M3-09 |
-| CPU reference: compound, Stage, adjustment sources | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("non-generator/non-media clip source (M3-07/M6-09)")` (video media returns `Unsupported` only when `UMBRA_WITH_FFMPEG=OFF`; `M2-09` done for generators, video, image sequences, and stills) | M3-07, M6-09 |
+| CPU and GPU render: Stage clips, effects and grades on adjustment clips, custom WGSL transitions | `crates/umbra-app/src/render_ref.rs`, `render_gpu.rs`, `transitions.rs` | `RenderError::Unsupported(...)`, exit `3` (compound and adjustment clips render since M3-07, transitions since M3-08; video media returns `Unsupported` only when `UMBRA_WITH_FFMPEG=OFF`) | M5-01, M6-09 |
 | `umbra::media::probe` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/media_io.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds enable FFmpeg 9.1 (`M2-01` done) | M2-01 |
 | `umbra::media::VideoReader` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/video_reader.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds decode cleanly (`M2-02` done) | M2-02 |
 | `umbra::media::AudioReader` (CI fallback without `UMBRA_WITH_FFMPEG`) | `cpp/media_io/src/audio_reader.cpp` | `Status::Unsupported` when compiled without FFmpeg (`UMBRA_WITH_FFMPEG=OFF` / `UMBRA_FORCE_NO_NATIVE=1`); `windows-full` and local `vcpkg_installed/` builds decode planar `f32` (`M2-05` done) | M2-05 |

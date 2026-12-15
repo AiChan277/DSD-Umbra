@@ -11,6 +11,7 @@
 //! Exit codes (stable, used by `tools/ci.ps1` and the agent gates):
 //! `0` success · `1` error · `2` usage error · `3` feature not available yet (see docs/STATUS.md).
 
+mod blend;
 mod gui;
 mod hardware;
 mod layers;

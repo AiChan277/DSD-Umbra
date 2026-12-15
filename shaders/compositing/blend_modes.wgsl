@@ -105,6 +105,15 @@ fn blend(m: i32, b: vec3f, s: vec3f) -> vec3f {
     }
 }
 
+// Modes defined on 0..1 (Screen, Overlay, Soft Light, Vivid, Pin, Hard Mix, Dodge, Burn,
+// Exclusion) see clamped inputs and pass the base's excess above 1 through (EMAD 4.6).
+fn blend_ex(m: i32, b: vec3f, s: vec3f) -> vec3f {
+    let clamped = m == 5 || m == 6 || m == 7 || m == 9 || m == 11 || m == 12 || m == 17 || m == 18 || m == 21;
+    if (!clamped) { return blend(m, b, s); }
+    return blend(m, clamp(b, vec3f(0.0), vec3f(1.0)), clamp(s, vec3f(0.0), vec3f(1.0)))
+        + max(b - vec3f(1.0), vec3f(0.0));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     if (!in_bounds(id)) { return; }
@@ -126,7 +135,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let b = bg.rgb / max(bg.a, 1e-6);
     let s = fg.rgb / max(fg.a, 1e-6);
     // W3C compositing: mixed = (1 - ab) * s + ab * B(b, s); result = over.
-    let mixed = (1.0 - bg.a) * s + bg.a * blend(mode, b, s);
+    let mixed = (1.0 - bg.a) * s + bg.a * blend_ex(mode, b, s);
     let rgb = fa * mixed + (1.0 - fa) * bg.rgb;
     let a = fa + bg.a * (1.0 - fa);
     textureStore(dst_img, p, vec4f(rgb, a));

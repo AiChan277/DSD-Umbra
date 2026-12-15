@@ -14,9 +14,10 @@ use umbra_app::media_source::{
     MediaLoadError, load_clip_media_frame, loaded_frame_to_cpu_working_rgba32f,
 };
 use umbra_color::gamut::{self, DMat3, DVec3};
+use umbra_color::luma::BT709;
 use umbra_color::transfer::{bt1886, srgb};
 use umbra_core::project::{ColorScience, OutputSpace, Project};
-use umbra_core::timeline::{Clip, ClipSource, CompositeMode, Generator, Speed};
+use umbra_core::timeline::{Clip, ClipSource, Generator, Speed};
 use umbra_core::transition::{Layer, video_layers_at};
 
 #[derive(Debug)]
@@ -161,12 +162,6 @@ fn validate_stack(
 
 fn validate_clip(project: &Project, c: &Clip, frame: i64, depth: usize) -> Result<(), RenderError> {
     {
-        if c.composite != CompositeMode::Normal {
-            return Err(RenderError::Unsupported(format!(
-                "composite mode {:?} (M3-09)",
-                c.composite
-            )));
-        }
         match &c.source {
             ClipSource::Generator(Generator::Solid { .. } | Generator::Gradient { .. }) => {}
             ClipSource::Media(_) => {
@@ -195,21 +190,6 @@ fn validate_clip(project: &Project, c: &Clip, frame: i64, depth: usize) -> Resul
         }
     }
     Ok(())
-}
-
-/// Normal composite of premultiplied `src` at `opacity` over premultiplied `dst`, in the same
-/// operation order as `blend_modes.wgsl` (un-premultiply, mix, re-premultiply via "over").
-fn over(dst: [f32; 4], src: [f32; 4], opacity: f32) -> [f32; 4] {
-    let fa = src[3] * opacity.clamp(0.0, 1.0);
-    let ba = dst[3];
-    let mut out = [0.0_f32; 4];
-    for k in 0..3 {
-        let s = src[k] / src[3].max(1e-6);
-        let mixed = (1.0 - ba) * s + ba * s;
-        out[k] = fa * mixed + (1.0 - fa) * dst[k];
-    }
-    out[3] = fa + ba * (1.0 - fa);
-    out
 }
 
 fn sample_generator(g: &Generator, u: f32, v: f32) -> Result<[f32; 4], RenderError> {
@@ -264,8 +244,12 @@ fn render_stack(
 ) -> Result<Vec<[f32; 4]>, RenderError> {
     let mut acc = vec![background; (w * h) as usize];
     for layer in stack {
-        let (pixels, opacity) = match *layer {
-            Layer::Clip(c) => (clip_layer(project, c, frame, base_dir, (w, h), &acc)?, c.opacity),
+        let (pixels, opacity, mode) = match *layer {
+            Layer::Clip(c) => (
+                clip_layer(project, c, frame, base_dir, (w, h), &acc)?,
+                c.opacity,
+                c.composite as u32,
+            ),
             Layer::Transition { from, to, kind, progress } => {
                 let side = |c: Option<&Clip>| match c {
                     Some(c) => {
@@ -276,11 +260,12 @@ fn render_stack(
                 let (a, op_a) = side(from)?;
                 let (b, op_b) = side(to)?;
                 let u = crate::transitions::params(kind, progress, (op_a, op_b))?;
-                (crate::transitions::combine(&u, &a, &b, (w, h)), 1.0)
+                (crate::transitions::combine(&u, &a, &b, (w, h)), 1.0, 0)
             }
         };
+        let k = [BT709.kr, BT709.kg, BT709.kb];
         for (d, s) in acc.iter_mut().zip(&pixels) {
-            *d = over(*d, *s, opacity);
+            *d = crate::blend::composite(mode, *d, *s, opacity, k);
         }
     }
     Ok(acc)
@@ -341,7 +326,7 @@ fn clip_layer(
 mod tests {
     use super::*;
     use umbra_core::time::{FrameRange, Rational};
-    use umbra_core::timeline::Timeline;
+    use umbra_core::timeline::{CompositeMode, Timeline};
 
     fn sample_project(source: ClipSource, composite: CompositeMode) -> Project {
         let mut p = Project::new("test");
@@ -371,7 +356,7 @@ mod tests {
             ClipSource::Generator(Generator::Solid { rgba: [0.5; 4] }),
             CompositeMode::Add,
         );
-        assert!(matches!(prepare_frame_plan(&add_proj, 0), Err(RenderError::Unsupported(_))));
+        assert!(prepare_frame_plan(&add_proj, 0).is_ok(), "all 29 composite modes render (M3-09)");
 
         let mut aces_proj = sample_project(
             ClipSource::Generator(Generator::Solid { rgba: [0.5; 4] }),

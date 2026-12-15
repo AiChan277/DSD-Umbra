@@ -354,8 +354,10 @@ impl SceneCtx<'_, '_> {
         self.next += 1;
         let mut acc = self.generator(background, [0.0; 4], [0.0; 4], &bg_name, (w, h))?;
         for layer in stack {
-            let (img, opacity) = match *layer {
-                Layer::Clip(c) => (self.clip_layer(c, frame, (w, h), acc)?, c.opacity),
+            let (img, opacity, mode) = match *layer {
+                Layer::Clip(c) => {
+                    (self.clip_layer(c, frame, (w, h), acc)?, c.opacity, c.composite as u32)
+                }
                 Layer::Transition { from, to, kind, progress } => {
                     let side = |me: &mut Self, c: Option<&Clip>| match c {
                         Some(c) => Ok((me.clip_layer(c, frame, (w, h), acc)?, c.opacity)),
@@ -410,7 +412,7 @@ impl SceneCtx<'_, '_> {
                             PassBindingDesc::tile_info(),
                         ],
                     })?;
-                    (dst, 1.0)
+                    (dst, 1.0, 0)
                 }
             };
             let idx = self.next;
@@ -418,7 +420,7 @@ impl SceneCtx<'_, '_> {
             let next_acc =
                 self.graph.create_image(ImageDesc::rgba32f(w, h, format!("acc_{idx}")))?;
             let blend_params = BlendParams {
-                a: [0.0 /* CompositeMode::Normal */, opacity, 0.0, 0.0],
+                a: [mode as f32, opacity, 0.0, 0.0],
                 luma_k: [BT709.kr, BT709.kg, BT709.kb, 0.0],
             };
             self.graph.add_compute_pass(ComputePassDesc {
@@ -1250,6 +1252,102 @@ mod tests {
                         "gradient u8 mismatch on {working:?}/{output:?}: gpu={:?}, cpu={:?}",
                         picked.display_u8,
                         cpu_u8
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// VG-EDT-002: every composite mode on 1 000 random premultiplied pixel pairs (values up to
+    /// 1.5, so the excess rule is exercised) equals the CPU twin within 1e-5 (relative above 1).
+    #[test]
+    fn composite_modes_gpu_match_cpu_vg_edt_002() -> Result<(), Box<dyn std::error::Error>> {
+        let gpu = GpuDevice::new(&GpuConfig::default())?;
+        let mut pool = TexturePool::new(256 << 20);
+        let mut shaders =
+            ShaderCache::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders"));
+        let (w, h) = (40_u32, 25_u32);
+        let mut seed = 0x9e37_79b9_u32;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as f32 / (1 << 24) as f32
+        };
+        let mut px = || {
+            let a = 0.05 + 0.95 * rnd();
+            [1.5 * rnd() * a, 1.5 * rnd() * a, 1.5 * rnd() * a, a]
+        };
+        let bg: Vec<[f32; 4]> = (0..w * h).map(|_| px()).collect();
+        let fg: Vec<[f32; 4]> = (0..w * h).map(|_| px()).collect();
+        let k = [BT709.kr, BT709.kg, BT709.kb];
+        for mode in 0..29_u32 {
+            let opacity = 0.25 + 0.75 * (mode as f32 / 28.0);
+            let mut graph = RenderGraph::new();
+            let mut upload = |data: &[[f32; 4]], label: &'static str| {
+                stage_plane_upload(
+                    &gpu,
+                    &mut pool,
+                    &mut graph,
+                    PlaneUploadSpec {
+                        width: w,
+                        height: h,
+                        format: wgpu::TextureFormat::Rgba32Float,
+                        packing: PlanePacking::Direct { src_row_bytes: w as usize * 16 },
+                        src_data: bytemuck::cast_slice(data),
+                        label,
+                    },
+                )
+            };
+            let (b_tex, f_tex) = (upload(&bg, "vg-edt-002-bg")?, upload(&fg, "vg-edt-002-fg")?);
+            let out = graph.create_image(ImageDesc::rgba32f(w, h, "vg_edt_002".to_owned()))?;
+            let params = BlendParams {
+                a: [mode as f32, opacity, 0.0, 0.0],
+                luma_k: [k[0], k[1], k[2], 0.0],
+            };
+            graph.add_compute_pass(ComputePassDesc {
+                name: format!("blend_mode_{mode}"),
+                shader_path: "compositing/blend_modes.wgsl".to_owned(),
+                entry_point: "cs_main".to_owned(),
+                dispatch: [w.div_ceil(8), h.div_ceil(8), 1],
+                bindings: vec![
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResourceDesc::PoolSampledTexture(b_tex),
+                    },
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 1,
+                        resource: BindingResourceDesc::StorageWriteTexture(out),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 0,
+                        resource: BindingResourceDesc::Uniform(
+                            bytemuck::bytes_of(&params).to_vec(),
+                        ),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 1,
+                        resource: BindingResourceDesc::PoolSampledTexture(f_tex),
+                    },
+                ],
+            })?;
+            let got = graph.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, out)?;
+            for (i, g) in got.iter().enumerate() {
+                let c = crate::blend::composite(mode, bg[i], fg[i], opacity, k);
+                for ch in 0..4 {
+                    let tol = 1e-5 * c[ch].abs().max(1.0);
+                    assert!(
+                        (g[ch] - c[ch]).abs() <= tol,
+                        "mode {mode} pixel {i} ch {ch}: gpu {} cpu {} (bg {:?} fg {:?})",
+                        g[ch],
+                        c[ch],
+                        bg[i],
+                        fg[i]
                     );
                 }
             }
