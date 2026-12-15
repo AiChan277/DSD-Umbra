@@ -19,6 +19,7 @@ use crate::panels::{
     PanelChromeAction, PanelObservation, PanelRenderCtx, ShellRenderHandles, hex_color,
     render_panel_body,
 };
+use crate::project_manager::{PmAction, PmOutcome, ProjectManagerState};
 use crate::theme::{Theme, ThemeError};
 use crate::viewer::ViewerState;
 use crate::workspace::{
@@ -51,8 +52,17 @@ pub enum ShellError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandOutcome {
     Executed(&'static str),
-    DisabledUntil { id: &'static str, task: &'static str, reason: &'static str },
+    DisabledUntil {
+        id: &'static str,
+        task: &'static str,
+        reason: &'static str,
+    },
     UnhandledActive(&'static str),
+    /// The handler ran and reported an error (for example a save that hit an I/O error).
+    Failed {
+        id: &'static str,
+        message: String,
+    },
     Unknown(String),
 }
 
@@ -148,6 +158,12 @@ pub struct UiShellState {
     focused_panel: Option<Panel>,
     frame_counter: u64,
     quit_requested: bool,
+    /// Local project library (`EMAD 2.5`); `None` in `--gui-smoke` and headless tests.
+    project_library: Option<umbra_core::library::ProjectLibrary>,
+    project_manager: ProjectManagerState,
+    project_manager_open: bool,
+    /// Library key and document of the loaded project.
+    current_project: Option<(String, umbra_core::project::Project)>,
 }
 
 impl UiShellState {
@@ -213,6 +229,10 @@ impl UiShellState {
             show_page_nav: true,
             show_page_labels: true,
             about_open: false,
+            project_library: None,
+            project_manager: ProjectManagerState::default(),
+            project_manager_open: false,
+            current_project: None,
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
             preferences_open: false,
@@ -601,6 +621,91 @@ impl UiShellState {
         self.rebuild_active_keymap()
     }
 
+    /// Attach the local project library (`<data>/projects`, `EMAD 2.5`). With
+    /// `reload_last` off (the default, as in Resolve) the Project Manager opens at boot;
+    /// with it on, the most recent project is loaded and the window stays closed.
+    pub fn configure_project_library(
+        &mut self,
+        library: umbra_core::library::ProjectLibrary,
+        export_dir: PathBuf,
+        reload_last: bool,
+    ) {
+        self.project_manager.set_export_dir(export_dir);
+        self.project_library = Some(library);
+        let last = if reload_last {
+            self.project_library
+                .as_ref()
+                .and_then(|lib| lib.recent().first().map(|e| e.key.clone()))
+        } else {
+            None
+        };
+        self.project_manager_open = true;
+        if let Some(key) = last {
+            let _ = self.apply_project_manager_action(PmAction::Open(key));
+        }
+    }
+
+    /// Whether the Project Manager window is showing.
+    #[must_use]
+    pub fn project_manager_open(&self) -> bool {
+        self.project_manager_open
+    }
+
+    /// The loaded project, if any.
+    #[must_use]
+    pub fn current_project(&self) -> Option<&umbra_core::project::Project> {
+        self.current_project.as_ref().map(|(_, p)| p)
+    }
+
+    /// Apply one Project Manager gesture (also the scripting entry point, `EMAD 2.5`).
+    pub fn apply_project_manager_action(
+        &mut self,
+        action: PmAction,
+    ) -> Result<(), umbra_core::CoreError> {
+        let Some(lib) = self.project_library.as_mut() else {
+            return Err(umbra_core::CoreError::NotFound("project library".to_owned()));
+        };
+        if let PmOutcome::Opened { key, project } = self.project_manager.apply(lib, action)? {
+            self.project_title.clone_from(&project.name);
+            self.current_project = Some((key, *project));
+            self.project_manager_open = false;
+        } else if let Some((key, project)) = self.current_project.as_mut() {
+            // Keep the loaded document's name in step with a rename in the library.
+            if let Ok(entry) = lib.entry(key)
+                && entry.name != project.name
+            {
+                project.name.clone_from(&entry.name);
+                self.project_title.clone_from(&entry.name);
+            }
+        }
+        Ok(())
+    }
+
+    fn save_current_project(&mut self) -> Result<(), umbra_core::CoreError> {
+        let (Some(lib), Some((key, project))) =
+            (self.project_library.as_mut(), self.current_project.as_ref())
+        else {
+            return Err(umbra_core::CoreError::NotFound("loaded project".to_owned()));
+        };
+        lib.save_project(key, project)
+    }
+
+    fn draw_project_manager(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let Some(lib) = self.project_library.as_ref() else {
+            self.project_manager_open = false;
+            return;
+        };
+        let can_close = self.current_project.is_some();
+        let mut open = true;
+        let actions = self.project_manager.draw(ui, lib, metrics.dpi_scale, can_close, &mut open);
+        if !open {
+            self.project_manager_open = false;
+        }
+        for action in actions {
+            let _ = self.apply_project_manager_action(action);
+        }
+    }
+
     /// Configure workspace preset directories and theme directory (`<data>/workspaces/`, `<assets>`).
     pub fn configure_workspaces(
         &mut self,
@@ -931,6 +1036,18 @@ impl UiShellState {
             "app.command_palette" => self.open_command_palette(),
             "app.keyboard_customization" => self.open_keyboard_customization(),
             "app.quit" => self.quit_requested = true,
+            "app.project_manager" => self.project_manager_open = self.project_library.is_some(),
+            "app.new_project" => {
+                self.project_manager_open = self.project_library.is_some();
+                self.project_manager.open_new_project_dialog();
+            }
+            "app.save" => {
+                if let Err(e) = self.save_current_project() {
+                    let message = format!("Save failed: {e}");
+                    self.last_command_status = Some((message.clone(), true));
+                    return CommandOutcome::Failed { id: spec.id, message };
+                }
+            }
             "window.tear_off_panel" => {
                 let target = self
                     .focused_panel
@@ -1188,6 +1305,9 @@ impl UiShellState {
         }
         if self.memory_open {
             self.draw_memory_panel(ui, &metrics);
+        }
+        if self.project_manager_open {
+            self.draw_project_manager(ui, &metrics);
         }
     }
 
@@ -3133,6 +3253,19 @@ mod tests {
         let strings = LocaleStrings::builtin_en()?;
         let default_preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
         let mut shell = UiShellState::new(default_preset, theme, strings)?;
+        assert!(matches!(shell.dispatch_command("app.save"), CommandOutcome::Failed { .. }));
+        let library_root = std::env::temp_dir().join(format!(
+            "umbra-shell-cmds-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()
+        ));
+        let library = umbra_core::library::ProjectLibrary::open(&library_root)?;
+        shell.configure_project_library(library, library_root.join("exports"), false);
+        assert!(shell.project_manager_open());
+        shell.apply_project_manager_action(PmAction::CreateProject("Cmd Test".into()))?;
+        let key = shell.project_manager.selected.clone().ok_or("created project is selected")?;
+        shell.apply_project_manager_action(PmAction::Open(key))?;
+        assert!(!shell.project_manager_open());
+        assert_eq!(shell.current_project().map(|p| p.name.as_str()), Some("Cmd Test"));
 
         assert!(matches!(
             shell.dispatch_command("nonexistent.command"),
@@ -3172,6 +3305,12 @@ mod tests {
                         "app.command_palette" => shell.command_palette_open,
                         "app.keyboard_customization" => shell.keyboard_dialog_open,
                         "app.quit" => shell.quit_requested(),
+                        "app.save" => matches!(shell.last_command_status, Some((_, false))),
+                        "app.project_manager" => shell.project_manager_open(),
+                        "app.new_project" => {
+                            shell.project_manager_open()
+                                && shell.project_manager.new_project_dialog_open()
+                        }
                         "window.tear_off_panel" => !shell.pending_actions.is_empty(),
                         "window.save_workspace" => shell.save_workspace_open,
                         "window.reset_workspace" => {
@@ -3211,6 +3350,7 @@ mod tests {
             }
         }
         assert!(active_count >= 23);
+        let _ = std::fs::remove_dir_all(&library_root);
         Ok(())
     }
 }

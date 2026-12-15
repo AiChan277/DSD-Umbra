@@ -47,7 +47,17 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: Not started.
+- **M3 — Edit page and playback**: In progress (`M3-00a` done).
+  - M3-00a: Project Manager at boot (EMAD 2.5): folder-based local library at `<data>/projects/`
+    (`umbra-core::library`: create, rename, open with a 10-entry recent list, restorable trash,
+    sort and search, `.umbraproj` archive export and import that re-imports to an equal `.umbra`);
+    `umbra-ui::project_manager` window with grid and list views, opened at boot in interactive
+    runs without a project argument, with `Shift+1` / File > Project Manager, and by
+    `app.new_project` (`Ctrl+N`); `app.save` (`Ctrl+S`) saves the loaded project. The "reload last
+    project at startup" preference is honoured by `UiShellState::configure_project_library` but is
+    stored and shown by M3-00b, so it is off (the Resolve default) until then. Project thumbnails
+    arrive with M3-00d; archive paths are typed (no native file dialog yet). Open PAR items:
+    PAR-PM-1 (no network or cloud libraries), PAR-PM-2 (trash instead of immediate delete).
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
   functions, gamuts and Primaries already exists).
 - **M5 — Color page secondaries and grade management**: Not started.

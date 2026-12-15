@@ -555,6 +555,16 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
     };
     shell.configure_keymaps(Some(&assets_dir.join("keymaps")), preset_override, overlay_path)?;
     shell.set_page(options.initial_page);
+    // Project Manager at boot (`EMAD 2.5`): interactive runs without an explicit project file.
+    // `--gui-smoke` never touches the user's library. The "reload last project" preference is
+    // stored by M3-00b; until then it is off, the Resolve default.
+    if !options.smoke && options.project_path.is_none() {
+        let data = umbra_ui::commands::default_user_data_dir();
+        match umbra_core::library::ProjectLibrary::open(data.join("projects")) {
+            Ok(library) => shell.configure_project_library(library, data.join("exports"), false),
+            Err(e) => tracing::warn!("project library unavailable: {e}"),
+        }
+    }
 
     let event_loop = EventLoop::new().context("failed to create winit event loop")?;
     event_loop.set_control_flow(if options.smoke { ControlFlow::Poll } else { ControlFlow::Wait });

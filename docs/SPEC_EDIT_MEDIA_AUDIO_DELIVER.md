@@ -131,6 +131,46 @@ implemented in `umbra-core::io` (M1-03). The Media pool, bins, timelines, Stage 
 gallery references and workspace selection are all inside the file; caches, proxies and stills are
 outside it (paths are relative to the project folder when possible).
 
+### 2.5 Project Manager and project library
+
+Behaviour follows the Resolve 21.1.1 Project Manager (survey section 2, [RM21] Project Manager
+chapter); the layout and visuals are Umbra's own (UI-M7). Implemented in
+`umbra-core::library` (model) and `umbra-ui::project_manager` (window), task M3-00a.
+
+**Boot.** The Project Manager window is the first screen at start, unless the user preference
+"Reload last project at startup" (Preferences > User > UI Settings, M3-00b) is on, which
+is off by default as in Resolve. It opens at any time with `Shift+1` (command
+`app.project_manager`) and from File > Project Manager. Double-click on a project, or Open, loads
+the project and closes the window. The window cannot be closed while no project is loaded.
+
+**Library.** One local library per user at `<data>/projects/`. Each project is a folder named by a
+stable ULID key holding `project.umbra`; `library.ron` (RON, magic `"UMBRA-LIBRARY"`, version 1)
+holds the entries and the recent list. Renaming never moves files. Index and project writes are
+atomic. Network (shared database) libraries are out of scope for v1; cloud libraries are a vendor
+service and are not provided (PAR-PM-1).
+
+**Entries.** Each entry carries the list-view columns: name, date modified, timeline count,
+timeline resolution, frame rate, date created, notes. The grid view shows a card per project with
+name and resolution; project thumbnails arrive with the viewer still capture (M3-00d).
+
+**Operations.**
+
+| Operation | Rule |
+|---|---|
+| New Project | Name is trimmed, must not be empty or contain control characters, and must be unique among live projects ignoring ASCII case; a duplicate is refused with a message (Resolve refuses it too). The new project uses the default `ProjectSettings` (2.2). |
+| Open | Loads `project.umbra`, records the open time and moves the entry to the front of the recent list (at most 10 entries, most recent first). |
+| Rename | Same name rules as New; changes the index entry and the `name` inside `project.umbra`. |
+| Move to Trash | Moves the folder to `<data>/projects/.trash/`; the entry leaves the grid, list and recent list and can be restored. Resolve deletes immediately after a confirmation; Umbra keeps a restorable trash instead (PAR-PM-2). |
+| Restore | Moves the folder back; if a live project took the name meanwhile, the restored project becomes `name 2`, `name 3`, ... (first free). |
+| Export | Writes a project archive `<name>.umbraproj`: RON, magic `"UMBRA-ARCHIVE"`, version 1, holding name, notes, creation time and the exact `.umbra` text. Media, caches, proxies and stills are referenced, not embedded. |
+| Import | Validates magic, version and the embedded project (migrations run), then adds a new entry with the `.umbra` text unchanged, so export followed by import yields an equal project file. A name collision gives the `name 2` suffix rule of Restore and rewrites the `name` field. |
+| Sort | Name (case-insensitive), Date Modified, Date Created; ascending or descending; ties by key. |
+| Search | Case-insensitive substring of name or notes. |
+
+PAR-PM-1: Resolve offers network and cloud project libraries; Umbra v1 has local libraries only.
+PAR-PM-2: Resolve's Delete removes a project after a confirmation; Umbra moves it to a library
+trash first. Decision pending with the Licensor; both behaviours satisfy the M3-00a Accept.
+
 ---
 
 ## 3. Media page
