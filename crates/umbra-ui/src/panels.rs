@@ -243,6 +243,9 @@ pub(crate) fn render_panel_body(
     let is_viewer =
         matches!(panel, Panel::SourceViewer | Panel::TimelineViewer | Panel::ColorViewer);
     if is_viewer {
+        if panel == Panel::SourceViewer {
+            crate::panel_content::draw_transport_bar(ui, theme, content, pool);
+        }
         render_viewer_panel(ui, theme, metrics, title, handles.viewer_tex, viewer);
     } else if panel == Panel::RenderSettings {
         render_deliver_settings_panel(ui, theme, metrics, deliver_probe, deliver_settings);

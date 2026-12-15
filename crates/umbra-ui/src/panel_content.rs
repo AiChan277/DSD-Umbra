@@ -42,6 +42,10 @@ pub struct PanelContentState {
     pub clip_color: Option<ClipColor>,
     /// Pool edits requested by the panels this frame; the shell turns them into undoable commands.
     pub pending_pool: Vec<PoolAction>,
+    /// Source viewer transport (JKL, marks, markers) of the clip selected in the pool (M3-02).
+    pub source: umbra_core::transport::Transport,
+    /// Clip loaded in the source viewer.
+    pub source_clip: Option<MediaId>,
     /// Metadata panel text fields being edited: (clip, key, text).
     metadata_edit: Option<(MediaId, String, String)>,
     volumes: Option<Vec<PathBuf>>,
@@ -65,6 +69,56 @@ impl PanelContentState {
             self.storage_picked.clone()
         }
     }
+}
+
+impl PanelContentState {
+    /// Load the first selected pool clip into the source viewer when the selection changes.
+    pub fn sync_source_clip(&mut self, pool: Option<&MediaPool>) {
+        let selected = self.pool_selected.first().copied();
+        if selected != self.source_clip {
+            self.source_clip = selected;
+            let duration = selected
+                .and_then(|id| pool.and_then(|p| p.item(id)))
+                .map_or(0, |m| m.metadata.duration_frames);
+            self.source = umbra_core::transport::Transport::new(duration);
+        }
+    }
+}
+
+/// Frame rate of the source clip, 24 fps when the clip has none (stills).
+#[must_use]
+pub fn source_rate(pool: Option<&MediaPool>, clip: Option<MediaId>) -> umbra_core::time::Rational {
+    clip.and_then(|id| pool.and_then(|p| p.item(id)))
+        .and_then(|m| m.metadata.frame_rate)
+        .unwrap_or(umbra_core::time::Rational { num: 24, den: 1 })
+}
+
+/// Source viewer header line: clip name, source timecode, shuttle speed, In/Out (EMAD 3.4).
+pub fn draw_transport_bar(
+    ui: &Ui,
+    theme: &Theme,
+    state: &PanelContentState,
+    pool: Option<&MediaPool>,
+) {
+    let Some(m) = state.source_clip.and_then(|id| pool.and_then(|p| p.item(id))) else {
+        ui.text_colored(theme.colors.text_dim.to_rgba_f32(), "No clip loaded");
+        return;
+    };
+    let rate = source_rate(pool, state.source_clip);
+    let start = m.metadata.start_timecode_frame;
+    let t = &state.source;
+    let tc = |f: i64| umbra_core::time::timecode(start + f, rate);
+    let mut line = format!("{}   {}", m.name, tc(t.position));
+    if t.speed != 0.0 {
+        line.push_str(&format!("   {:+}x", t.speed));
+    }
+    if let Some(i) = t.mark_in {
+        line.push_str(&format!("   In {}", tc(i)));
+    }
+    if let Some(o) = t.mark_out {
+        line.push_str(&format!("   Out {}", tc(o)));
+    }
+    ui.text(line);
 }
 
 /// Editable user metadata fields of the Metadata panel (EMAD 3.3, Resolve "Shot & Scene").
@@ -438,7 +492,7 @@ struct ItemEvents {
 }
 
 /// Item grid (tile with kind badge, colour strip, hover-scrub frame) or list (name, type).
-/// Decoded thumbnail images arrive with the M3-02 viewer decode path; tiles show the media kind.
+/// Decoded thumbnail images arrive with the M3-10 decode path; tiles show the media kind.
 fn draw_items(
     ui: &Ui,
     theme: &Theme,

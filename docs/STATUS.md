@@ -47,13 +47,18 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-01` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-02` done).
+  - M3-02: `umbra-core::transport` JKL state machine (EMAD 3.4) drives the source viewer: shuttle
+    1x to 32x both ways, K+J/K+L step, K-hold slow play, Space, frame step, edit-point jumps, In/Out,
+    markers and marker navigation; the viewer header shows clip, source timecode, speed and marks.
+    The transport clock is wall time until the M3-10 audio clock; the viewer image is still the
+    test pattern until decoded playback frames arrive with M3-10.
   - M3-01: `umbra-core::media` pool commands (import with image-sequence grouping, new bin, move,
     clip colour, user metadata, relink), each one undo step; `app.import_media`, `media.new_bin`,
     `clip.color`, `media.relink`, `app.undo` and `app.redo` are active (gesture grouping and
     autosave remain M3-11). Metadata panel shows clip properties and edits Scene, Shot, Take,
     Keywords and Comments. Hover scrub shows the source frame under the cursor on pool tiles;
-    decoded thumbnail images on tiles arrive with the M3-02 viewer decode path. `indexmap` and
+    decoded thumbnail images on tiles arrive with the M3-10 decode path. `indexmap` and
     `insta` enabled. Fingerprint mtime is now `i64` (RON cannot store `i128`, which made projects
     with fingerprinted media unsavable).
   - M3-00d: Media and Edit default layouts follow the measured Resolve 21.1.1 regions (unit test

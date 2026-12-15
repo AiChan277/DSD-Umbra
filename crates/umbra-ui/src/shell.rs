@@ -868,6 +868,38 @@ impl UiShellState {
         }
     }
 
+    /// Source viewer transport and mark commands (EMAD 3.4, M3-02).
+    fn run_transport_command(&mut self, id: &str) {
+        use umbra_core::transport::ShuttleKey;
+        let t = &mut self.panel_content.source;
+        match id {
+            "transport.play_forward" => t.press(ShuttleKey::L),
+            "transport.play_reverse" => t.press(ShuttleKey::J),
+            "transport.stop" => t.press(ShuttleKey::K),
+            "transport.toggle_play" => t.toggle_play(),
+            "transport.prev_frame" => t.step(-1),
+            "transport.next_frame" => t.step(1),
+            "transport.prev_edit" => t.goto_edit(false),
+            "transport.next_edit" => t.goto_edit(true),
+            "mark.in" => t.mark_in_here(),
+            "mark.out" => t.mark_out_here(),
+            "mark.clear_in_out" => {
+                t.mark_in = None;
+                t.mark_out = None;
+            }
+            "mark.clear_in" => t.mark_in = None,
+            "mark.clear_out" => t.mark_out = None,
+            "mark.add_marker" => t.add_marker_here(),
+            "mark.prev_marker" => {
+                t.goto_marker(false);
+            }
+            "mark.next_marker" => {
+                t.goto_marker(true);
+            }
+            _ => {}
+        }
+    }
+
     /// Handlers of the Media page commands and project undo/redo (M3-01).
     fn run_media_command(&mut self, id: &str) -> Result<String, String> {
         match id {
@@ -1334,6 +1366,9 @@ impl UiShellState {
                 self.project_manager_open = self.project_library.is_some();
                 self.project_manager.open_new_project_dialog();
             }
+            id if id.starts_with("transport.") || id.starts_with("mark.") => {
+                self.run_transport_command(id);
+            }
             "app.import_media" | "media.new_bin" | "clip.color" | "media.relink" | "app.undo"
             | "app.redo" => {
                 let result = self.run_media_command(spec.id);
@@ -1595,6 +1630,12 @@ impl UiShellState {
         // Dispatch global & page-context keyboard shortcuts when not capturing text or rebinding.
         self.process_shortcuts(ui);
 
+        // Source viewer clip and playback clock (wall time until the M3-10 audio clock).
+        let pool = self.current_project.as_ref().map(|(_, p)| &p.media_pool);
+        self.panel_content.sync_source_clip(pool);
+        let rate = crate::panel_content::source_rate(pool, self.panel_content.source_clip);
+        self.panel_content.source.advance(f64::from(ui.io().delta_time()), rate.as_f64());
+
         // 5. Submit all visible docked, torn-off, and floating panels.
         self.draw_panels(ui, &metrics);
 
@@ -1751,6 +1792,17 @@ impl UiShellState {
         }
         if ui.io().want_text_input() {
             return;
+        }
+        // shortcut: releases are read from the J/K/L keys themselves; read the keymap bindings
+        // once a preset rebinds shuttle keys.
+        for (key, shuttle) in [
+            (Key::J, umbra_core::transport::ShuttleKey::J),
+            (Key::K, umbra_core::transport::ShuttleKey::K),
+            (Key::L, umbra_core::transport::ShuttleKey::L),
+        ] {
+            if ui.is_key_released(key) {
+                self.panel_content.source.release(shuttle);
+            }
         }
         if let Some(cmd_id) = poll_triggered_command(ui, &self.keymap, self.active_page) {
             let cmd = cmd_id.to_owned();
@@ -3641,7 +3693,10 @@ mod tests {
         std::fs::write(media_dir.join("a.mov"), b"clip a")?;
         std::fs::write(media_dir.join("b.mov"), b"clip b")?;
         shell.set_media_probe(MediaProbe(std::sync::Arc::new(|_| {
-            Ok(umbra_core::project::MediaMetadata::default())
+            Ok(umbra_core::project::MediaMetadata {
+                duration_frames: 100,
+                ..umbra_core::project::MediaMetadata::default()
+            })
         })));
         shell.apply_pool_action(crate::panel_content::PoolAction::Import(vec![
             media_dir.join("a.mov"),
@@ -3649,6 +3704,9 @@ mod tests {
         let first = shell.current_project().ok_or("project")?.media_pool.items[0].id;
         shell.panel_content.pool_selected = vec![first];
         shell.panel_content.storage_selected = Some(media_dir.clone());
+        let pool_now = shell.current_project.as_ref().map(|(_, p)| p.media_pool.clone());
+        shell.panel_content.sync_source_clip(pool_now.as_ref());
+        shell.panel_content.source.seek(50);
         let pool = |s: &UiShellState| s.current_project().map(|p| p.media_pool.clone());
         let status_starts = |s: &UiShellState, p: &str| matches!(&s.last_command_status, Some((m, false)) if m.starts_with(p));
 
@@ -3719,6 +3777,32 @@ mod tests {
                         "view.safe_area" => shell.viewer.safe_area,
                         "help.memory" => shell.memory_open,
                         "app.undo" => status_starts(&shell, "Undo"),
+                        "transport.play_forward" => shell.panel_content.source.speed > 0.0,
+                        "transport.play_reverse" => shell.panel_content.source.speed < 0.0,
+                        "transport.stop" => {
+                            shell
+                                .panel_content
+                                .source
+                                .release(umbra_core::transport::ShuttleKey::K);
+                            shell.panel_content.source.speed == 0.0
+                        }
+                        "transport.toggle_play" => shell.panel_content.source.speed > 0.5,
+                        "transport.prev_frame" => shell.panel_content.source.position == 49,
+                        "transport.next_frame" => shell.panel_content.source.position == 50,
+                        "transport.prev_edit" => shell.panel_content.source.position == 0,
+                        "transport.next_edit" => shell.panel_content.source.position == 99,
+                        "mark.in" => shell.panel_content.source.mark_in == Some(99),
+                        "mark.out" => shell.panel_content.source.mark_out == Some(99),
+                        "mark.clear_in_out" => {
+                            shell.panel_content.source.mark_in.is_none()
+                                && shell.panel_content.source.mark_out.is_none()
+                        }
+                        "mark.add_marker" => shell.panel_content.source.markers == [99],
+                        "mark.clear_in" => shell.panel_content.source.mark_in.is_none(),
+                        "mark.clear_out" => shell.panel_content.source.mark_out.is_none(),
+                        "mark.prev_marker" | "mark.next_marker" => {
+                            shell.panel_content.source.position == 99
+                        }
                         "app.redo" => status_starts(&shell, "Redo"),
                         "app.import_media" => pool(&shell).is_some_and(|p| p.items.len() == 2),
                         "media.new_bin" => pool(&shell).is_some_and(|p| !p.bins.is_empty()),

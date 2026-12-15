@@ -251,6 +251,15 @@ JKL shuttle (J reverse, K stop, L forward; repeated presses double the speed up 
 step one frame; K held + L slow forward at 1/4 speed), I/O marks, markers (M), audio waveform overlay
 for audio-only clips, source timecode display. Dual viewer mode on the Edit page (source + timeline).
 
+Transport rules (`umbra-core::transport`, M3-02): the key opposite to the playing direction starts
+that direction at 1x (PAR-MED-2, checked with M3-PAR); with K down, a J or L press steps one frame
+and slow play (1/4 speed, K held + J gives slow reverse) starts once the key has been held for
+0.25 s; releasing K or the held key stops. Space plays at 1x or stops; Left/Right step one frame;
+playback stops at the first and last frame. Up/Down in the source viewer go to the previous/next of
+start, In, Out and end. Setting In after Out (or Out before In) clears the other mark; a marker is
+unique per frame. The source viewer loads the first clip selected in the Media Pool and shows its
+name, source timecode (start timecode plus position), shuttle speed and marks.
+
 ---
 
 ## 4. Edit page
