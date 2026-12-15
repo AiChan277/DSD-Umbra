@@ -17,6 +17,7 @@ pub mod i18n;
 pub mod icons;
 pub mod menus;
 pub mod pages;
+pub mod panel_content;
 pub mod panels;
 pub mod preferences;
 pub mod project_manager;

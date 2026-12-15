@@ -175,6 +175,8 @@ pub struct UiShellState {
     project_settings: Option<ProjectSettingsDialog>,
     project_settings_category: usize,
     project_settings_status: Option<(String, bool)>,
+    /// Media Storage / Media Pool view state and toolbar clicks (M3-00d).
+    panel_content: crate::panel_content::PanelContentState,
 }
 
 impl UiShellState {
@@ -252,6 +254,7 @@ impl UiShellState {
             project_settings: None,
             project_settings_category: 0,
             project_settings_status: None,
+            panel_content: crate::panel_content::PanelContentState::default(),
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
             preferences_open: false,
@@ -1419,6 +1422,11 @@ impl UiShellState {
         // 5. Submit all visible docked, torn-off, and floating panels.
         self.draw_panels(ui, &metrics);
 
+        // Panel toolbar clicks (M3-00d) go through the dispatcher like menus and shortcuts.
+        if let Some(cmd) = self.panel_content.pending_command.take() {
+            let _ = self.dispatch_command(&cmd);
+        }
+
         // 6. Command Palette, Keyboard Customization, Preferences, Save Workspace, and About dialogs.
         if self.command_palette_open {
             self.draw_command_palette(ui, &metrics);
@@ -2044,7 +2052,8 @@ impl UiShellState {
             }
 
             let _pad = ui.push_style_var(StyleVar::WindowPadding(title_padding_zero));
-            let flags = WindowFlags::NO_COLLAPSE;
+            // New panels must not steal focus: a focused window becomes the selected tab of its stack.
+            let flags = WindowFlags::NO_COLLAPSE | WindowFlags::NO_FOCUS_ON_APPEARING;
             let mut builder = ui.window(key.label(&title)).flags(flags);
             if let Some((pos, sz)) = undock_placement {
                 builder = builder.position(pos, Condition::Always).size(sz, Condition::Always);
@@ -2065,6 +2074,8 @@ impl UiShellState {
                     &mut self.viewer,
                     &self.deliver_probe,
                     &mut self.deliver_settings,
+                    &mut self.panel_content,
+                    self.current_project.as_ref().map(|(_, p)| &p.media_pool),
                 )
             });
             if let Some(obs) = obs {
@@ -2130,6 +2141,8 @@ impl UiShellState {
                     &mut self.viewer,
                     &self.deliver_probe,
                     &mut self.deliver_settings,
+                    &mut self.panel_content,
+                    self.current_project.as_ref().map(|(_, p)| &p.media_pool),
                 )
             });
             if let Some(obs) = obs {

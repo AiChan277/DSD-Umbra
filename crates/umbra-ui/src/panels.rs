@@ -95,6 +95,8 @@ pub(crate) fn render_panel_body(
     viewer: &mut ViewerState,
     deliver_probe: &DeliverAdapterProbeSnapshot,
     deliver_settings: &mut DeliverRenderSettings,
+    content: &mut crate::panel_content::PanelContentState,
+    pool: Option<&umbra_core::project::MediaPool>,
 ) -> PanelObservation {
     let page = ctx.page;
     let panel = ctx.panel;
@@ -244,14 +246,22 @@ pub(crate) fn render_panel_body(
         render_viewer_panel(ui, theme, metrics, title, handles.viewer_tex, viewer);
     } else if panel == Panel::RenderSettings {
         render_deliver_settings_panel(ui, theme, metrics, deliver_probe, deliver_settings);
+    } else if panel == Panel::MediaStorage {
+        crate::panel_content::draw_media_storage(ui, theme, metrics, content);
+    } else if panel == Panel::MediaPool {
+        crate::panel_content::draw_media_pool(ui, theme, metrics, content, pool);
     } else {
-        let status = if is_torn_off || in_separate_os_window {
-            strings.panel_chrome.floating_badge.as_str()
-        } else {
-            strings.panel_chrome.empty_hint.as_str()
-        };
-        let _text_col = ui.push_style_color(StyleColor::Text, theme.colors.text_mid.to_rgba_f32());
-        ui.text(format!("{title} - {status}"));
+        if is_torn_off || in_separate_os_window {
+            let _text_col =
+                ui.push_style_color(StyleColor::Text, theme.colors.text_dim.to_rgba_f32());
+            ui.text(&strings.panel_chrome.floating_badge);
+        }
+        if !crate::panel_content::toolbar_commands(panel).is_empty() {
+            crate::panel_content::draw_toolbar(ui, panel, theme, content);
+        }
+        if let Some((head, hint)) = crate::panel_content::empty_state(panel) {
+            crate::panel_content::draw_empty_state(ui, theme, metrics, head, hint);
+        }
     }
 
     PanelObservation {

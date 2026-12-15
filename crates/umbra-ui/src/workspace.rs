@@ -500,27 +500,28 @@ fn default_dock(page: Page) -> DockNode {
     use DockNode as D;
     use Panel::*;
     match page {
-        Page::Media => D::vsplit(
-            0.6,
-            D::hsplit(
-                0.22,
-                D::tabs(&[MediaStorage]),
-                D::hsplit(0.68, D::tabs(&[SourceViewer]), D::tabs(&[Metadata, AudioMeters])),
+        // Regions measured on Resolve 21.1.1 at 1920x1080 (UI_TOKENS 8.4, M3-00d):
+        // storage and viewer share the top half, the pool fills the bottom, metadata takes the
+        // full-height right column.
+        Page::Media => D::hsplit(
+            0.78,
+            D::vsplit(
+                0.5,
+                D::hsplit(0.5, D::tabs(&[MediaStorage]), D::tabs(&[SourceViewer])),
+                D::tabs(&[MediaPool]),
             ),
-            D::tabs(&[MediaPool]),
+            D::tabs(&[Metadata, AudioMeters]),
         ),
-        Page::Edit => D::vsplit(
-            0.52,
-            D::hsplit(
-                0.24,
-                D::tabs(&[MediaPool, EffectsLibrary]),
-                D::hsplit(
-                    0.5,
-                    D::tabs(&[SourceViewer]),
-                    D::hsplit(0.66, D::tabs(&[TimelineViewer]), D::tabs(&[Inspector])),
-                ),
+        // Media Pool full height on the left, dual viewers over the timeline (Resolve default).
+        // Inspector and meters are closed by default in Resolve; Umbra keeps them as tabs.
+        Page::Edit => D::hsplit(
+            0.24,
+            D::tabs(&[MediaPool, EffectsLibrary, Inspector]),
+            D::vsplit(
+                0.505,
+                D::hsplit(0.5, D::tabs(&[SourceViewer]), D::tabs(&[TimelineViewer])),
+                D::tabs(&[Timeline, AudioMeters]),
             ),
-            D::hsplit(0.94, D::tabs(&[Timeline]), D::tabs(&[AudioMeters])),
         ),
         Page::Stage => D::vsplit(
             0.64,
@@ -674,6 +675,35 @@ pub fn builtin_presets() -> Vec<(&'static str, WorkspacePreset)> {
     ]
 }
 
+/// Panel rectangles of a dock tree laid out in `rect` (`[x0, y0, x1, y1]`), ignoring splitter
+/// widths. Used by the layout PAR test (UI_TOKENS 8.4); tab stacks report their first panel.
+#[must_use]
+pub fn dock_regions(node: &DockNode, rect: [f32; 4]) -> Vec<(Panel, [f32; 4])> {
+    match node {
+        DockNode::Tabs { panels, active } => panels
+            .get(*active)
+            .or_else(|| panels.first())
+            .map(|p| vec![(*p, rect)])
+            .unwrap_or_default(),
+        DockNode::Split { dir, ratio, a, b } => {
+            let [x0, y0, x1, y1] = rect;
+            let (ra, rb) = match dir {
+                Split::Horizontal => {
+                    let xm = x0 + (x1 - x0) * ratio;
+                    ([x0, y0, xm, y1], [xm, y0, x1, y1])
+                }
+                Split::Vertical => {
+                    let ym = y0 + (y1 - y0) * ratio;
+                    ([x0, y0, x1, ym], [x0, ym, x1, y1])
+                }
+            };
+            let mut v = dock_regions(a, ra);
+            v.extend(dock_regions(b, rb));
+            v
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -788,5 +818,46 @@ mod tests {
         }
         let _ = std::fs::remove_file(&tmp);
         Ok(())
+    }
+
+    /// M3-00d Accept: layout PAR of the Media and Edit pages within 5 % of the window
+    /// (UI_TOKENS 8.4). Resolve rectangles were measured on Resolve 21.1.1 screenshots
+    /// (`resolve21-survey/10_media_page_empty.png`, `40_edit_page.png`, 1920x1032 client area:
+    /// dock area y 66..985); Umbra's dock area at 1920x1080 is y 70..1030 (menu, toolbar and page
+    /// bar heights of the umbra-dark theme). Values are fractions of the window.
+    #[test]
+    fn layout_par_media_and_edit_within_five_percent() {
+        let resolve: &[(Page, Panel, [f32; 4])] = &[
+            (Page::Media, Panel::MediaStorage, [0.0, 66.0, 750.0, 525.0]),
+            (Page::Media, Panel::SourceViewer, [750.0, 66.0, 1500.0, 525.0]),
+            (Page::Media, Panel::MediaPool, [0.0, 527.0, 1500.0, 985.0]),
+            (Page::Media, Panel::Metadata, [1500.0, 66.0, 1920.0, 985.0]),
+            (Page::Edit, Panel::MediaPool, [0.0, 66.0, 460.0, 985.0]),
+            (Page::Edit, Panel::SourceViewer, [460.0, 66.0, 1190.0, 530.0]),
+            (Page::Edit, Panel::TimelineViewer, [1190.0, 66.0, 1920.0, 530.0]),
+            (Page::Edit, Panel::Timeline, [460.0, 530.0, 1920.0, 985.0]),
+        ];
+        let (rw, rh) = (1920.0_f32, 1032.0_f32);
+        let (uw, uh) = (1920.0_f32, 1080.0_f32);
+        for &(page, panel, r) in resolve {
+            let regions = dock_regions(&default_dock(page), [0.0, 70.0, uw, 1030.0]);
+            let u = regions
+                .iter()
+                .find(|(p, _)| *p == panel)
+                .map(|(_, rect)| *rect)
+                .unwrap_or([f32::NAN; 4]);
+            let diffs = [
+                (u[0] / uw - r[0] / rw).abs(),
+                (u[1] / uh - r[1] / rh).abs(),
+                (u[2] / uw - r[2] / rw).abs(),
+                (u[3] / uh - r[3] / rh).abs(),
+            ];
+            let worst = diffs.iter().copied().fold(0.0_f32, f32::max);
+            assert!(
+                worst <= 0.05,
+                "{page:?} {panel:?}: Umbra {u:?} vs Resolve {r:?}, worst edge {:.1} %",
+                worst * 100.0
+            );
+        }
     }
 }

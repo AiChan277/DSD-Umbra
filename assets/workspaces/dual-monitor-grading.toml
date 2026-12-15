@@ -20,34 +20,34 @@ page = "Media"
 windows = []
 
 [pages.dock.Split]
-dir = "Vertical"
-ratio = 0.6
+dir = "Horizontal"
+ratio = 0.78
 
 [pages.dock.Split.a.Split]
-dir = "Horizontal"
-ratio = 0.22
+dir = "Vertical"
+ratio = 0.5
 
-[pages.dock.Split.a.Split.a.Tabs]
+[pages.dock.Split.a.Split.a.Split]
+dir = "Horizontal"
+ratio = 0.5
+
+[pages.dock.Split.a.Split.a.Split.a.Tabs]
 panels = ["MediaStorage"]
 active = 0
 
-[pages.dock.Split.a.Split.b.Split]
-dir = "Horizontal"
-ratio = 0.68
-
-[pages.dock.Split.a.Split.b.Split.a.Tabs]
+[pages.dock.Split.a.Split.a.Split.b.Tabs]
 panels = ["SourceViewer"]
 active = 0
 
-[pages.dock.Split.a.Split.b.Split.b.Tabs]
+[pages.dock.Split.a.Split.b.Tabs]
+panels = ["MediaPool"]
+active = 0
+
+[pages.dock.Split.b.Tabs]
 panels = [
     "Metadata",
     "AudioMeters",
 ]
-active = 0
-
-[pages.dock.Split.b.Tabs]
-panels = ["MediaPool"]
 active = 0
 
 [[pages]]
@@ -55,50 +55,38 @@ page = "Edit"
 windows = []
 
 [pages.dock.Split]
-dir = "Vertical"
-ratio = 0.52
-
-[pages.dock.Split.a.Split]
 dir = "Horizontal"
 ratio = 0.24
 
-[pages.dock.Split.a.Split.a.Tabs]
+[pages.dock.Split.a.Tabs]
 panels = [
     "MediaPool",
     "EffectsLibrary",
+    "Inspector",
 ]
 active = 0
 
-[pages.dock.Split.a.Split.b.Split]
+[pages.dock.Split.b.Split]
+dir = "Vertical"
+ratio = 0.505
+
+[pages.dock.Split.b.Split.a.Split]
 dir = "Horizontal"
 ratio = 0.5
 
-[pages.dock.Split.a.Split.b.Split.a.Tabs]
+[pages.dock.Split.b.Split.a.Split.a.Tabs]
 panels = ["SourceViewer"]
 active = 0
 
-[pages.dock.Split.a.Split.b.Split.b.Split]
-dir = "Horizontal"
-ratio = 0.66
-
-[pages.dock.Split.a.Split.b.Split.b.Split.a.Tabs]
+[pages.dock.Split.b.Split.a.Split.b.Tabs]
 panels = ["TimelineViewer"]
 active = 0
 
-[pages.dock.Split.a.Split.b.Split.b.Split.b.Tabs]
-panels = ["Inspector"]
-active = 0
-
-[pages.dock.Split.b.Split]
-dir = "Horizontal"
-ratio = 0.94
-
-[pages.dock.Split.b.Split.a.Tabs]
-panels = ["Timeline"]
-active = 0
-
 [pages.dock.Split.b.Split.b.Tabs]
-panels = ["AudioMeters"]
+panels = [
+    "Timeline",
+    "AudioMeters",
+]
 active = 0
 
 [[pages]]

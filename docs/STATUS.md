@@ -47,7 +47,12 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-00c` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-00d` done).
+  - M3-00d: Media and Edit default layouts follow the measured Resolve 21.1.1 regions (unit test
+    within 5 %, UI_TOKENS 8.4); panels show empty states and toolbars (UI_TOKENS 8.5); Media Storage
+    lists volumes, folders and media files, Media Pool shows bins and Smart Bins in thumbnail and
+    list view. Tiles show the media kind until decoded thumbnails and hover scrub arrive with M3-01.
+    UI-P6 at 3840x2160 200 % is not captured: see the deviation table.
   - M3-00c: menu bar generated from `umbra-ui::menus::MENU_BAR` (14 menus); 36 catalog commands
     added, 33 of them disabled with their owning task in the tooltip (M3-01 to M3-15, M4-11,
     M7-11) and three active (`view.safe_area`, `help.memory`, `help.about`); DaVinci keymap gains the
@@ -70,7 +75,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     runs without a project argument, with `Shift+1` / File > Project Manager, and by
     `app.new_project` (`Ctrl+N`); `app.save` (`Ctrl+S`) saves the loaded project. The "reload last
     project at startup" preference (off by default, as in Resolve) is stored by M3-00b. Project thumbnails
-    arrive with M3-00d; archive paths are typed (no native file dialog yet). Open PAR items:
+    arrive with the M3-01 thumbnail cache; archive paths are typed (no native file dialog yet). Open PAR items:
     PAR-PM-1 (no network or cloud libraries), PAR-PM-2 (trash instead of immediate delete).
 - **M4 — Color page primaries, node graph, LUTs, scopes**: Not started (CPU reference for transfer
   functions, gamuts and Primaries already exists).
@@ -155,4 +160,4 @@ ADR or PAR task that resolves it.
 |---|---|---|---|
 | R-15 | M2 closed without AMD verification | No AMD test unit | Licensor decision 2026-12-11: "not certified for AMD hardware, no test unit" |
 | EMAD 1.2, UI_TOKENS UI-P1 | The GUI shell has six pages; Photo, Cut and Composite pages are missing, Stage still sits in the Shift+5 slot and `--gui-smoke` walks six pages | ADR-0009 (2026-12-12) added the full Resolve 21 page set after the M1 shell was built | M3-16 (Cut), M3-17 (Photo), M6-10 (Composite, moves Shift+5 from Stage), M3-PAR (shortcuts) |
-| UI_TOKENS UI-M7, EMAD 2 | No Project Manager at boot, no Preferences or Project Settings dialogs, placeholder panel content | Survey `docs/phases/RESOLVE21-UI-SURVEY.md` | M3-00a to M3-00d |
+| UI_TOKENS UI-P6 | Density at 3840x2160 with 200 % scaling not captured | No 200 % display on the build machine; `HiDpiMode::Locked` crashes in dear-imgui-winit 0.24 with viewports | M3-PAR on a 200 % display |
