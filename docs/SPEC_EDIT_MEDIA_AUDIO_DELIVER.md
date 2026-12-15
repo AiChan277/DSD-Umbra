@@ -872,6 +872,16 @@ base theme named by `extends`).
   dispatch command ids through `UiShellState::dispatch_command`. Commands marked `DisabledUntil` are
   shown greyed in menus with a tooltip naming their owning task and badged `[M#-#]` in the Command
   Palette and Keyboard Customisation dialog.
+* Menu bar (M3-00c): generated from one table, `umbra-ui::menus::MENU_BAR` (File, Edit, Trim,
+  Timeline, Clip, Mark, View, Playback, Stage, Color, Audio, Deliver, Workspace, Help; Resolve 21.1.1
+  order and grouping, survey section 4, with Umbra page names). Every item is a catalog command; the
+  only run-time content is the list of user workspace presets. Every catalog command is reachable
+  from the menu bar, so menus, the Command Palette and the Keyboard Customisation dialog list the
+  same set (test `every_menu_item_maps_to_a_catalog_command`). Shortcuts are unique per context in
+  every preset (test `every_catalog_shortcut_is_unique_per_page_context`); a page binding may reuse
+  a global chord and wins on that page (for example `Alt+O`: Clear Out globally, Add Outside Node on
+  the Color page). Resolve's application menu items (About, Preferences, Keyboard Customization,
+  Quit) live in File and Help on Windows, as in Resolve for Windows.
 * Keymap presets: `davinci` (default), `premiere`, `blender` in `assets/keymaps/`, switchable at
   runtime (Workspace > Keymap Preset, Preferences, or Keyboard Customisation) or via CLI
   `--keymap <davinci|premiere|blender>`. A user overlay (`<data>/keymap.toml`, or `--keymap-overlay`)

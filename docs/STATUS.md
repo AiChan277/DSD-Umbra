@@ -47,7 +47,13 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a`, `M3-00b` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-00c` done).
+  - M3-00c: menu bar generated from `umbra-ui::menus::MENU_BAR` (14 menus); 36 catalog commands
+    added, 33 of them disabled with their owning task in the tooltip (M3-01 to M3-15, M4-11,
+    M7-11) and three active (`view.safe_area`, `help.memory`, `help.about`); DaVinci keymap gains the
+    Resolve defaults for cut/copy/paste, paste attributes, select/deselect all, Fit to Fill, Ripple
+    Overwrite, nudge, extend edit, clip enable, change speed, cinema viewer, loop, marker navigation
+    and clear In/Out (PAR-checked with M3-PAR).
   - M3-00b: Preferences (EMAD 2.6) in `<data>/preferences.toml` (`umbra-ui::preferences`): System
     (Memory and GPU with the live adapter list, Media Storage, Decode Options, Audio I/O) and User
     (UI Settings, Project Save and Load, Playback, Keyboard) categories; Project Settings dialog

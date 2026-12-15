@@ -14,6 +14,7 @@ use crate::hardware::{
 };
 use crate::i18n::LocaleStrings;
 use crate::icons;
+use crate::menus::{DynamicMenu, MENU_BAR, MenuEntry};
 use crate::pages::{Page, Panel};
 use crate::panels::{
     PanelChromeAction, PanelObservation, PanelRenderCtx, ShellRenderHandles, hex_color,
@@ -1206,6 +1207,9 @@ impl UiShellState {
             "window.keymap_premiere" => self.set_keymap_preset(KeymapPresetId::Premiere),
             "window.keymap_blender" => self.set_keymap_preset(KeymapPresetId::Blender),
             "view.show_page_navigation" => self.show_page_nav = !self.show_page_nav,
+            "view.safe_area" => self.viewer.safe_area = !self.viewer.safe_area,
+            "help.memory" => self.memory_open = true,
+            "help.about" => self.about_open = true,
             "view.show_page_icons_and_labels" => self.show_page_labels = true,
             "view.show_page_icons_only" => self.show_page_labels = false,
             other => {
@@ -1588,212 +1592,73 @@ impl UiShellState {
         }
     }
 
-    fn draw_main_menus(&mut self, ui: &Ui) {
-        let mut clicked: Option<String> = None;
-
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("file", "File")) {
-            self.menu_command(ui, "app.new_project", false, &mut clicked);
-            self.menu_command(ui, "app.save", false, &mut clicked);
-            self.menu_command(ui, "app.import_media", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "app.preferences", false, &mut clicked);
-            self.menu_command(ui, "app.keyboard_customization", false, &mut clicked);
-            self.menu_command(ui, "app.command_palette", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "app.quit", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("edit", "Edit")) {
-            self.menu_command(ui, "app.undo", false, &mut clicked);
-            self.menu_command(ui, "app.redo", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "edit.delete", false, &mut clicked);
-            self.menu_command(ui, "edit.ripple_delete", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("trim", "Trim")) {
-            self.menu_command(ui, "edit.select_mode", false, &mut clicked);
-            self.menu_command(ui, "edit.trim_mode", false, &mut clicked);
-            self.menu_command(ui, "edit.blade_mode", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "edit.slip", false, &mut clicked);
-            self.menu_command(ui, "edit.slide", false, &mut clicked);
-            self.menu_command(ui, "edit.roll", false, &mut clicked);
-            self.menu_command(ui, "edit.ripple_trim_start", false, &mut clicked);
-            self.menu_command(ui, "edit.ripple_trim_end", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("timeline", "Timeline")) {
-            self.menu_command(ui, "edit.insert", false, &mut clicked);
-            self.menu_command(ui, "edit.overwrite", false, &mut clicked);
-            self.menu_command(ui, "edit.replace", false, &mut clicked);
-            self.menu_command(ui, "edit.place_on_top", false, &mut clicked);
-            self.menu_command(ui, "edit.append", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "edit.blade", false, &mut clicked);
-            self.menu_command(ui, "edit.select_clips_forward", false, &mut clicked);
-            self.menu_command(ui, "edit.add_transition", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "edit.link_toggle", false, &mut clicked);
-            self.menu_command(ui, "edit.snapping_toggle", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("clip", "Clip")) {
-            self.menu_command(ui, "edit.compound_clip", false, &mut clicked);
-            self.menu_command(ui, "edit.retime_controls", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("mark", "Mark")) {
-            self.menu_command(ui, "mark.in", false, &mut clicked);
-            self.menu_command(ui, "mark.out", false, &mut clicked);
-            self.menu_command(ui, "mark.clear_in_out", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "mark.add_marker", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("view", "View")) {
-            self.menu_command(ui, "view.show_page_navigation", self.show_page_nav, &mut clicked);
-            self.menu_command(
-                ui,
-                "view.show_page_icons_and_labels",
-                self.show_page_labels,
-                &mut clicked,
-            );
-            self.menu_command(
-                ui,
-                "view.show_page_icons_only",
-                !self.show_page_labels,
-                &mut clicked,
-            );
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("playback", "Playback")) {
-            self.menu_command(ui, "transport.play_forward", false, &mut clicked);
-            self.menu_command(ui, "transport.play_reverse", false, &mut clicked);
-            self.menu_command(ui, "transport.stop", false, &mut clicked);
-            self.menu_command(ui, "transport.toggle_play", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "transport.prev_frame", false, &mut clicked);
-            self.menu_command(ui, "transport.next_frame", false, &mut clicked);
-            self.menu_command(ui, "transport.prev_edit", false, &mut clicked);
-            self.menu_command(ui, "transport.next_edit", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "deliver.add_to_queue", false, &mut clicked);
-            self.menu_command(ui, "deliver.render_all", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("stage", "Stage")) {
-            self.menu_command(ui, "stage.toggle_quad_view", false, &mut clicked);
-            self.menu_command(ui, "stage.add_keyframe", false, &mut clicked);
-            self.menu_command(ui, "stage.graph_editor", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("color", "Color")) {
-            self.menu_command(ui, "color.add_serial", false, &mut clicked);
-            self.menu_command(ui, "color.add_serial_before", false, &mut clicked);
-            self.menu_command(ui, "color.add_parallel", false, &mut clicked);
-            self.menu_command(ui, "color.add_layer", false, &mut clicked);
-            self.menu_command(ui, "color.add_outside", false, &mut clicked);
-            self.menu_command(ui, "color.add_splitter_combiner", false, &mut clicked);
-            self.menu_command(ui, "color.append_node", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "color.add_serial_cpw", false, &mut clicked);
-            self.menu_command(ui, "color.add_serial_lpw", false, &mut clicked);
-            self.menu_command(ui, "color.add_serial_ppw", false, &mut clicked);
-            self.menu_command(ui, "color.add_serial_pcw", false, &mut clicked);
-            ui.separator();
-            self.menu_command(ui, "color.toggle_node", false, &mut clicked);
-            self.menu_command(ui, "color.toggle_all_nodes", false, &mut clicked);
-            self.menu_command(ui, "color.bypass_all", false, &mut clicked);
-            self.menu_command(ui, "color.highlight", false, &mut clicked);
-            self.menu_command(ui, "color.highlight_bw", false, &mut clicked);
-            self.menu_command(ui, "color.grab_still", false, &mut clicked);
-            self.menu_command(ui, "color.split_wipe", false, &mut clicked);
-            self.menu_command(ui, "color.reset_node", false, &mut clicked);
-            self.menu_command(ui, "color.prev_node", false, &mut clicked);
-            self.menu_command(ui, "color.next_node", false, &mut clicked);
-        }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("audio", "Audio")) {
-            let _ = ui.menu_item_enabled_selected(
-                "EQ, Dynamics & Bus Mix (M7-11)",
-                None::<&str>,
-                false,
-                false,
-            );
-        }
-        let mut load_custom_ws: Option<String> = None;
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("workspace", "Workspace")) {
-            for page in Page::ALL {
-                self.menu_command(
-                    ui,
-                    page_command_id(page),
-                    self.active_page == page,
-                    &mut clicked,
-                );
+    /// Checkmark state of a menu command (toggles and radio-style choices).
+    fn menu_checked(&self, cmd_id: &str) -> bool {
+        match cmd_id {
+            "view.show_page_navigation" => self.show_page_nav,
+            "view.show_page_icons_and_labels" => self.show_page_labels,
+            "view.show_page_icons_only" => !self.show_page_labels,
+            "view.safe_area" => self.viewer.safe_area,
+            "window.load_workspace_default" => self.preset.name == "Umbra Default",
+            "window.load_workspace_dual" => self.preset.name == "Dual Monitor Grading",
+            "window.load_workspace_stage" => self.preset.name == "Stage Animator",
+            "window.load_workspace_compact" => self.preset.name == "Compact Laptop",
+            "window.keymap_default" => self.keymap_preset == KeymapPresetId::Davinci,
+            "window.keymap_premiere" => self.keymap_preset == KeymapPresetId::Premiere,
+            "window.keymap_blender" => self.keymap_preset == KeymapPresetId::Blender,
+            other => {
+                Page::ALL.iter().any(|&p| page_command_id(p) == other && self.active_page == p)
             }
-            ui.separator();
-            if let Some(_ws) = ui.begin_menu("Load Preset") {
-                self.menu_command(
-                    ui,
-                    "window.load_workspace_default",
-                    self.preset.name == "Umbra Default",
-                    &mut clicked,
-                );
-                self.menu_command(
-                    ui,
-                    "window.load_workspace_dual",
-                    self.preset.name == "Dual Monitor Grading",
-                    &mut clicked,
-                );
-                self.menu_command(
-                    ui,
-                    "window.load_workspace_stage",
-                    self.preset.name == "Stage Animator",
-                    &mut clicked,
-                );
-                self.menu_command(
-                    ui,
-                    "window.load_workspace_compact",
-                    self.preset.name == "Compact Laptop",
-                    &mut clicked,
-                );
-                let custom = list_available_presets(self.user_workspaces_dir.as_deref());
-                let user_items: Vec<(String, String)> = custom
-                    .into_iter()
-                    .filter(|(_, _, is_builtin)| !is_builtin)
-                    .map(|(stem, name, _)| (stem, name))
-                    .collect();
-                if !user_items.is_empty() {
-                    ui.separator();
-                    for (stem, name) in user_items {
+        }
+    }
+
+    fn draw_menu_entries(
+        &self,
+        ui: &Ui,
+        entries: &'static [MenuEntry],
+        clicked: &mut Option<String>,
+        load_custom_ws: &mut Option<String>,
+    ) {
+        for entry in entries {
+            match *entry {
+                MenuEntry::Command(id) => {
+                    self.menu_command(ui, id, self.menu_checked(id), clicked);
+                }
+                MenuEntry::Separator => ui.separator(),
+                MenuEntry::Submenu(title, inner) => {
+                    if let Some(_sub) = ui.begin_menu(title) {
+                        self.draw_menu_entries(ui, inner, clicked, load_custom_ws);
+                    }
+                }
+                MenuEntry::Dynamic(DynamicMenu::UserWorkspacePresets) => {
+                    let custom = list_available_presets(self.user_workspaces_dir.as_deref());
+                    for (stem, name, is_builtin) in custom {
+                        if is_builtin {
+                            continue;
+                        }
                         if ui.menu_item_enabled_selected(
                             &name,
                             None::<&str>,
                             self.preset.name == name,
                             true,
                         ) {
-                            load_custom_ws = Some(stem);
+                            *load_custom_ws = Some(stem);
                         }
                     }
                 }
             }
-            if let Some(_km) = ui.begin_menu("Keymap Preset") {
-                for preset_id in KeymapPresetId::ALL {
-                    self.menu_command(
-                        ui,
-                        preset_id.command_id(),
-                        self.keymap_preset == preset_id,
-                        &mut clicked,
-                    );
-                }
-            }
-            ui.separator();
-            self.menu_command(ui, "window.tear_off_panel", false, &mut clicked);
-            self.menu_command(ui, "window.save_workspace", false, &mut clicked);
-            self.menu_command(ui, "window.reset_workspace", false, &mut clicked);
-            self.menu_command(ui, "script.console", false, &mut clicked);
         }
-        if let Some(_m) = ui.begin_menu(self.strings.menu_title("help", "Help")) {
-            let about_label = format!("About {}", self.strings.app.name);
-            if ui.menu_item("Memory") {
-                self.memory_open = true;
-            }
-            if ui.menu_item(about_label) {
-                self.about_open = true;
-            }
-        }
+    }
 
+    /// Menu bar generated from the command catalog (`EMAD 12.4`, M3-00c).
+    fn draw_main_menus(&mut self, ui: &Ui) {
+        let mut clicked: Option<String> = None;
+        let mut load_custom_ws: Option<String> = None;
+        for menu in MENU_BAR {
+            if let Some(_m) = ui.begin_menu(self.strings.menu_title(menu.id, menu.title)) {
+                self.draw_menu_entries(ui, menu.entries, &mut clicked, &mut load_custom_ws);
+            }
+        }
         if let Some(stem) = load_custom_ws {
             let _ = self.load_workspace_by_id(&stem);
         }
@@ -3637,6 +3502,9 @@ mod tests {
                         }
                         "window.keymap_blender" => shell.keymap_preset() == KeymapPresetId::Blender,
                         "view.show_page_navigation" => shell.show_page_nav != nav_before,
+                        "view.safe_area" => shell.viewer.safe_area,
+                        "help.memory" => shell.memory_open,
+                        "help.about" => shell.about_open,
                         "view.show_page_icons_and_labels" => shell.show_page_labels,
                         "view.show_page_icons_only" => !shell.show_page_labels,
                         _ => false,
