@@ -47,7 +47,15 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-00d` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-01` done).
+  - M3-01: `umbra-core::media` pool commands (import with image-sequence grouping, new bin, move,
+    clip colour, user metadata, relink), each one undo step; `app.import_media`, `media.new_bin`,
+    `clip.color`, `media.relink`, `app.undo` and `app.redo` are active (gesture grouping and
+    autosave remain M3-11). Metadata panel shows clip properties and edits Scene, Shot, Take,
+    Keywords and Comments. Hover scrub shows the source frame under the cursor on pool tiles;
+    decoded thumbnail images on tiles arrive with the M3-02 viewer decode path. `indexmap` and
+    `insta` enabled. Fingerprint mtime is now `i64` (RON cannot store `i128`, which made projects
+    with fingerprinted media unsavable).
   - M3-00d: Media and Edit default layouts follow the measured Resolve 21.1.1 regions (unit test
     within 5 %, UI_TOKENS 8.4); panels show empty states and toolbars (UI_TOKENS 8.5); Media Storage
     lists volumes, folders and media files, Media Pool shows bins and Smart Bins in thumbnail and

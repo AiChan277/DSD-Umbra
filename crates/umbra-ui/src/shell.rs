@@ -68,6 +68,22 @@ pub enum CommandOutcome {
     Unknown(String),
 }
 
+/// Media probe callback (`umbra_ffi::probe_media` mapped to `MediaMetadata` in the app).
+type ProbeFn =
+    dyn Fn(&std::path::Path) -> Result<umbra_core::project::MediaMetadata, String> + Send + Sync;
+
+#[derive(Clone)]
+pub struct MediaProbe(pub std::sync::Arc<ProbeFn>);
+
+impl std::fmt::Debug for MediaProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MediaProbe")
+    }
+}
+
+/// Project undo history depth (ARCH 9.2 budget).
+const PROJECT_UNDO_LIMIT: usize = 500;
+
 #[derive(Debug, Clone)]
 struct TornOffState {
     title: String,
@@ -177,6 +193,10 @@ pub struct UiShellState {
     project_settings_status: Option<(String, bool)>,
     /// Media Storage / Media Pool view state and toolbar clicks (M3-00d).
     panel_content: crate::panel_content::PanelContentState,
+    /// Undo history of the open project (M3-01 pool edits; gesture grouping is M3-11).
+    project_undo: umbra_core::command::UndoStack,
+    /// Media probe for imports (FFmpeg in the app); `None` reports imports as unsupported.
+    media_probe: Option<MediaProbe>,
 }
 
 impl UiShellState {
@@ -255,6 +275,8 @@ impl UiShellState {
             project_settings_category: 0,
             project_settings_status: None,
             panel_content: crate::panel_content::PanelContentState::default(),
+            project_undo: umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT),
+            media_probe: None,
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
             preferences_open: false,
@@ -781,6 +803,143 @@ impl UiShellState {
         self.current_project.as_ref().map(|(_, p)| p)
     }
 
+    /// Install the media probe used by `app.import_media` (the app passes FFmpeg's probe).
+    pub fn set_media_probe(&mut self, probe: MediaProbe) {
+        self.media_probe = Some(probe);
+    }
+
+    /// Panel state of Media Storage, Media Pool and Metadata (selection, picks, views).
+    pub fn panel_content_mut(&mut self) -> &mut crate::panel_content::PanelContentState {
+        &mut self.panel_content
+    }
+
+    /// Run one undoable Media Pool edit on the open project.
+    fn run_pool_edit(
+        &mut self,
+        make: impl FnOnce(
+            &umbra_core::project::MediaPool,
+        ) -> umbra_core::CoreResult<umbra_core::media::PoolEdit>,
+    ) -> Result<String, String> {
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let edit = make(&project.media_pool).map_err(|e| e.to_string())?;
+        let label = umbra_core::command::Command::label(&edit);
+        self.project_undo.execute(project, Box::new(edit)).map_err(|e| e.to_string())?;
+        Ok(label)
+    }
+
+    /// Apply a pool action from a panel (import, clip colour, metadata field).
+    pub fn apply_pool_action(
+        &mut self,
+        action: crate::panel_content::PoolAction,
+    ) -> Result<String, String> {
+        use crate::panel_content::PoolAction;
+        let bin = self.selected_bin();
+        match action {
+            PoolAction::Import(paths) => {
+                let probe = self
+                    .media_probe
+                    .clone()
+                    .ok_or("media import needs the FFmpeg probe (built without media backend)")?;
+                let mut skipped = Vec::new();
+                let probe_fn = |p: &std::path::Path| (probe.0)(p);
+                let result = self.run_pool_edit(|pool| {
+                    let (edit, plan) =
+                        umbra_core::media::import_command(pool, &paths, bin, &probe_fn)?;
+                    skipped = plan.skipped;
+                    Ok(edit)
+                });
+                result.map(|label| {
+                    if skipped.is_empty() {
+                        label
+                    } else {
+                        format!("{label}; {} skipped", skipped.len())
+                    }
+                })
+            }
+            PoolAction::SetColor(color) => {
+                let ids = self.panel_content.pool_selected.clone();
+                self.run_pool_edit(|pool| umbra_core::media::clip_color_command(pool, &ids, color))
+            }
+            PoolAction::SetMetadata { id, key, value } => self.run_pool_edit(|pool| {
+                umbra_core::media::set_user_metadata_command(pool, id, &key, &value)
+            }),
+        }
+    }
+
+    /// Handlers of the Media page commands and project undo/redo (M3-01).
+    fn run_media_command(&mut self, id: &str) -> Result<String, String> {
+        match id {
+            "app.import_media" => {
+                let targets = self.panel_content.import_targets();
+                if targets.is_empty() {
+                    return Err("Select files or a folder in Media Storage to import".to_owned());
+                }
+                self.apply_pool_action(crate::panel_content::PoolAction::Import(targets))
+            }
+            "media.new_bin" => {
+                self.run_pool_edit(|pool| umbra_core::media::new_bin_command(pool, "Bin", None))
+            }
+            "clip.color" => {
+                if self.panel_content.pool_selected.is_empty() {
+                    return Err("Select clips in the Media Pool first".to_owned());
+                }
+                let color =
+                    self.panel_content.clip_color.or(Some(umbra_core::project::ClipColor::Orange));
+                self.apply_pool_action(crate::panel_content::PoolAction::SetColor(color))
+            }
+            "media.relink" => {
+                let Some(dir) = self.panel_content.storage_selected.clone() else {
+                    return Err("Select the folder to search in Media Storage".to_owned());
+                };
+                let cache = umbra_core::cache::CacheLayout::new(
+                    crate::commands::default_user_data_dir().join("cache"),
+                );
+                let mut report = umbra_core::cache::RelinkReport::default();
+                let r = self.run_pool_edit(|pool| {
+                    let (edit, rep) =
+                        umbra_core::media::relink_command(pool, &[dir.as_path()], &cache)?;
+                    report = rep;
+                    Ok(edit)
+                });
+                r.map(|_| {
+                    format!(
+                        "Relinked {} clip(s), {} still offline",
+                        report.relinked_items.len(),
+                        report.still_offline.len()
+                    )
+                })
+            }
+            "app.undo" | "app.redo" => {
+                let Some((_, project)) = self.current_project.as_mut() else {
+                    return Err("no project is open".to_owned());
+                };
+                let r = if id == "app.undo" {
+                    self.project_undo.undo(project)
+                } else {
+                    self.project_undo.redo(project)
+                };
+                r.map(|label| format!("{} {label}", if id == "app.undo" { "Undo" } else { "Redo" }))
+                    .map_err(|e| e.to_string())
+            }
+            _ => Err(format!("{id} has no media handler")),
+        }
+    }
+
+    /// Bin that new clips go into: the selected manual bin, else Master.
+    fn selected_bin(&self) -> umbra_core::ids::BinId {
+        let key = self.panel_content.pool_bin.as_deref();
+        self.current_project
+            .as_ref()
+            .and_then(|(_, p)| {
+                p.media_pool.bins.iter().find(|b| {
+                    b.smart_rules.is_none() && Some(format!("{:?}", b.id).as_str()) == key
+                })
+            })
+            .map_or(umbra_core::media::MASTER_BIN, |b| b.id)
+    }
+
     /// Apply one Project Manager gesture (also the scripting entry point, `EMAD 2.5`).
     pub fn apply_project_manager_action(
         &mut self,
@@ -792,6 +951,8 @@ impl UiShellState {
         if let PmOutcome::Opened { key, project } = self.project_manager.apply(lib, action)? {
             self.project_title.clone_from(&project.name);
             self.current_project = Some((key, *project));
+            self.project_undo = umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT);
+            self.panel_content.pool_selected.clear();
             self.project_manager_open = false;
         } else if let Some((key, project)) = self.current_project.as_mut() {
             // Keep the loaded document's name in step with a rename in the library.
@@ -1173,6 +1334,21 @@ impl UiShellState {
                 self.project_manager_open = self.project_library.is_some();
                 self.project_manager.open_new_project_dialog();
             }
+            "app.import_media" | "media.new_bin" | "clip.color" | "media.relink" | "app.undo"
+            | "app.redo" => {
+                let result = self.run_media_command(spec.id);
+                match result {
+                    Ok(label) => {
+                        // Keep the handler's message (counts, undo label) instead of the title.
+                        self.last_command_status = Some((label, false));
+                        return CommandOutcome::Executed(spec.id);
+                    }
+                    Err(message) => {
+                        self.last_command_status = Some((message.clone(), true));
+                        return CommandOutcome::Failed { id: spec.id, message };
+                    }
+                }
+            }
             "app.save" => {
                 if let Err(e) = self.save_current_project() {
                     let message = format!("Save failed: {e}");
@@ -1425,6 +1601,13 @@ impl UiShellState {
         // Panel toolbar clicks (M3-00d) go through the dispatcher like menus and shortcuts.
         if let Some(cmd) = self.panel_content.pending_command.take() {
             let _ = self.dispatch_command(&cmd);
+        }
+        for action in std::mem::take(&mut self.panel_content.pending_pool) {
+            let status = self.apply_pool_action(action);
+            self.last_command_status = Some(match status {
+                Ok(label) => (label, false),
+                Err(e) => (e, true),
+            });
         }
 
         // 6. Command Palette, Keyboard Customization, Preferences, Save Workspace, and About dialogs.
@@ -3288,8 +3471,9 @@ mod tests {
         assert_eq!(shell.keymap_preset(), KeymapPresetId::Premiere);
         assert_eq!(shell.keymap().resolve(Page::Media, "Alt+Shift+4"), Some("page.color"));
 
+        // Undo needs an open project.
         let undo = shell.dispatch_command("app.undo");
-        assert!(matches!(undo, CommandOutcome::DisabledUntil { task: "M3-11", .. }));
+        assert!(matches!(undo, CommandOutcome::Failed { id: "app.undo", .. }));
         Ok(())
     }
 
@@ -3451,6 +3635,23 @@ mod tests {
         assert!(!shell.project_manager_open());
         assert_eq!(shell.current_project().map(|p| p.name.as_str()), Some("Cmd Test"));
 
+        // Media page setup (M3-01): one clip imported, a second one waiting in the folder.
+        let media_dir = library_root.join("media");
+        std::fs::create_dir_all(&media_dir)?;
+        std::fs::write(media_dir.join("a.mov"), b"clip a")?;
+        std::fs::write(media_dir.join("b.mov"), b"clip b")?;
+        shell.set_media_probe(MediaProbe(std::sync::Arc::new(|_| {
+            Ok(umbra_core::project::MediaMetadata::default())
+        })));
+        shell.apply_pool_action(crate::panel_content::PoolAction::Import(vec![
+            media_dir.join("a.mov"),
+        ]))?;
+        let first = shell.current_project().ok_or("project")?.media_pool.items[0].id;
+        shell.panel_content.pool_selected = vec![first];
+        shell.panel_content.storage_selected = Some(media_dir.clone());
+        let pool = |s: &UiShellState| s.current_project().map(|p| p.media_pool.clone());
+        let status_starts = |s: &UiShellState, p: &str| matches!(&s.last_command_status, Some((m, false)) if m.starts_with(p));
+
         assert!(matches!(
             shell.dispatch_command("nonexistent.command"),
             CommandOutcome::Unknown(_)
@@ -3517,6 +3718,12 @@ mod tests {
                         "view.show_page_navigation" => shell.show_page_nav != nav_before,
                         "view.safe_area" => shell.viewer.safe_area,
                         "help.memory" => shell.memory_open,
+                        "app.undo" => status_starts(&shell, "Undo"),
+                        "app.redo" => status_starts(&shell, "Redo"),
+                        "app.import_media" => pool(&shell).is_some_and(|p| p.items.len() == 2),
+                        "media.new_bin" => pool(&shell).is_some_and(|p| !p.bins.is_empty()),
+                        "clip.color" => pool(&shell).is_some_and(|p| p.items[0].color.is_some()),
+                        "media.relink" => status_starts(&shell, "Relinked"),
                         "help.about" => shell.about_open,
                         "view.show_page_icons_and_labels" => shell.show_page_labels,
                         "view.show_page_icons_only" => !shell.show_page_labels,

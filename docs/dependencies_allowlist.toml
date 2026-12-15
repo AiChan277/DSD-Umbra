@@ -29,7 +29,7 @@ pollster         = { version = "1.0.3",   license = "Apache-2.0 OR MIT", status 
 bytemuck         = { version = "1.25.2",  license = "Zlib OR Apache-2.0 OR MIT", status = "active", first_use = "M1-07" }
 half             = { version = "2.7.1",   license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-08" }
 slotmap          = { version = "1.1.1",   license = "Zlib",              status = "active",   first_use = "M1-07" }
-indexmap         = { version = "2.14.2",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M3-01" }
+indexmap         = { version = "2.14.2",  license = "MIT OR Apache-2.0", status = "active",   first_use = "M3-01" }
 serde_json       = { version = "1.0",     license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-01" }
 sha2             = { version = "0.10",    license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-06" }
 exr              = { version = "1.74.3",  license = "BSD-3-Clause",      status = "active",   first_use = "M2-08" }
@@ -43,7 +43,7 @@ rubato           = { version = "5.1.0",   license = "MIT",               status 
 mlua             = { version = "0.12.3",  license = "MIT",               status = "reserved", first_use = "M7-17" }
 rhai             = { version = "1.27.0",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-17" }
 notify           = { version = "9.0.0",   license = "CC0-1.0 OR Artistic-2.0", status = "reserved", first_use = "M7-16" }
-insta            = { version = "1.49.0",  license = "Apache-2.0",        status = "reserved", first_use = "M3-01" }
+insta            = { version = "1.49.0",  license = "Apache-2.0",        status = "active",   first_use = "M3-01" }
 criterion        = { version = "0.8.2",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M4-09" }
 # Approved by licence, version pinned by the task that first uses it (latest release at that time).
 rustybuzz        = { version = "pin-at-first-use", license = "MIT",               status = "reserved", first_use = "M3-12", purpose = "text shaping" }

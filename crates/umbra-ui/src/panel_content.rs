@@ -10,7 +10,9 @@ use crate::pages::Panel;
 use crate::theme::{ScaledMetrics, Theme};
 use dear_imgui_rs::{ItemHoveredFlags, StyleColor, Ui};
 use std::path::{Path, PathBuf};
-use umbra_core::project::{MediaKind, MediaPool};
+use umbra_core::ids::MediaId;
+use umbra_core::media::media_kind_for_path;
+use umbra_core::project::{ClipColor, MediaItem, MediaKind, MediaPool};
 
 /// Thumbnail grid or list with columns (Media Storage and Media Pool).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -32,7 +34,76 @@ pub struct PanelContentState {
     pub pool_bin: Option<String>,
     /// Command clicked in a panel toolbar this frame; the shell dispatches it.
     pub pending_command: Option<String>,
+    /// Files picked in Media Storage (click, Ctrl+click adds); import takes these or the folder.
+    pub storage_picked: Vec<PathBuf>,
+    /// Clips selected in the Media Pool.
+    pub pool_selected: Vec<MediaId>,
+    /// Colour `clip.color` applies (last one chosen in the clip context menu).
+    pub clip_color: Option<ClipColor>,
+    /// Pool edits requested by the panels this frame; the shell turns them into undoable commands.
+    pub pending_pool: Vec<PoolAction>,
+    /// Metadata panel text fields being edited: (clip, key, text).
+    metadata_edit: Option<(MediaId, String, String)>,
     volumes: Option<Vec<PathBuf>>,
+}
+
+/// A Media Pool change requested from a panel (EMAD 3.2, 3.3).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PoolAction {
+    Import(Vec<PathBuf>),
+    SetColor(Option<ClipColor>),
+    SetMetadata { id: MediaId, key: String, value: String },
+}
+
+impl PanelContentState {
+    /// What `app.import_media` imports: the picked files, else the selected folder.
+    #[must_use]
+    pub fn import_targets(&self) -> Vec<PathBuf> {
+        if self.storage_picked.is_empty() {
+            self.storage_selected.iter().cloned().collect()
+        } else {
+            self.storage_picked.clone()
+        }
+    }
+}
+
+/// Editable user metadata fields of the Metadata panel (EMAD 3.3, Resolve "Shot & Scene").
+pub const USER_FIELDS: [&str; 5] = ["Scene", "Shot", "Take", "Keywords", "Comments"];
+
+/// Source frame shown when hovering at `x` (0..`width`) over a clip of `duration` frames
+/// (hover scrub, EMAD 3.1).
+#[must_use]
+pub fn scrub_frame(x: f32, width: f32, duration: i64) -> i64 {
+    if duration <= 0 || width <= 0.0 {
+        return 0;
+    }
+    let t = (x / width).clamp(0.0, 1.0);
+    ((t * duration as f32) as i64).min(duration - 1)
+}
+
+/// Display colour of a clip colour label (sRGB).
+#[must_use]
+pub const fn clip_color_rgb(c: ClipColor) -> [f32; 4] {
+    let (r, g, b) = match c {
+        ClipColor::Orange => (235, 110, 1),
+        ClipColor::Apricot => (255, 168, 51),
+        ClipColor::Yellow => (226, 169, 28),
+        ClipColor::Lime => (159, 198, 21),
+        ClipColor::Olive => (94, 153, 32),
+        ClipColor::Green => (68, 143, 101),
+        ClipColor::Teal => (0, 152, 153),
+        ClipColor::Navy => (21, 98, 132),
+        ClipColor::Blue => (67, 117, 161),
+        ClipColor::Purple => (144, 99, 177),
+        ClipColor::Violet => (208, 86, 141),
+        ClipColor::Pink => (233, 140, 181),
+        ClipColor::Tan => (185, 175, 151),
+        ClipColor::Beige => (196, 160, 124),
+        ClipColor::Brown => (153, 102, 0),
+        ClipColor::Chocolate => (140, 90, 63),
+        ClipColor::Amber => (232, 163, 60),
+    };
+    [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
 }
 
 /// Empty-state headline and hint of a panel, `None` for panels that always draw content.
@@ -100,18 +171,10 @@ pub fn toolbar_commands(panel: Panel) -> &'static [&'static str] {
     }
 }
 
-/// Media file extensions listed in Media Storage (`EMAD 7.1` containers and image formats).
-const MEDIA_EXTENSIONS: &[&str] = &[
-    "mov", "mp4", "m4v", "mkv", "mxf", "avi", "webm", "png", "exr", "dpx", "tif", "tiff", "jpg",
-    "jpeg", "wav", "aif", "aiff", "flac", "mp3", "m4a", "glb", "gltf", "fbx", "vrm",
-];
-
-/// Whether `path` has a media extension Media Storage lists.
+/// Whether `path` is a file Media Storage lists (`umbra_core::media::media_kind_for_path`).
 #[must_use]
 pub fn is_media_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| MEDIA_EXTENSIONS.iter().any(|m| m.eq_ignore_ascii_case(e)))
+    media_kind_for_path(path).is_some()
 }
 
 /// Mounted volumes: drive roots `A:\` to `Z:\` that exist on Windows, `/` elsewhere.
@@ -227,7 +290,8 @@ fn view_toggle(ui: &Ui, id: &str, view: &mut BrowseView) {
 }
 
 /// Media Storage: volume and folder tree on the left, media files of the selected folder on the
-/// right in thumbnail or list view (`EMAD 3.1`).
+/// right in thumbnail or list view; click picks a file, Ctrl+click adds, double-click imports
+/// (`EMAD 3.1`).
 pub fn draw_media_storage(
     ui: &Ui,
     theme: &Theme,
@@ -243,8 +307,12 @@ pub fn draw_media_storage(
     let volumes = state.volumes.get_or_insert_with(mounted_volumes).clone();
     let tree_w = (ui.content_region_avail()[0] * 0.4).max(120.0);
     ui.child_window("##storage_tree").size([tree_w, 0.0]).build(|| {
+        let before = state.storage_selected.clone();
         for v in &volumes {
             draw_folder_node(ui, v, &mut state.storage_selected, 0);
+        }
+        if state.storage_selected != before {
+            state.storage_picked.clear();
         }
     });
     ui.same_line();
@@ -269,10 +337,51 @@ pub fn draw_media_storage(
             );
             return;
         }
-        let names: Vec<(String, &'static str)> =
-            files.iter().map(|f| (display_name(f), kind_label_for_path(f))).collect();
-        draw_items(ui, theme, metrics, state.storage_view, &names, "storage");
+        let items: Vec<Tile> = files
+            .iter()
+            .map(|f| Tile {
+                name: display_name(f),
+                kind: kind_label_for_path(f),
+                color: None,
+                duration: 0,
+                selected: state.storage_picked.contains(f),
+            })
+            .collect();
+        let ev = draw_items(ui, theme, metrics, state.storage_view, &items, "storage");
+        if let Some((idx, click)) = ev.clicked
+            && let Some(f) = files.get(idx)
+        {
+            pick(&mut state.storage_picked, f.clone(), click);
+        }
+        if let Some(idx) = ev.activated
+            && let Some(f) = files.get(idx)
+        {
+            state.pending_pool.push(PoolAction::Import(vec![f.clone()]));
+        }
     });
+}
+
+/// Click kind on a tile: plain click replaces the selection, Ctrl+click toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Click {
+    Replace,
+    Toggle,
+}
+
+fn pick<T: PartialEq>(sel: &mut Vec<T>, item: T, click: Click) {
+    match click {
+        Click::Replace => {
+            sel.clear();
+            sel.push(item);
+        }
+        Click::Toggle => {
+            if let Some(pos) = sel.iter().position(|x| *x == item) {
+                sel.remove(pos);
+            } else {
+                sel.push(item);
+            }
+        }
+    }
 }
 
 fn draw_folder_node(ui: &Ui, dir: &Path, selected: &mut Option<PathBuf>, depth: u32) {
@@ -296,12 +405,7 @@ fn draw_folder_node(ui: &Ui, dir: &Path, selected: &mut Option<PathBuf>, depth: 
 }
 
 fn kind_label_for_path(p: &Path) -> &'static str {
-    match p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
-        Some("wav" | "aif" | "aiff" | "flac" | "mp3" | "m4a") => "Audio",
-        Some("png" | "exr" | "dpx" | "tif" | "tiff" | "jpg" | "jpeg") => "Image",
-        Some("glb" | "gltf" | "fbx" | "vrm") => "3D",
-        _ => "Video",
-    }
+    media_kind_for_path(p).map_or("File", kind_label)
 }
 
 const fn kind_label(kind: MediaKind) -> &'static str {
@@ -310,49 +414,110 @@ const fn kind_label(kind: MediaKind) -> &'static str {
         MediaKind::Image => "Image",
         MediaKind::ImageSequence => "Sequence",
         MediaKind::Audio => "Audio",
-        _ => "3D",
+        MediaKind::Model3d => "3D",
+        MediaKind::Vector => "Vector",
+        MediaKind::Generator => "Generator",
     }
 }
 
-/// Item grid (tile with kind badge and name) or list (name, kind). Image thumbnails are drawn
-/// from the thumbnail cache by M3-01; until then tiles show the media kind.
+/// One tile or list row of Media Storage or the Media Pool.
+struct Tile {
+    name: String,
+    kind: &'static str,
+    color: Option<ClipColor>,
+    /// Frames, for hover scrub; 0 = no scrub.
+    duration: i64,
+    selected: bool,
+}
+
+#[derive(Default)]
+struct ItemEvents {
+    clicked: Option<(usize, Click)>,
+    activated: Option<usize>,
+    context: Option<usize>,
+}
+
+/// Item grid (tile with kind badge, colour strip, hover-scrub frame) or list (name, type).
+/// Decoded thumbnail images arrive with the M3-02 viewer decode path; tiles show the media kind.
 fn draw_items(
     ui: &Ui,
     theme: &Theme,
     metrics: &ScaledMetrics,
     view: BrowseView,
-    items: &[(String, &'static str)],
+    items: &[Tile],
     id: &str,
-) {
+) -> ItemEvents {
+    let mut ev = ItemEvents::default();
+    let ctrl = ui.io().key_ctrl();
+    let click = if ctrl { Click::Toggle } else { Click::Replace };
     match view {
         BrowseView::Thumbnails => {
             let tile = [112.0 * metrics.dpi_scale, 63.0 * metrics.dpi_scale];
             let avail = ui.content_region_avail()[0];
             let gap = 8.0 * metrics.dpi_scale;
             let per_row = ((avail + gap) / (tile[0] + gap)).floor().max(1.0) as usize;
-            for (i, (name, kind)) in items.iter().enumerate() {
+            for (i, it) in items.iter().enumerate() {
                 if i % per_row != 0 {
                     ui.same_line_with_spacing(0.0, gap);
                 }
                 ui.group(|| {
                     let p0 = ui.cursor_screen_pos();
+                    ui.invisible_button(format!("##{id}_tile{i}"), tile);
+                    let hovered = ui.is_item_hovered();
+                    if ui.is_item_clicked() {
+                        ev.clicked = Some((i, click));
+                    }
+                    if hovered && ui.is_mouse_double_clicked(dear_imgui_rs::MouseButton::Left) {
+                        ev.activated = Some(i);
+                    }
+                    if ui.is_item_clicked_with_button(dear_imgui_rs::MouseButton::Right) {
+                        ev.context = Some(i);
+                    }
+                    let scrub = (hovered && it.duration > 0)
+                        .then(|| scrub_frame(ui.io().mouse_pos()[0] - p0[0], tile[0], it.duration));
                     ui.with_window_draw_list(|dl| {
-                        dl.add_rect(
-                            p0,
-                            [p0[0] + tile[0], p0[1] + tile[1]],
-                            crate::panels::hex_color(theme.colors.tile),
-                        )
-                        .filled(true)
-                        .rounding(metrics.rounding_px)
-                        .build();
+                        let p1 = [p0[0] + tile[0], p0[1] + tile[1]];
+                        dl.add_rect(p0, p1, crate::panels::hex_color(theme.colors.tile))
+                            .filled(true)
+                            .rounding(metrics.rounding_px)
+                            .build();
+                        if it.selected {
+                            dl.add_rect(p0, p1, crate::panels::hex_color(theme.colors.accent))
+                                .rounding(metrics.rounding_px)
+                                .thickness(2.0)
+                                .build();
+                        }
+                        if let Some(c) = it.color {
+                            let strip = [p1[0], p0[1] + 4.0 * metrics.dpi_scale];
+                            dl.add_rect(
+                                p0,
+                                strip,
+                                dear_imgui_rs::Color::from_array(clip_color_rgb(c)),
+                            )
+                            .filled(true)
+                            .build();
+                        }
                         dl.add_text(
-                            [p0[0] + 6.0, p0[1] + 4.0],
+                            [p0[0] + 6.0, p0[1] + 6.0],
                             crate::panels::hex_color(theme.colors.text_dim),
-                            kind,
+                            it.kind,
                         );
+                        if let Some(f) = scrub {
+                            let x = p0[0] + tile[0] * (f as f32 + 0.5) / it.duration as f32;
+                            dl.add_line(
+                                [x, p0[1]],
+                                [x, p1[1]],
+                                crate::panels::hex_color(theme.colors.playhead),
+                            )
+                            .build();
+                            dl.add_text(
+                                [p0[0] + 6.0, p1[1] - metrics.font_body_px - 4.0],
+                                crate::panels::hex_color(theme.colors.text_hi),
+                                format!("{f}"),
+                            );
+                        }
                     });
-                    ui.dummy(tile);
-                    let short: String = name.chars().take(18).collect();
+                    let short: String = it.name.chars().take(18).collect();
                     ui.text(short);
                 });
             }
@@ -362,20 +527,45 @@ fn draw_items(
                 ui.table_setup_column("Clip Name", dear_imgui_rs::TableColumnFlags::NONE, None);
                 ui.table_setup_column("Type", dear_imgui_rs::TableColumnFlags::NONE, None);
                 ui.table_headers_row();
-                for (name, kind) in items {
+                for (i, it) in items.iter().enumerate() {
                     ui.table_next_row();
                     ui.table_next_column();
-                    ui.text(name);
+                    if ui
+                        .selectable_config(format!("{}##{id}_row{i}", it.name))
+                        .selected(it.selected)
+                        .allow_double_click(true)
+                        .build()
+                    {
+                        if ui.is_mouse_double_clicked(dear_imgui_rs::MouseButton::Left) {
+                            ev.activated = Some(i);
+                        } else {
+                            ev.clicked = Some((i, click));
+                        }
+                    }
+                    if ui.is_item_clicked_with_button(dear_imgui_rs::MouseButton::Right) {
+                        ev.context = Some(i);
+                    }
                     ui.table_next_column();
-                    ui.text(kind);
+                    ui.text(it.kind);
                 }
             }
         }
     }
+    ev
+}
+
+fn tile_for(m: &MediaItem, selected: bool) -> Tile {
+    Tile {
+        name: m.name.clone(),
+        kind: kind_label(m.kind),
+        color: m.color,
+        duration: m.metadata.duration_frames,
+        selected,
+    }
 }
 
 /// Media Pool: bins (Master, manual bins, Smart Bins) on the left, clips of the selected bin on
-/// the right (`EMAD 3.2`).
+/// the right; right-click sets the clip colour (`EMAD 3.2`).
 pub fn draw_media_pool(
     ui: &Ui,
     theme: &Theme,
@@ -399,11 +589,8 @@ pub fn draw_media_pool(
             for bin in pool.bins.iter().filter(|b| b.smart_rules.is_none()) {
                 let key = format!("{:?}", bin.id);
                 let label = format!("  {}##bin_{key}", bin.name);
-                if ui
-                    .selectable_config(&label)
-                    .selected(state.pool_bin.as_deref() == Some(key.as_str()))
-                    .build()
-                {
+                let sel = state.pool_bin.as_deref() == Some(key.as_str());
+                if ui.selectable_config(&label).selected(sel).build() {
                     state.pool_bin = Some(key);
                 }
             }
@@ -412,34 +599,135 @@ pub fn draw_media_pool(
         ui.text_disabled("Smart Bins");
         if let Some(pool) = pool {
             for bin in pool.bins.iter().filter(|b| b.smart_rules.is_some()) {
-                ui.text(format!("  {}", bin.name));
+                let key = format!("{:?}", bin.id);
+                let label = format!("  {}##sbin_{key}", bin.name);
+                let sel = state.pool_bin.as_deref() == Some(key.as_str());
+                if ui.selectable_config(&label).selected(sel).build() {
+                    state.pool_bin = Some(key);
+                }
             }
         }
         ui.text_colored(theme.colors.text_dim.to_rgba_f32(), "  Keywords");
     });
     ui.same_line();
     ui.child_window("##pool_items").size([0.0, 0.0]).build(|| {
-        let needle = state.pool_search.to_lowercase();
-        let items: Vec<(String, &'static str)> = pool
-            .map(|p| {
-                p.items
-                    .iter()
-                    .filter(|m| match &state.pool_bin {
-                        None => true,
-                        Some(k) => &format!("{:?}", m.bin) == k,
-                    })
-                    .filter(|m| needle.is_empty() || m.name.to_lowercase().contains(&needle))
-                    .map(|m| (m.name.clone(), kind_label(m.kind)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if items.is_empty() {
+        let Some(pool) = pool else {
             let (head, hint) = empty_state(Panel::MediaPool).unwrap_or(("", ""));
             draw_empty_state(ui, theme, metrics, head, hint);
-        } else {
-            draw_items(ui, theme, metrics, state.pool_view, &items, "pool");
+            return;
+        };
+        let clips = visible_clips(pool, state.pool_bin.as_deref(), &state.pool_search);
+        if clips.is_empty() {
+            let (head, hint) = empty_state(Panel::MediaPool).unwrap_or(("", ""));
+            draw_empty_state(ui, theme, metrics, head, hint);
+            return;
+        }
+        let tiles: Vec<Tile> =
+            clips.iter().map(|m| tile_for(m, state.pool_selected.contains(&m.id))).collect();
+        let ev = draw_items(ui, theme, metrics, state.pool_view, &tiles, "pool");
+        if let Some((idx, click)) = ev.clicked
+            && let Some(m) = clips.get(idx)
+        {
+            pick(&mut state.pool_selected, m.id, click);
+        }
+        if let Some(idx) = ev.context
+            && let Some(m) = clips.get(idx)
+        {
+            if !state.pool_selected.contains(&m.id) {
+                pick(&mut state.pool_selected, m.id, Click::Replace);
+            }
+            ui.open_popup("##pool_clip_menu");
+        }
+        if let Some(_p) = ui.begin_popup("##pool_clip_menu") {
+            ui.text_disabled("Clip Color");
+            if ui.menu_item("Clear Color") {
+                state.pending_pool.push(PoolAction::SetColor(None));
+            }
+            for c in ClipColor::ALL {
+                if ui.menu_item(format!("{c:?}")) {
+                    state.clip_color = Some(c);
+                    state.pending_pool.push(PoolAction::SetColor(Some(c)));
+                }
+            }
         }
     });
+}
+
+/// Clips of a bin key (`None` = Master: every clip not in a manual bin), filtered by search.
+fn visible_clips<'a>(pool: &'a MediaPool, bin: Option<&str>, search: &str) -> Vec<&'a MediaItem> {
+    let needle = search.to_lowercase();
+    let smart = bin.and_then(|k| {
+        pool.bins.iter().find(|b| format!("{:?}", b.id) == k).and_then(|b| b.smart_rules.as_ref())
+    });
+    let smart_ids = smart.map(|r| pool.smart_bin_items(r));
+    pool.items
+        .iter()
+        .filter(|m| match (bin, &smart_ids) {
+            (_, Some(ids)) => ids.contains(&m.id),
+            (None, None) => !pool.bins.iter().any(|b| b.id == m.bin && b.smart_rules.is_none()),
+            (Some(k), None) => format!("{:?}", m.bin) == k,
+        })
+        .filter(|m| needle.is_empty() || m.name.to_lowercase().contains(&needle))
+        .collect()
+}
+
+/// Metadata panel: read-only clip properties and the editable user fields of the first selected
+/// clip; an edited field is committed when it loses focus (EMAD 3.3).
+pub fn draw_metadata(
+    ui: &Ui,
+    theme: &Theme,
+    metrics: &ScaledMetrics,
+    state: &mut PanelContentState,
+    pool: Option<&MediaPool>,
+) {
+    let Some(m) = pool.and_then(|p| state.pool_selected.first().and_then(|id| p.item(*id))) else {
+        let (head, hint) = empty_state(Panel::Metadata).unwrap_or(("", ""));
+        draw_empty_state(ui, theme, metrics, head, hint);
+        return;
+    };
+    let md = &m.metadata;
+    ui.text(&m.name);
+    ui.text_disabled(&m.path);
+    ui.separator();
+    let rate = md
+        .frame_rate
+        .map_or("-".to_owned(), |r| format!("{:.3}", r.num as f64 / r.den.max(1) as f64));
+    for (k, v) in [
+        ("Type", kind_label(m.kind).to_owned()),
+        ("Resolution", format!("{}x{}", md.width, md.height)),
+        ("Frame rate", rate),
+        ("Frames", md.duration_frames.to_string()),
+        ("Codec", md.codec.clone()),
+        ("Audio", format!("{} ch {} Hz", md.audio_channels, md.audio_sample_rate)),
+        ("Reel", md.reel.clone()),
+    ] {
+        ui.text_colored(theme.colors.text_dim.to_rgba_f32(), k);
+        ui.same_line_with_pos(110.0 * metrics.dpi_scale);
+        ui.text(v);
+    }
+    ui.separator();
+    for key in USER_FIELDS {
+        let current = md.user.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.as_str());
+        let editing = matches!(&state.metadata_edit, Some((id, k, _)) if *id == m.id && k == key);
+        let mut text = match &state.metadata_edit {
+            Some((_, _, t)) if editing => t.clone(),
+            _ => current.to_owned(),
+        };
+        ui.text_colored(theme.colors.text_dim.to_rgba_f32(), key);
+        ui.same_line_with_pos(110.0 * metrics.dpi_scale);
+        ui.set_next_item_width(-1.0);
+        if ui.input_text(format!("##md_{key}"), &mut text).build() || ui.is_item_active() {
+            state.metadata_edit = Some((m.id, key.to_owned(), text.clone()));
+        }
+        if ui.is_item_deactivated_after_edit() && text != current {
+            state.pending_pool.push(PoolAction::SetMetadata {
+                id: m.id,
+                key: key.to_owned(),
+                value: text,
+            });
+            state.metadata_edit = None;
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,10 @@
+---
+source: crates/umbra-core/src/media.rs
+expression: pool_table(&project.media_pool)
+---
+dnxhr_hqx.mxf | Video | Dailies | 1920x1080 | 48 frames | 0 ch | color Some(Orange) | user [("Scene", "12A")] | fp f31d821c11c1
+h264_8bit.mp4 | Video | Master | 1920x1080 | 48 frames | 2 ch | color None | user [] | fp 3b3a4fee0f91
+hevc_10bit.mov | Video | Master | 3840x2160 | 48 frames | 0 ch | color None | user [] | fp 66e45be02dad
+prores_hq.mov | Video | Master | 1920x1080 | 48 frames | 2 ch | color None | user [] | fp fc28b3ac4ba7
+png_seq_[0001-0024].png | ImageSequence | Master | 1280x720 | 24 frames | 0 ch | color None | user [] | fp 89d871012639
+tone_1k.wav | Audio | Master | 0x0 | 0 frames | 2 ch | color None | user [] | fp 9b8d78611660

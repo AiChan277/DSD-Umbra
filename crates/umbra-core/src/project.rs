@@ -126,8 +126,9 @@ pub struct CapturePlayback {
 pub struct MediaFingerprint {
     /// Total byte size (or summed byte size across sequence frames).
     pub byte_len: u64,
-    /// File modification timestamp in nanoseconds since the Unix epoch (advisory).
-    pub modified_unix_ns: Option<i128>,
+    /// File modification timestamp in nanoseconds since the Unix epoch (advisory); i64 because
+    /// RON has no i128 (lasts until 2262).
+    pub modified_unix_ns: Option<i64>,
     /// Lowercase hex SHA-256 of `(byte_len, first <= 1 MiB, last <= 1 MiB)`.
     pub sha256: String,
 }
@@ -278,6 +279,53 @@ pub struct MediaItem {
     #[serde(default)]
     pub fingerprint: Option<MediaFingerprint>,
     pub bin: BinId,
+    /// Clip colour label (EMAD 3.2), `None` = no colour.
+    #[serde(default)]
+    pub color: Option<ClipColor>,
+}
+
+/// Clip colour labels: the Resolve colours plus Umbra amber (EMAD 3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClipColor {
+    Orange,
+    Apricot,
+    Yellow,
+    Lime,
+    Olive,
+    Green,
+    Teal,
+    Navy,
+    Blue,
+    Purple,
+    Violet,
+    Pink,
+    Tan,
+    Beige,
+    Brown,
+    Chocolate,
+    Amber,
+}
+
+impl ClipColor {
+    pub const ALL: [Self; 17] = [
+        Self::Orange,
+        Self::Apricot,
+        Self::Yellow,
+        Self::Lime,
+        Self::Olive,
+        Self::Green,
+        Self::Teal,
+        Self::Navy,
+        Self::Blue,
+        Self::Purple,
+        Self::Violet,
+        Self::Pink,
+        Self::Tan,
+        Self::Beige,
+        Self::Brown,
+        Self::Chocolate,
+        Self::Amber,
+    ];
 }
 
 /// Smart-bin rule (all rules must match).

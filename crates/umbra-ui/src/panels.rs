@@ -250,6 +250,8 @@ pub(crate) fn render_panel_body(
         crate::panel_content::draw_media_storage(ui, theme, metrics, content);
     } else if panel == Panel::MediaPool {
         crate::panel_content::draw_media_pool(ui, theme, metrics, content, pool);
+    } else if panel == Panel::Metadata {
+        crate::panel_content::draw_metadata(ui, theme, metrics, content, pool);
     } else {
         if is_torn_off || in_separate_os_window {
             let _text_col =

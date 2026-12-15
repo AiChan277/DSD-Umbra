@@ -801,8 +801,8 @@ fn encode_hex(bytes: &[u8]) -> String {
     s
 }
 
-fn system_time_unix_ns(t: SystemTime) -> Option<i128> {
-    t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_nanos() as i128)
+fn system_time_unix_ns(t: SystemTime) -> Option<i64> {
+    t.duration_since(UNIX_EPOCH).ok().map(|d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> CoreResult<()> {
@@ -868,6 +868,7 @@ mod tests {
             waveform_cache: None,
             fingerprint: Some(fp_orig.clone()),
             bin: BinId::new(),
+            color: None,
         }];
 
         // Resolve proxy while item already uses cache lookup by fingerprint.
@@ -968,6 +969,7 @@ mod tests {
                 sha256: "deadbeef".to_owned(),
             }),
             bin: BinId::new(),
+            color: None,
         });
 
         let mut clip =

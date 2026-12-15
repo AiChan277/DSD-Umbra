@@ -92,6 +92,7 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
                 waveform_cache: None,
                 fingerprint: None,
                 bin: BinId::from_u128(1),
+                color: None,
             });
             let mut c = Clip::new("testsrc2", ClipSource::Media(media_id), FrameRange::new(0, 48));
             c.id = ClipId::from_u128(10);

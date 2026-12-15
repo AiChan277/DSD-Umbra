@@ -16,9 +16,11 @@ glam.workspace = true
 thiserror.workspace = true
 ulid.workspace = true
 sha2.workspace = true
+indexmap.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+insta.workspace = true
 
 [lints]
 workspace = true

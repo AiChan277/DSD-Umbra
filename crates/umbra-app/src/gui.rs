@@ -566,6 +566,7 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
                 false
             }
         };
+        shell.set_media_probe(umbra_ui::shell::MediaProbe(Arc::new(probe_metadata)));
         if options.project_path.is_none() {
             match umbra_core::library::ProjectLibrary::open(data.join("projects")) {
                 Ok(library) => {
@@ -1607,6 +1608,25 @@ fn capture_offscreen_page_png(
         image::RgbaImage::from_raw(width, height, rgba).context("failed to build PNG buffer")?;
     img.save(out_path)?;
     Ok(())
+}
+
+/// FFmpeg probe mapped to the pool's metadata (`app.import_media`, EMAD 3.1).
+fn probe_metadata(path: &Path) -> Result<umbra_core::project::MediaMetadata, String> {
+    let p = umbra_ffi::probe_media(&path.to_string_lossy()).map_err(|e| e.to_string())?;
+    Ok(umbra_core::project::MediaMetadata {
+        width: p.width,
+        height: p.height,
+        frame_rate: (p.fps_num > 0 && p.fps_den > 0)
+            .then_some(umbra_core::time::Rational { num: p.fps_num, den: p.fps_den }),
+        duration_frames: p.duration_frames,
+        codec: p.codec,
+        pixel_format: p.pixel_format,
+        bit_depth: p.bit_depth,
+        audio_channels: p.audio_channels,
+        audio_sample_rate: p.audio_sample_rate,
+        start_timecode_frame: p.start_timecode_frame,
+        ..umbra_core::project::MediaMetadata::default()
+    })
 }
 
 #[cfg(test)]

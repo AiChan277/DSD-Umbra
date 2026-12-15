@@ -69,7 +69,7 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 half = { version = "2.7.1", features = ["bytemuck", "serde"] }
 slotmap = { version = "1.1.1", features = ["serde"] }
 ulid = { version = "3.0.0", features = ["serde"] }
-# indexmap = { version = "2.14.2", features = ["serde"] }
+indexmap = { version = "2.14.2", features = ["serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
 anyhow = "1.0.105"
 pollster = "1.0.3"
@@ -123,7 +123,7 @@ rubato = "5.1.0"
 # notify = "9.0.0"
 
 # Test tooling
-# insta = "1.49.0"
+insta = "1.49.0"
 proptest = "1.12.0"
 # criterion = "0.8.2"
 

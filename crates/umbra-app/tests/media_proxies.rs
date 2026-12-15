@@ -234,6 +234,7 @@ fn media_proxies_t6_fingerprint_relink_and_caches() {
         waveform_cache: None,
         fingerprint: None,
         bin: BinId::new(),
+        color: None,
     };
     let hq_proxy = generate_proxy_for_item(&mut hq_item, &cache, ProxyPresetKind::ProResProxyHalf)
         .expect("generate 960x540 proxy for prores_hq_10bit");
@@ -256,6 +257,7 @@ fn media_proxies_t6_fingerprint_relink_and_caches() {
         waveform_cache: None,
         fingerprint: Some(orig_fp.clone()),
         bin: BinId::new(),
+        color: None,
     };
 
     // Even before path relink, Playback > Use Proxy Media resolves proxy from `<cache>/proxies/<fp>.mov`.

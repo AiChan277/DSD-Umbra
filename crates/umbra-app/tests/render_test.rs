@@ -306,6 +306,7 @@ fn image_sequence_and_exr_media_render_cpu_and_gpu() {
         waveform_cache: None,
         fingerprint: None,
         bin: BinId::from_u128(1),
+        color: None,
     });
     proj.media_pool.items.push(MediaItem {
         id: exr_id,
@@ -317,6 +318,7 @@ fn image_sequence_and_exr_media_render_cpu_and_gpu() {
         waveform_cache: None,
         fingerprint: None,
         bin: BinId::from_u128(1),
+        color: None,
     });
 
     let mut tl = Timeline::new("Main", Rational::FPS_24);

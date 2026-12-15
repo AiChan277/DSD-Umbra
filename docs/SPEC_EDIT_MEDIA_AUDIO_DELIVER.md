@@ -230,8 +230,14 @@ per-file timeout of 10 s; unreadable files are listed with the FFmpeg error.
 
 Bins (nested), Smart Bins (rules over metadata: field, operator, value; all/any), Power Bins (shared
 across projects, stored in `<data>/powerbins.ron`). Views: thumbnails, list with sortable metadata
-columns, filmstrip. Clip colour labels (the eight Resolve colours plus Umbra amber). Relink: select
-offline clips, choose a folder, match by file name then fingerprint. Media management: copy, move or
+columns, filmstrip. Clip colour labels: the sixteen Resolve 21 colours (Orange, Apricot, Yellow,
+Lime, Olive, Green, Teal, Navy, Blue, Purple, Violet, Pink, Tan, Beige, Brown, Chocolate; PAR-MED-1:
+checked against the Resolve 21.1.1 clip context menu with M3-PAR) plus Umbra Amber. Relink
+(`media.relink`): offline clips are searched under the folder selected in Media Storage, matched by
+file name then fingerprint. Every pool change (import, new bin, move, colour, metadata field, relink)
+is one undo step. Import (`app.import_media`, Ctrl+I) takes the files picked in Media Storage, else
+the selected folder (recursively); files already in the pool are skipped and unreadable files are
+reported with the probe error. Items outside manual bins belong to the Master bin. Media management: copy, move or
 transcode used media with handles (M3-01, post-M3 for transcode).
 
 ### 3.3 Metadata
