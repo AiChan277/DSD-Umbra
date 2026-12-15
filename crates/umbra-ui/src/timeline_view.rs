@@ -344,6 +344,21 @@ pub fn draw_timeline(
             } else {
                 theme.colors.track_video
             };
+            // Transitions: a lighter band across the lower half of the edit (EMAD 4.4).
+            for tr in &track.transitions {
+                if let Some(r) = umbra_core::transition::span(track, tr)
+                    && r.end() >= first
+                    && r.start <= last
+                {
+                    let (tx0, tx1) =
+                        (x_of(r.start).max(lane_x), x_of(r.end()).min(lane_x + lane_w));
+                    let ym = 0.5 * (y0 + y1);
+                    dl.add_rect([tx0, ym], [tx1, y1], col(theme.colors.text))
+                        .filled(true)
+                        .rounding(2.0 * s)
+                        .build();
+                }
+            }
             let vis = visible_clips(track, first, last);
             for (k, clip) in vis.iter().enumerate() {
                 let cut_after = vis.get(k + 1).is_some_and(|n| n.range.start == clip.range.end());

@@ -381,6 +381,32 @@ Implementation rules (`umbra-core::trim`, M3-05):
   centred on the cut, requiring handles (if handles are missing the user is asked to shorten or use
   the available frames). Transitions are curves of progress with ease presets.
 
+  Implementation rules (`umbra-core::transition`, M3-08):
+
+  * A transition belongs to a track and names its outgoing and incoming clips, so ripples and moves
+    keep it on its edit; it is dropped after any edit that parts the two clips, pushes the
+    transition outside their frames or overlaps another transition on the track. Clips never
+    overlap (I-TL-1): the outgoing clip plays its handle frames after its out point and the
+    incoming clip its frames before its in point.
+  * Ctrl+T adds a Cross Dissolve of 1 s (rounded timeline rate) centred on the selected edit, on
+    its track and the linked clips' tracks; with no edit selected, on every auto-selected track
+    with a boundary at the cut nearest the playhead. At a clip end with no neighbour the
+    transition lies inside the clip (fade from or to transparent).
+  * Missing handles shorten the transition, still centred, to the frames available; with none it
+    is rejected (PAR-EDT-3: Resolve asks whether to trim the clips instead).
+  * Progress is `(frame - start) / duration` through the ease preset (Linear, In = t^2,
+    Out = 1 - (1 - t)^2, In-Out = smoothstep): 0 on the first frame, 0.5 at the cut of a centred
+    transition, 1 on the first frame after it.
+  * Video (`shaders/compositing/transition.wgsl`, CPU mirror `umbra-app::transitions`) on the two
+    premultiplied clip layers, each at its clip opacity: Cross Dissolve mixes; Dip to Colour mixes
+    to the colour by 0.5 and from it after; Wipe reveals the incoming clip where the position along
+    the angle's direction (+Y up, 0 deg = from the left) is below the progress, with softness as
+    a fraction of the frame; Iris does the same with the distance from the centre over the half
+    diagonal; Push moves both clips and Slide moves the incoming clip over the outgoing one, by
+    whole pixels along the angle. The result is composited Normal at opacity 1.
+  * Audio: equal-power crossfade, gains `cos(p x pi/2)` and `sin(p x pi/2)` (-3 dB each at the
+    midpoint); played by the M3-10 audio engine.
+
 ### 4.5 Clip transform, crop and sizing
 
 Inspector Transform (Resolve parity): Zoom X/Y (linked), Position X/Y (pixels at timeline

@@ -18,6 +18,7 @@ mod mem_report;
 mod render_gpu;
 mod render_ref;
 mod scenes;
+mod transitions;
 
 use clap::{Parser, ValueEnum};
 use std::path::{Path, PathBuf};

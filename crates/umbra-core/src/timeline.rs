@@ -116,7 +116,6 @@ pub enum ClipSource {
     Generator(Generator),
     /// Adjustment layer: grades/effects apply to everything below it.
     Adjustment,
-    Transition(Transition),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,8 +135,17 @@ pub enum Transition {
         angle_deg: f32,
         softness: f32,
     },
+    /// Both clips move: the incoming one pushes the outgoing one out of frame.
     Push {
         angle_deg: f32,
+    },
+    /// The incoming clip slides in over the still outgoing one.
+    Slide {
+        angle_deg: f32,
+    },
+    /// A circle opening from the centre.
+    Iris {
+        softness: f32,
     },
     /// User WGSL transition loaded by the hot-reload FX system.
     CustomWgsl {
@@ -229,6 +237,9 @@ pub struct Track {
     /// Auto Track Selector (EMAD 4.2): inserts and ripples move this track.
     #[serde(default = "default_true")]
     pub auto_select: bool,
+    /// Transitions at this track's edit points (EMAD 4.4, `crate::transition`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<crate::transition::TrackTransition>,
 }
 
 const fn default_true() -> bool {
@@ -249,6 +260,7 @@ impl Track {
             output_bus: None,
             clips: Vec::new(),
             auto_select: true,
+            transitions: Vec::new(),
         }
     }
 

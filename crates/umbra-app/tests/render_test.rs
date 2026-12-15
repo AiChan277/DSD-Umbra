@@ -157,6 +157,58 @@ fn m3_07_compositing_scenes_match_golden() {
     }
 }
 
+/// M3-08: every transition at progress 0, 0.5 and 1 equals its golden (CPU) and the GPU render
+/// matches the CPU reference within 1.
+#[test]
+fn m3_08_transition_frames_match_golden_and_gpu() {
+    let dir = work_dir("m3_08");
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let scene = dir.join("transitions.umbra");
+    let scene_s = scene.to_string_lossy().into_owned();
+    assert!(run(&["--make-test-scene", "transitions", "--out", &scene_s]).status.success());
+    assert_eq!(
+        std::fs::read_to_string(&scene).expect("read regen"),
+        std::fs::read_to_string(repo_root.join("tests/scenes/transitions.umbra"))
+            .expect("read committed scene"),
+        "committed transitions.umbra drifted from --make-test-scene"
+    );
+    let frames = [18, 24, 30, 42, 48, 54, 66, 72, 78, 90, 96, 102, 114, 120, 126, 138, 144, 150];
+    for f in frames {
+        let out = |b: &str| dir.join(format!("transitions_{b}_f{f}.png"));
+        for b in ["cpu-reference", "gpu"] {
+            let o = run(&[
+                "--render-test",
+                &scene_s,
+                "--frame",
+                &f.to_string(),
+                "--out",
+                &out(b).to_string_lossy(),
+                "--backend",
+                b,
+            ]);
+            if b == "gpu"
+                && !o.status.success()
+                && String::from_utf8_lossy(&o.stderr).contains("no suitable GPU adapter")
+                && std::env::var_os("CI").is_some()
+            {
+                eprintln!("SKIPPED GPU (CI without GPU adapter)");
+                continue;
+            }
+            assert!(o.status.success(), "{b} frame {f}: {}", String::from_utf8_lossy(&o.stderr));
+        }
+        let cpu = image::open(out("cpu-reference")).expect("cpu png").to_rgba8();
+        let golden = repo_root.join(format!("tests/golden/expected/transitions_f{f}.png"));
+        let expected = image::open(&golden)
+            .unwrap_or_else(|e| panic!("missing golden {}: {e}", golden.display()))
+            .to_rgba8();
+        assert_eq!(diff_stats(&cpu, &expected).0, 0, "frame {f} CPU differs from its golden");
+        if let Ok(gpu) = image::open(out("gpu")) {
+            let (max, mean) = diff_stats(&gpu.to_rgba8(), &cpu);
+            assert!(max <= 1 && mean <= 0.05, "frame {f} GPU vs CPU max {max} mean {mean}");
+        }
+    }
+}
+
 fn diff_stats(a: &image::RgbaImage, b: &image::RgbaImage) -> (u8, f64) {
     assert_eq!(a.dimensions(), b.dimensions(), "dimension mismatch");
     let mut max_diff = 0u8;

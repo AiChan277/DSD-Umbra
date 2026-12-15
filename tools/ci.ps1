@@ -72,6 +72,12 @@ try {
                 & $app --render-test "$RepoRoot\tests\scenes\$s.umbra" --frame 0 --out "$RepoRoot\tests\golden\expected\${s}_f0.png"
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
+            & $app --make-test-scene transitions --out "$RepoRoot\tests\scenes\transitions.umbra"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($f in 18, 24, 30, 42, 48, 54, 66, 72, 78, 90, 96, 102, 114, 120, 126, 138, 144, 150) {
+                & $app --render-test "$RepoRoot\tests\scenes\transitions.umbra" --frame $f --out "$RepoRoot\tests\golden\expected\transitions_f$f.png"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
             if (Test-Path "$RepoRoot\target\test-media\prores_hq_10bit.mov") {
                 & $app --make-test-scene media_testsrc2 --out "$RepoRoot\tests\scenes\media_testsrc2.umbra"
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -28,6 +28,7 @@ impl TimelineEdit {
         let mut after = tl.clone();
         edit(&mut after)?;
         relink_new_clips(tl, &mut after);
+        crate::transition::prune(&mut after);
         Ok(Self { label: label.into(), id: tl.id, before: tl.clone(), after })
     }
 

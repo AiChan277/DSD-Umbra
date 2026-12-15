@@ -181,7 +181,7 @@ pub fn empty_state(panel: Panel) -> Option<(&'static str, &'static str)> {
         Panel::Timeline => ("No timeline open", "Create a timeline with File > New Timeline"),
         Panel::AudioMeters | Panel::LoudnessMeter => ("No audio", "Meters move during playback"),
         Panel::EffectsLibrary => {
-            ("Effects library", "Transitions arrive with M3-08, titles with M3-12")
+            ("Effects library", "Ctrl+T adds a Cross Dissolve; titles arrive with M3-12")
         }
         Panel::StageOutliner => ("No Stage scene", "Stage scenes arrive with M6-01"),
         Panel::StageCamera | Panel::StageTop | Panel::StageSide => {

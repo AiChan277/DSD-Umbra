@@ -178,12 +178,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     spec("edit.select_clips_forward", "Select clips forward", "Timeline", ACTIVE),
     spec("edit.link_toggle", "Toggle linked selection", "Timeline", ACTIVE),
     spec("edit.snapping_toggle", "Toggle snapping", "Timeline", ACTIVE),
-    spec(
-        "edit.add_transition",
-        "Add standard transition",
-        "Timeline",
-        until("M3-08", "Cross dissolve transition wired in M3-08"),
-    ),
+    spec("edit.add_transition", "Add standard transition", "Timeline", ACTIVE),
     spec(
         "edit.compound_clip",
         "New compound clip",

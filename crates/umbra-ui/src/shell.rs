@@ -118,6 +118,7 @@ const CUT_COMMANDS: &[&str] = &[
     "edit.select_clips_forward",
     "edit.link_toggle",
     "clip.enable_toggle",
+    "edit.add_transition",
 ];
 
 /// EMAD 4.3 commands handled by `run_trim_command` (M3-05).
@@ -1055,6 +1056,7 @@ impl UiShellState {
     /// EMAD 4.4 blade, delete, lift, extract, clipboard and selection commands (M3-06).
     fn run_cut_command(&mut self, id: &str) -> Result<String, String> {
         use umbra_core::edit as e;
+        let edit_sel = self.selected_edit();
         let playhead = self.panel_content.record.position;
         let view = &mut self.panel_content.timeline;
         let Some((_, project)) = self.current_project.as_mut() else {
@@ -1093,6 +1095,67 @@ impl UiShellState {
                     })
                     .collect();
                 return Ok(format!("{} clips selected", view.selected.len()));
+            }
+            // Standard transition at the selected edit (its clip and linked clips), else at the
+            // cut nearest the playhead on the auto-selected tracks (EMAD 4.4).
+            "edit.add_transition" => {
+                let all = || tl.video_tracks.iter().chain(&tl.audio_tracks);
+                let (cut, only) = if let Some(ep) = edit_sel
+                    && let Some(c) = all().flat_map(|t| &t.clips).find(|c| c.id == ep.clip)
+                {
+                    let cut = if ep.side == umbra_core::trim::TrimSide::Head {
+                        c.range.start
+                    } else {
+                        c.range.end()
+                    };
+                    let group =
+                        if view.linked { umbra_core::trim::linked(tl, c.id) } else { vec![c.id] };
+                    (cut, Some(group))
+                } else {
+                    let cut = all()
+                        .filter(|t| t.auto_select)
+                        .flat_map(|t| &t.clips)
+                        .flat_map(|c| [c.range.start, c.range.end()])
+                        .min_by_key(|b| (b - playhead).abs())
+                        .ok_or("no edit point on the timeline")?;
+                    (cut, None)
+                };
+                let d = umbra_core::transition::default_duration(tl);
+                let pool = &project.media_pool;
+                (
+                    "Add Transition",
+                    e::TimelineEdit::on_active("Add Transition", project, |t| {
+                        let media = |c: &umbra_core::timeline::Clip| {
+                            umbra_core::trim::pool_media_length(pool, c)
+                        };
+                        let mut added = 0;
+                        for tr in t.video_tracks.iter_mut().chain(t.audio_tracks.iter_mut()) {
+                            let wanted = only.as_ref().map_or(tr.auto_select, |ids| {
+                                tr.clips.iter().any(|c| ids.contains(&c.id))
+                            });
+                            let at_cut = tr
+                                .clips
+                                .iter()
+                                .any(|c| c.range.start == cut || c.range.end() == cut);
+                            if wanted && at_cut && !tr.locked {
+                                umbra_core::transition::add_transition(
+                                    tr,
+                                    cut,
+                                    d,
+                                    umbra_core::timeline::Transition::CrossDissolve,
+                                    &media,
+                                )?;
+                                added += 1;
+                            }
+                        }
+                        if added == 0 {
+                            return Err(umbra_core::error::CoreError::EditRejected(
+                                "no edit point on the selected tracks".to_owned(),
+                            ));
+                        }
+                        Ok(())
+                    }),
+                )
             }
             "edit.copy" => {
                 view.clipboard = e::copy_clips(tl, &ids);
@@ -1853,6 +1916,7 @@ impl UiShellState {
             | "edit.paste"
             | "edit.select_clips_forward"
             | "edit.link_toggle"
+            | "edit.add_transition"
             | "clip.enable_toggle" => {
                 let result = if TRIM_COMMANDS.contains(&spec.id) {
                     self.run_trim_command(spec.id)
@@ -4369,7 +4433,9 @@ mod tests {
                         shell.panel_content.record.position = 3;
                     }
                     // The earlier deletes may have emptied the timeline: give cut and copy a clip.
-                    if (spec.id == "edit.cut" || spec.id == "edit.copy")
+                    if (spec.id == "edit.cut"
+                        || spec.id == "edit.copy"
+                        || spec.id == "edit.add_transition")
                         && timeline(&shell).is_some_and(|t| t.duration() == 0)
                     {
                         let _ = shell.dispatch_command("edit.overwrite");
@@ -4513,6 +4579,9 @@ mod tests {
                             timeline(&shell) != tl_before
                         }
                         "edit.copy" => !shell.panel_content.timeline.clipboard.is_empty(),
+                        "edit.add_transition" => timeline(&shell).is_some_and(|t| {
+                            t.video_tracks.iter().any(|tr| !tr.transitions.is_empty())
+                        }),
                         "edit.select_clips_forward" => {
                             !shell.panel_content.timeline.selected.is_empty()
                         }

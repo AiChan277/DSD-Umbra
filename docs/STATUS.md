@@ -47,7 +47,13 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-07` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-08` done).
+  - M3-08: transitions (Cross Dissolve, Dip to Colour, Wipe, Push, Slide, Iris) on CPU and GPU,
+    Ctrl+T standard transition with handle check, timeline band; golden `transitions` (18 frames,
+    progress 0, 0.5, 1 of each, GPU vs CPU max 1); equal-power audio crossfade gains (-3 dB at
+    the midpoint) tested, audible with M3-10. PAR-EDT-3: missing handles shorten the transition
+    instead of Resolve's trim prompt. Custom WGSL transitions render as unsupported (M6-09).
+    `.umbra` files are now written with LF on every platform.
   - M3-07: multitrack compositing on CPU and GPU with input sizing, transform (Catmull-Rom),
     crop with softness, opacity, compound clips (nested) and adjustment clips; goldens
     `three_track_transform` and `compound_nested` (GPU equals CPU, max diff 0 on the RTX 5060).

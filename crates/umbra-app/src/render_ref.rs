@@ -17,6 +17,7 @@ use umbra_color::gamut::{self, DMat3, DVec3};
 use umbra_color::transfer::{bt1886, srgb};
 use umbra_core::project::{ColorScience, OutputSpace, Project};
 use umbra_core::timeline::{Clip, ClipSource, CompositeMode, Generator, Speed};
+use umbra_core::transition::{Layer, video_layers_at};
 
 #[derive(Debug)]
 pub enum RenderError {
@@ -69,7 +70,7 @@ pub(crate) struct FramePlan<'a> {
     pub height: u32,
     pub output_transfer: OutputTransfer,
     pub to_display: Option<DMat3>,
-    pub stack: Vec<&'a Clip>,
+    pub stack: Vec<Layer<'a>>,
 }
 
 /// Validate project/frame parity scope shared by CPU reference and GPU backends.
@@ -101,7 +102,7 @@ pub(crate) fn prepare_frame_plan(
         }
     };
 
-    let stack = tl.video_stack_at(frame);
+    let stack = video_layers_at(tl, frame);
     validate_stack(project, &stack, frame, 0)?;
     Ok(FramePlan { width, height, output_transfer, to_display, stack })
 }
@@ -116,7 +117,7 @@ pub(crate) fn compound_stack<'a>(
     c: &Clip,
     id: umbra_core::ids::TimelineId,
     frame: i64,
-) -> Result<(Vec<&'a Clip>, i64), RenderError> {
+) -> Result<(Vec<Layer<'a>>, i64), RenderError> {
     let nested = project.timeline(id).ok_or_else(|| {
         RenderError::Unsupported(format!("compound clip timeline {id:?} is missing"))
     })?;
@@ -125,12 +126,20 @@ pub(crate) fn compound_stack<'a>(
         Speed::Constant(r) if r.den != 0 => c.source_in + offset * r.num / r.den,
         _ => return Err(RenderError::Unsupported("speed-remap curve evaluation (M3-15)".into())),
     };
-    Ok((nested.video_stack_at(f), f))
+    Ok((video_layers_at(nested, f), f))
+}
+
+/// Clips of a layer with the opacity each contributes (none for an empty transition side).
+pub(crate) fn layer_clips<'a>(layer: &Layer<'a>) -> [Option<&'a Clip>; 2] {
+    match *layer {
+        Layer::Clip(c) => [Some(c), None],
+        Layer::Transition { from, to, .. } => [from, to],
+    }
 }
 
 fn validate_stack(
     project: &Project,
-    stack: &[&Clip],
+    stack: &[Layer<'_>],
     frame: i64,
     depth: usize,
 ) -> Result<(), RenderError> {
@@ -139,7 +148,19 @@ fn validate_stack(
             "compound clips nested deeper than {MAX_COMPOUND_DEPTH} (or a compound that contains itself)"
         )));
     }
-    for c in stack {
+    for layer in stack {
+        if let Layer::Transition { kind, .. } = layer {
+            crate::transitions::params(kind, 0.0, (1.0, 1.0))?;
+        }
+        for c in layer_clips(layer).into_iter().flatten() {
+            validate_clip(project, c, frame, depth)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_clip(project: &Project, c: &Clip, frame: i64, depth: usize) -> Result<(), RenderError> {
+    {
         if c.composite != CompositeMode::Normal {
             return Err(RenderError::Unsupported(format!(
                 "composite mode {:?} (M3-09)",
@@ -170,9 +191,6 @@ fn validate_stack(
             ClipSource::Adjustment => {}
             ClipSource::Stage(_) => {
                 return Err(RenderError::Unsupported("Stage clips (M6-09)".into()));
-            }
-            ClipSource::Transition(_) => {
-                return Err(RenderError::Unsupported("transitions (M3-08)".into()));
             }
         }
     }
@@ -234,60 +252,89 @@ pub fn render_frame(
 }
 
 /// Composite `stack` bottom to top over `background` into a scene-linear frame (M3-07):
-/// each layer is sized, transformed and cropped by [`crate::layers`] and blended "over".
+/// each layer is sized, transformed and cropped by [`crate::layers`] and blended "over";
+/// a transition first combines its two clip layers (M3-08).
 fn render_stack(
     project: &Project,
-    stack: &[&Clip],
+    stack: &[Layer<'_>],
     frame: i64,
     base_dir: Option<&Path>,
     (w, h): (u32, u32),
     background: [f32; 4],
 ) -> Result<Vec<[f32; 4]>, RenderError> {
     let mut acc = vec![background; (w * h) as usize];
-    for c in stack {
-        let (sw, sh, pixels) = match &c.source {
-            ClipSource::Generator(g) => {
-                let mut px = Vec::with_capacity((w * h) as usize);
-                for y in 0..h {
-                    let v = (y as f32 + 0.5) / h as f32;
-                    for x in 0..w {
-                        px.push(sample_generator(g, (x as f32 + 0.5) / w as f32, v)?);
+    for layer in stack {
+        let (pixels, opacity) = match *layer {
+            Layer::Clip(c) => (clip_layer(project, c, frame, base_dir, (w, h), &acc)?, c.opacity),
+            Layer::Transition { from, to, kind, progress } => {
+                let side = |c: Option<&Clip>| match c {
+                    Some(c) => {
+                        Ok((clip_layer(project, c, frame, base_dir, (w, h), &acc)?, c.opacity))
                     }
-                }
-                (w, h, px)
-            }
-            ClipSource::Media(media_id) => {
-                let loaded = load_clip_media_frame(project, c, *media_id, frame, base_dir, false)?;
-                loaded_frame_to_cpu_working_rgba32f(&loaded, project.settings.color_science)?
-            }
-            ClipSource::Compound(id) => {
-                let (nested, f) = compound_stack(project, c, *id, frame)?;
-                let clear = [0.0; 4];
-                (w, h, render_stack(project, &nested, f, base_dir, (w, h), clear)?)
-            }
-            // Without effects an adjustment clip re-composites what is below it, so its
-            // transform and opacity apply to the layers underneath (Resolve behaviour).
-            ClipSource::Adjustment => (w, h, acc.clone()),
-            ClipSource::Stage(_) | ClipSource::Transition(_) => {
-                return Err(RenderError::Unsupported(
-                    "Stage clips and transitions (M3-08/M6-09)".into(),
-                ));
+                    None => Ok::<_, RenderError>((vec![[0.0; 4]; (w * h) as usize], 0.0)),
+                };
+                let (a, op_a) = side(from)?;
+                let (b, op_b) = side(to)?;
+                let u = crate::transitions::params(kind, progress, (op_a, op_b))?;
+                (crate::transitions::combine(&u, &a, &b, (w, h)), 1.0)
             }
         };
-        let xf =
-            crate::layers::layer_xf(&c.transform, (sw, sh), (w, h), project.settings.image_scaling);
-        let plane = crate::layers::Plane { width: sw, height: sh, pixels: &pixels };
-        let pass = crate::layers::is_passthrough(&c.transform, (sw, sh), (w, h));
-        for y in 0..h {
-            for x in 0..w {
-                let i = (y * w + x) as usize;
-                let s =
-                    if pass { pixels[i] } else { crate::layers::sample_layer(&plane, &xf, x, y) };
-                acc[i] = over(acc[i], s, c.opacity);
-            }
+        for (d, s) in acc.iter_mut().zip(&pixels) {
+            *d = over(*d, *s, opacity);
         }
     }
     Ok(acc)
+}
+
+/// One clip sized, transformed and cropped into a premultiplied frame-size layer (opacity not
+/// applied); `below` is the composite under it (the source of an adjustment clip).
+fn clip_layer(
+    project: &Project,
+    c: &Clip,
+    frame: i64,
+    base_dir: Option<&Path>,
+    (w, h): (u32, u32),
+    below: &[[f32; 4]],
+) -> Result<Vec<[f32; 4]>, RenderError> {
+    let (sw, sh, pixels) = match &c.source {
+        ClipSource::Generator(g) => {
+            let mut px = Vec::with_capacity((w * h) as usize);
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / h as f32;
+                for x in 0..w {
+                    px.push(sample_generator(g, (x as f32 + 0.5) / w as f32, v)?);
+                }
+            }
+            (w, h, px)
+        }
+        ClipSource::Media(media_id) => {
+            let loaded = load_clip_media_frame(project, c, *media_id, frame, base_dir, false)?;
+            loaded_frame_to_cpu_working_rgba32f(&loaded, project.settings.color_science)?
+        }
+        ClipSource::Compound(id) => {
+            let (nested, f) = compound_stack(project, c, *id, frame)?;
+            (w, h, render_stack(project, &nested, f, base_dir, (w, h), [0.0; 4])?)
+        }
+        // Without effects an adjustment clip re-composites what is below it, so its
+        // transform and opacity apply to the layers underneath (Resolve behaviour).
+        ClipSource::Adjustment => (w, h, below.to_vec()),
+        ClipSource::Stage(_) => {
+            return Err(RenderError::Unsupported("Stage clips (M6-09)".into()));
+        }
+    };
+    if crate::layers::is_passthrough(&c.transform, (sw, sh), (w, h)) {
+        return Ok(pixels);
+    }
+    let xf =
+        crate::layers::layer_xf(&c.transform, (sw, sh), (w, h), project.settings.image_scaling);
+    let plane = crate::layers::Plane { width: sw, height: sh, pixels: &pixels };
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            out.push(crate::layers::sample_layer(&plane, &xf, x, y));
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

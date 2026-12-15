@@ -15,6 +15,7 @@ pub const NAMES: &[&str] = &[
     "media_testsrc2",
     "three_track_transform",
     "compound_nested",
+    "transitions",
 ];
 
 fn base(name: &str) -> (Project, Timeline) {
@@ -238,6 +239,34 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
             tl.video_tracks.push(track(6, "V3", adj)?);
             p.timelines.push(inner2);
             p.timelines.push(inner);
+        }
+        // M3-08: seven 1 s generator clips joined by the six transition kinds.
+        "transitions" => {
+            p.settings.timeline_width = 96;
+            p.settings.timeline_height = 54;
+            use umbra_core::timeline::Transition as T;
+            let kinds = [
+                T::CrossDissolve,
+                T::DipToColor { rgba: [0.5, 0.05, 0.05, 1.0] },
+                T::Wipe { angle_deg: 30.0, softness: 0.1 },
+                T::Push { angle_deg: 0.0 },
+                T::Slide { angle_deg: 90.0 },
+                T::Iris { softness: 0.05 },
+            ];
+            let looks = [
+                gradient([0.05, 0.1, 0.6, 1.0], [0.9, 0.4, 0.1, 1.0], 0.0),
+                gradient([0.1, 0.5, 0.1, 1.0], [0.9, 0.9, 0.8, 1.0], 90.0),
+            ];
+            let v1 = &mut tl.video_tracks[0];
+            for k in 0..7_i64 {
+                let look = looks[(k % 2) as usize].clone();
+                v1.insert_clip(clip(10 + k as u128, "clip", look, FrameRange::new(24 * k, 24)))?;
+            }
+            for (k, kind) in kinds.into_iter().enumerate() {
+                umbra_core::transition::add_transition(v1, 24 * (k as i64 + 1), 12, kind, &|_| {
+                    None
+                })?;
+            }
         }
         other => anyhow::bail!("unknown test scene '{other}' (known: {})", NAMES.join(", ")),
     }

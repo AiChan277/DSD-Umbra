@@ -26,7 +26,9 @@ pub fn to_string(project: &Project) -> CoreResult<String> {
         format_version: PROJECT_FORMAT_VERSION,
         project: project.clone(),
     };
-    let cfg = ron::ser::PrettyConfig::new().depth_limit(64).struct_names(true);
+    // LF on every platform: `.umbra` files are byte-identical across OSes (and match the
+    // `eol=lf` checkout of the committed test scenes).
+    let cfg = ron::ser::PrettyConfig::new().depth_limit(64).struct_names(true).new_line("\n");
     ron::ser::to_string_pretty(&file, cfg).map_err(|e| CoreError::Serialize(e.to_string()))
 }
 

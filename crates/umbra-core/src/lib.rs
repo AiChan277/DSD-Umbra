@@ -31,6 +31,7 @@ pub mod scene;
 pub mod sequence;
 pub mod time;
 pub mod timeline;
+pub mod transition;
 pub mod transport;
 pub mod trim;
 
