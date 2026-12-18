@@ -47,7 +47,11 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-11` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-12` done).
+  - M3-12: text generator on CPU and GPU (rustybuzz shaping, swash glyphs, SDF atlas, alignment,
+    line spacing, tracking, kerning toggle, stroke, shadow, background box, display-referred
+    colour); golden `text_title` (GPU vs CPU max 1). No right-to-left or vertical layout, no
+    font fallback between families, no text editing UI (the Inspector comes with M3-13).
   - M3-11: gesture undo groups (press to release is one step), autosave on a T6 thread every
     Preferences interval with rotating copies, cleared by a save, and the recovery prompt at open.
     Kill-and-recover test (child process aborted after two autosaves) restores the newest
@@ -160,7 +164,6 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | Symbol / Subsystem | File | Current Behaviour | Owning Task |
 |---|---|---|---|
 | Headless `--render-test` unsupported path | `crates/umbra-app/src/main.rs` | exits `3` (`EXIT_UNSUPPORTED`) when `render_ref` / `render_gpu` reports an unimplemented clip/colour feature or compiled-out native backend (behaviour, not a stub) | n/a |
-| CPU reference: text generator | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("text generator (M3-12)")`, exit `3` | M3-12 |
 | CPU reference: output spaces other than Rec.709 Gamma 2.4 and sRGB | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("output space ... (M4-02)")` | M4-02 |
 | CPU reference: ACEScct colour science | `crates/umbra-app/src/render_ref.rs` | `RenderError::Unsupported("ACEScct project (M4-02)")` | M4-02 |
 | CPU and GPU render: Stage clips, effects and grades on adjustment clips, custom WGSL transitions | `crates/umbra-app/src/render_ref.rs`, `render_gpu.rs`, `transitions.rs` | `RenderError::Unsupported(...)`, exit `3` (compound and adjustment clips render since M3-07, transitions since M3-08; video media returns `Unsupported` only when `UMBRA_WITH_FFMPEG=OFF`) | M5-01, M6-09 |

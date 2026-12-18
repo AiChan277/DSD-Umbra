@@ -21,6 +21,7 @@ mod mem_report;
 mod render_gpu;
 mod render_ref;
 mod scenes;
+mod text;
 mod transitions;
 
 use clap::{Parser, ValueEnum};

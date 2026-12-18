@@ -120,9 +120,82 @@ pub enum ClipSource {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Generator {
-    Solid { rgba: [f32; 4] },
-    Gradient { from: [f32; 4], to: [f32; 4], angle_deg: f32 },
-    Text { text: String, font: String, size_px: f32, rgba: [f32; 4] },
+    Solid {
+        rgba: [f32; 4],
+    },
+    Gradient {
+        from: [f32; 4],
+        to: [f32; 4],
+        angle_deg: f32,
+    },
+    /// Text (EMAD 11): `font` is a family of `assets/fonts` or a TTF/OTF path, `size_px` the em
+    /// size in timeline pixels, colours display-referred (sRGB-encoded) RGBA.
+    Text {
+        text: String,
+        font: String,
+        size_px: f32,
+        rgba: [f32; 4],
+        #[serde(default, skip_serializing_if = "TextStyle::is_default")]
+        style: TextStyle,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TextAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+/// Layout and decoration of a text generator (EMAD 11). Colours are display-referred RGBA; an
+/// alpha of 0 turns the decoration off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextStyle {
+    pub align: TextAlign,
+    /// Centre of the text block as a fraction of the frame (0,0 top left).
+    pub position: [f32; 2],
+    /// Line advance as a multiple of the font's line height.
+    pub line_spacing: f32,
+    /// Extra advance after each glyph, in timeline pixels.
+    pub tracking: f32,
+    pub kerning: bool,
+    pub stroke_px: f32,
+    pub stroke_rgba: [f32; 4],
+    /// Shadow offset in timeline pixels (+y down) and blur radius.
+    pub shadow_offset: [f32; 2],
+    pub shadow_softness: f32,
+    pub shadow_rgba: [f32; 4],
+    /// Background box around the text block, padded by `background_pad` pixels.
+    pub background_pad: f32,
+    pub background_rgba: [f32; 4],
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            align: TextAlign::Center,
+            position: [0.5, 0.5],
+            line_spacing: 1.0,
+            tracking: 0.0,
+            kerning: true,
+            stroke_px: 0.0,
+            stroke_rgba: [0.0; 4],
+            shadow_offset: [0.0; 2],
+            shadow_softness: 0.0,
+            shadow_rgba: [0.0; 4],
+            background_pad: 0.0,
+            background_rgba: [0.0; 4],
+        }
+    }
+}
+
+impl TextStyle {
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

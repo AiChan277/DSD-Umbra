@@ -16,6 +16,7 @@ pub const NAMES: &[&str] = &[
     "three_track_transform",
     "compound_nested",
     "transitions",
+    "text_title",
 ];
 
 fn base(name: &str) -> (Project, Timeline) {
@@ -267,6 +268,55 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
                     None
                 })?;
             }
+        }
+        // M3-12: a centred two-line title with stroke, shadow and background box over a gradient,
+        // and a left-aligned tracked caption with kerning off.
+        "text_title" => {
+            use umbra_core::timeline::{TextAlign, TextStyle};
+            p.settings.timeline_width = 192;
+            p.settings.timeline_height = 108;
+            tl.video_tracks[0].insert_clip(clip(
+                10,
+                "bg",
+                gradient([0.02, 0.05, 0.2, 1.0], [0.3, 0.1, 0.05, 1.0], 30.0),
+                FrameRange::new(0, 24),
+            ))?;
+            let title = Generator::Text {
+                text: "AVATAR Wy\nUmbra Title".into(),
+                font: "Open Sans SemiBold".into(),
+                size_px: 26.0,
+                rgba: [1.0, 1.0, 1.0, 1.0],
+                style: TextStyle {
+                    position: [0.5, 0.42],
+                    stroke_px: 1.5,
+                    stroke_rgba: [0.9, 0.5, 0.1, 1.0],
+                    shadow_offset: [2.0, 2.0],
+                    shadow_softness: 3.0,
+                    shadow_rgba: [0.0, 0.0, 0.0, 0.6],
+                    background_pad: 5.0,
+                    background_rgba: [0.1, 0.1, 0.12, 0.4],
+                    ..TextStyle::default()
+                },
+            };
+            tl.video_tracks.push(track(5, "V2", clip(11, "title", title, FrameRange::new(0, 24)))?);
+            let caption = Generator::Text {
+                text: "AV kerning off".into(),
+                font: "Open Sans".into(),
+                size_px: 12.0,
+                rgba: [0.8, 0.9, 1.0, 1.0],
+                style: TextStyle {
+                    align: TextAlign::Left,
+                    position: [0.3, 0.88],
+                    tracking: 1.0,
+                    kerning: false,
+                    ..TextStyle::default()
+                },
+            };
+            tl.video_tracks.push(track(
+                6,
+                "V3",
+                clip(12, "caption", caption, FrameRange::new(0, 24)),
+            )?);
         }
         other => anyhow::bail!("unknown test scene '{other}' (known: {})", NAMES.join(", ")),
     }

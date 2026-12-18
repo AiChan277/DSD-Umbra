@@ -34,6 +34,21 @@ use umbra_gpu::upload::{PlanePacking, PlaneUploadSpec, stage_plane_upload};
 use umbra_gpu::wgpu;
 use umbra_ui::viewer::{OutputDisplayChoice, PickedPixel, WorkingSpaceChoice};
 
+/// Uniform of `compositing/text.wgsl` (scene-linear straight-alpha colours).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TextParams {
+    fill: [f32; 4],
+    stroke: [f32; 4],
+    shadow: [f32; 4],
+    background: [f32; 4],
+    bg_rect: [f32; 4],
+    /// scale (frame px per atlas px), stroke px, shadow softness, glyph count
+    a: [f32; 4],
+    /// shadow offset x, y, spread (atlas px), unused
+    b: [f32; 4],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GenParams {
@@ -341,6 +356,88 @@ impl SceneCtx<'_, '_> {
         Ok(dst)
     }
 
+    /// Text clip from its SDF atlas and glyph table (`compositing/text.wgsl`, mirrors
+    /// `text::sample`).
+    fn text(
+        &mut self,
+        l: &crate::text::TextLayer,
+        idx: usize,
+        (w, h): (u32, u32),
+    ) -> Result<VirtualImageId, RenderError> {
+        let atlas: Vec<[f32; 4]> = l.atlas.iter().map(|d| [*d, 0.0, 0.0, 0.0]).collect();
+        let atlas = stage_plane_upload(
+            self.gpu,
+            self.pool,
+            self.graph,
+            PlaneUploadSpec {
+                width: l.atlas_w,
+                height: l.atlas_h,
+                format: wgpu::TextureFormat::Rgba32Float,
+                packing: PlanePacking::Direct { src_row_bytes: l.atlas_w as usize * 16 },
+                src_data: bytemuck::cast_slice(&atlas),
+                label: "text-sdf-atlas",
+            },
+        )?;
+        // Two texels per glyph (dst rect, atlas rect); one dummy glyph keeps the texture valid.
+        let mut table: Vec<[f32; 4]> = l.glyphs.iter().flat_map(|g| [g.dst, g.src]).collect();
+        if table.is_empty() {
+            table = vec![[0.0; 4]; 2];
+        }
+        let glyphs = stage_plane_upload(
+            self.gpu,
+            self.pool,
+            self.graph,
+            PlaneUploadSpec {
+                width: table.len() as u32,
+                height: 1,
+                format: wgpu::TextureFormat::Rgba32Float,
+                packing: PlanePacking::Direct { src_row_bytes: table.len() * 16 },
+                src_data: bytemuck::cast_slice(&table),
+                label: "text-glyph-table",
+            },
+        )?;
+        let params = TextParams {
+            fill: l.fill,
+            stroke: l.stroke,
+            shadow: l.shadow,
+            background: l.background,
+            bg_rect: l.bg_rect,
+            a: [l.scale, l.stroke_px, l.shadow_softness, l.glyphs.len() as f32],
+            b: [l.shadow_offset[0], l.shadow_offset[1], crate::text::SPREAD, 0.0],
+        };
+        let dst = self.graph.create_image(ImageDesc::rgba32f(w, h, format!("text_{idx}")))?;
+        self.graph.add_compute_pass(ComputePassDesc {
+            name: format!("text_{idx}"),
+            shader_path: "compositing/text.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [w.div_ceil(8), h.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::PoolSampledTexture(atlas),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::PoolSampledTexture(glyphs),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 2,
+                    resource: BindingResourceDesc::StorageWriteTexture(dst),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&params).to_vec()),
+                },
+                PassBindingDesc::tile_info(),
+            ],
+        })?;
+        Ok(dst)
+    }
+
     /// Composite `stack` bottom to top over a solid `background`; mirrors `render_ref::render_stack`.
     fn stack(
         &mut self,
@@ -487,8 +584,17 @@ impl SceneCtx<'_, '_> {
                     h,
                 )
             }
-            ClipSource::Generator(Generator::Text { .. }) => {
-                return Err(RenderError::Unsupported("text generator (M3-12)".into()));
+            ClipSource::Generator(Generator::Text { text, font, size_px, rgba, style }) => {
+                let layer = crate::render_ref::text_layer(
+                    self.project,
+                    text,
+                    font,
+                    *size_px,
+                    *rgba,
+                    style,
+                    (w, h),
+                )?;
+                (self.text(&layer, idx, (w, h))?, w, h)
             }
             ClipSource::Media(media_id) => {
                 let loaded = load_clip_media_frame_with_shared(

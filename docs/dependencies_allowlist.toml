@@ -46,8 +46,8 @@ notify           = { version = "9.0.0",   license = "CC0-1.0 OR Artistic-2.0", s
 insta            = { version = "1.49.0",  license = "Apache-2.0",        status = "active",   first_use = "M3-01" }
 criterion        = { version = "0.8.2",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M4-09" }
 # Approved by licence, version pinned by the task that first uses it (latest release at that time).
-rustybuzz        = { version = "pin-at-first-use", license = "MIT",               status = "reserved", first_use = "M3-12", purpose = "text shaping" }
-swash            = { version = "pin-at-first-use", license = "Apache-2.0 OR MIT", status = "reserved", first_use = "M3-12", purpose = "glyph rasterisation / SDF atlas" }
+rustybuzz        = { version = "0.20.1",           license = "MIT",               status = "active",   first_use = "M3-12", purpose = "text shaping" }
+swash            = { version = "0.2.11",           license = "Apache-2.0 OR MIT", status = "active",   first_use = "M3-12", purpose = "glyph rasterisation / SDF atlas" }
 quick-xml        = { version = "pin-at-first-use", license = "MIT",               status = "reserved", first_use = "M3-14", purpose = "FCPXML" }
 assert_no_alloc  = { version = "1.1.2",           license = "BSD-2-Clause",      status = "active",   first_use = "M3-10", purpose = "test-only: audio callback allocation check (HR-02)" }
 png              = { version = "0.18.1",          license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-08", purpose = "16-bit PNG sequences (also via image)" }

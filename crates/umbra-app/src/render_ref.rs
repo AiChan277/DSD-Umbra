@@ -108,6 +108,32 @@ pub(crate) fn prepare_frame_plan(
     Ok(FramePlan { width, height, output_transfer, to_display, stack })
 }
 
+/// Lay out a text clip with its colours in the project's scene-linear space (EMAD 11).
+pub(crate) fn text_layer(
+    project: &Project,
+    text: &str,
+    font: &str,
+    size_px: f32,
+    rgba: [f32; 4],
+    style: &umbra_core::timeline::TextStyle,
+    frame_size: (u32, u32),
+) -> Result<std::sync::Arc<crate::text::TextLayer>, RenderError> {
+    let transfer = match project.settings.output_space {
+        OutputSpace::Srgb => OutputTransfer::Srgb,
+        _ => OutputTransfer::Rec709Gamma24,
+    };
+    let to_display = match project.settings.color_science {
+        ColorScience::UmbraManaged => {
+            Some(gamut::conversion(&gamut::UMBRA_WIDE_GAMUT, &gamut::REC709))
+        }
+        _ => None,
+    };
+    let spec = crate::text::TextSpec { text, font, size_px, rgba, style };
+    crate::text::layout(&spec, frame_size, &|c| {
+        crate::text::to_scene_linear(c, transfer, to_display)
+    })
+}
+
 /// Deepest compound nesting rendered; deeper (or self-referencing) compounds are rejected.
 pub(crate) const MAX_COMPOUND_DEPTH: usize = 8;
 
@@ -171,9 +197,7 @@ fn validate_clip(project: &Project, c: &Clip, frame: i64, depth: usize) -> Resul
                     ));
                 }
             }
-            ClipSource::Generator(Generator::Text { .. }) => {
-                return Err(RenderError::Unsupported("text generator (M3-12)".into()));
-            }
+            ClipSource::Generator(Generator::Text { .. }) => {}
             ClipSource::Compound(id) => {
                 let (nested, f) = compound_stack(project, c, *id, frame)?;
                 validate_stack(project, &nested, f, depth + 1)?;
@@ -201,7 +225,9 @@ fn sample_generator(g: &Generator, u: f32, v: f32) -> Result<[f32; 4], RenderErr
             let t = (((u - 0.5) * c + (v - 0.5) * s) + 0.5).clamp(0.0, 1.0);
             Ok([0, 1, 2, 3].map(|i| from[i] + (to[i] - from[i]) * t))
         }
-        Generator::Text { .. } => Err(RenderError::Unsupported("text generator (M3-12)".into())),
+        Generator::Text { .. } => {
+            Err(RenderError::Unsupported("text is laid out per frame (text.rs)".into()))
+        }
     }
 }
 
@@ -282,6 +308,16 @@ fn clip_layer(
     below: &[[f32; 4]],
 ) -> Result<Vec<[f32; 4]>, RenderError> {
     let (sw, sh, pixels) = match &c.source {
+        ClipSource::Generator(Generator::Text { text, font, size_px, rgba, style }) => {
+            let layer = text_layer(project, text, font, *size_px, *rgba, style, (w, h))?;
+            let mut px = Vec::with_capacity((w * h) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    px.push(crate::text::sample(&layer, [x as f32 + 0.5, y as f32 + 0.5]));
+                }
+            }
+            (w, h, px)
+        }
         ClipSource::Generator(g) => {
             let mut px = Vec::with_capacity((w * h) as usize);
             for y in 0..h {
@@ -347,10 +383,11 @@ mod tests {
                 font: "Open Sans".into(),
                 size_px: 24.0,
                 rgba: [1.0; 4],
+                style: umbra_core::timeline::TextStyle::default(),
             }),
             CompositeMode::Normal,
         );
-        assert!(matches!(prepare_frame_plan(&text_proj, 0), Err(RenderError::Unsupported(_))));
+        assert!(prepare_frame_plan(&text_proj, 0).is_ok(), "text renders (M3-12)");
 
         let add_proj = sample_project(
             ClipSource::Generator(Generator::Solid { rgba: [0.5; 4] }),

@@ -937,7 +937,30 @@ Import reports unsupported elements in a dialog and never fails silently.
   spacing, tracking, kerning, multi-line, stroke, drop shadow, background box. Rendered on the GPU from
   the SDF atlas into scene-linear colour (text colour specified in display-referred sRGB and converted
   through the inverse output transform so that white text is display white, Resolve "Text+" behaviour
-  without Fusion). Until M3-12 the CPU reference returns `Unsupported` for text clips.
+  without Fusion).
+* Text implementation (M3-12, `umbra-app::text`, `shaders/compositing/text.wgsl`):
+  * Model: `Generator::Text { text, font, size_px, rgba, style: TextStyle }`. `font` is a bundled
+    family (`Open Sans`, `Open Sans SemiBold`, `Noto Sans JP`, from `assets/fonts`) or a TTF/OTF
+    path; an unknown font is reported as unsupported, never substituted. `size_px` is the em size
+    in timeline pixels. `TextStyle`: alignment (Left, Center, Right; default Center), block centre
+    `position` as a frame fraction (default 0.5, 0.5), `line_spacing` (multiple of the font line
+    height ascender - descender + line gap, default 1), `tracking` (pixels after each glyph),
+    `kerning` (default on; off disables the `kern` feature), stroke width and colour, shadow
+    offset, softness and colour, background box padding and colour; an alpha of 0 turns a
+    decoration off. Lines split on `\n`.
+  * Glyphs are shaped per line with `rustybuzz`, rasterised once with `swash` at 64 pixels per em
+    and turned into signed distances (exact Euclidean distance transform of the 50 % coverage
+    mask, clamped to 12 atlas pixels) packed in shelves of a 1024-wide atlas. Each glyph is a quad
+    in frame pixels with its atlas rectangle. Layouts are cached by their inputs.
+  * Per pixel: the distance is the minimum over the glyph quads covering the pixel (bilinear atlas
+    read, scaled to frame pixels). Coverage is `clamp(0.5 - d)`; the stroke uses `d - stroke`; the
+    shadow uses the stroke outline at the offset position with `clamp(0.5 - d / max(1, softness))`.
+    Layers composite "over" in the order background box, shadow, stroke, fill, premultiplied. Stroke
+    width and shadow softness are limited to `11 * size_px / 64` pixels (the stored distance range).
+  * Colours convert from display-referred to scene-linear through the inverse of the project's
+    output transfer (BT.1886 or sRGB) and the inverse of the working-to-Rec.709 gamut matrix of an
+    Umbra-managed project, so 1.0 white is display white. The CPU reference and the GPU pass read
+    the same atlas and glyph table.
 
 ---
 

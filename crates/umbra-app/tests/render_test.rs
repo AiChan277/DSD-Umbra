@@ -101,7 +101,13 @@ fn gradient_over_solid_is_monotonic() {
 #[test]
 fn gpu_matches_cpu_reference() {
     let dir = work_dir("gpu_parity");
-    for scene in ["solid_grey", "gradient_over_solid", "three_track_transform", "compound_nested"] {
+    for scene in [
+        "solid_grey",
+        "gradient_over_solid",
+        "three_track_transform",
+        "compound_nested",
+        "text_title",
+    ] {
         let cpu = render(scene, &dir);
         let gpu = match render_with_backend(scene, &dir, "gpu") {
             Ok(img) => img,
@@ -134,13 +140,13 @@ fn gpu_matches_cpu_reference() {
     }
 }
 
-/// M3-07 golden scenes: the CPU reference equals the committed golden exactly (GPU parity is
-/// checked by `gpu_matches_cpu_reference`).
+/// M3-07 and M3-12 golden scenes: the CPU reference equals the committed golden exactly (GPU
+/// parity is checked by `gpu_matches_cpu_reference`).
 #[test]
 fn m3_07_compositing_scenes_match_golden() {
     let dir = work_dir("m3_07");
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for scene in ["three_track_transform", "compound_nested"] {
+    for scene in ["three_track_transform", "compound_nested", "text_title"] {
         let committed = repo_root.join(format!("tests/scenes/{scene}.umbra"));
         let cpu = render(scene, &dir);
         assert_eq!(
