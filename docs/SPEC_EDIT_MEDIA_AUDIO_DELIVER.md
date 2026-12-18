@@ -114,8 +114,8 @@ arithmetic and round-half-to-even. A timeline's rate is fixed once a clip has be
 
 `umbra-core::project::ProjectSettings`: timeline resolution (default 1920x1080), pixel aspect, frame
 rate (default 24), audio sample rate (48 000 Hz), colour science (SPEC_COLOR_PAGE 4.1), output space,
-OCIO config (`builtin://umbra-studio-v1`), proxy preset, cache location, autosave interval (2 min) and
-count (10). Settings that change pixels (resolution, colour science) invalidate the render caches.
+OCIO config (`builtin://umbra-studio-v1`), proxy preset, cache location. Autosave interval and count are user
+preferences (section 2.6, Project Save and Load), as in Resolve. Settings that change pixels (resolution, colour science) invalidate the render caches.
 
 ### 2.3 Media items
 

@@ -86,10 +86,19 @@ impl UndoStack {
         }
     }
 
+    /// Begin a pointer gesture (M3-11): every command until [`Self::end_group`] (mouse release)
+    /// is one undo step, labelled by its first command.
+    pub fn begin_gesture(&mut self) {
+        self.begin_group("");
+    }
+
     pub fn end_group(&mut self) {
-        if let Some(g) = self.open_group.take()
+        if let Some(mut g) = self.open_group.take()
             && !g.commands.is_empty()
         {
+            if g.label.is_empty() {
+                g.label = g.commands[0].label();
+            }
             self.push(g);
         }
     }

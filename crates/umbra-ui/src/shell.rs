@@ -181,6 +181,19 @@ impl AudioPlayback {
     }
 }
 
+/// Autosave timer and the crash-recovery offer (ARCHITECTURE 5.3, M3-11).
+#[derive(Debug, Default)]
+struct Autosave {
+    /// Seconds since the last autosave (or save, or open).
+    since: f64,
+    /// Undo revision last written (autosave or save); equal means nothing new to write.
+    revision: u64,
+    /// The autosave being written on the T6 thread.
+    pending: Option<std::thread::JoinHandle<umbra_core::CoreResult<std::path::PathBuf>>>,
+    /// Newest autosave found at open: the recovery prompt is up while this is set.
+    offer: Option<std::path::PathBuf>,
+}
+
 /// Project undo history depth (ARCH 9.2 budget).
 const PROJECT_UNDO_LIMIT: usize = 500;
 
@@ -333,6 +346,7 @@ pub struct UiShellState {
     media_probe: Option<MediaProbe>,
     /// Timeline audio playback and the dropped-frame counter (M3-10).
     audio: AudioPlayback,
+    autosave: Autosave,
 }
 
 impl UiShellState {
@@ -414,6 +428,7 @@ impl UiShellState {
             project_undo: umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT),
             media_probe: None,
             audio: AudioPlayback::default(),
+            autosave: Autosave::default(),
             timeline_settings: None,
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
@@ -1612,6 +1627,12 @@ impl UiShellState {
             self.current_project = Some((key, *project));
             self.project_undo = umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT);
             self.audio.epoch += 1;
+            self.autosave = Autosave::default();
+            if let Some((key, _)) = &self.current_project
+                && let Ok(path) = lib.project_path(key)
+            {
+                self.autosave.offer = umbra_core::autosave::latest(&path);
+            }
             self.panel_content.pool_selected.clear();
             self.project_manager_open = false;
         } else if let Some((key, project)) = self.current_project.as_mut() {
@@ -1632,7 +1653,123 @@ impl UiShellState {
         else {
             return Err(umbra_core::CoreError::NotFound("loaded project".to_owned()));
         };
-        lib.save_project(key, project)
+        lib.save_project(key, project)?;
+        // Autosaves hold unsaved changes only (umbra_core::autosave): a save clears them.
+        self.flush_autosave();
+        if let Some(lib) = self.project_library.as_ref()
+            && let Some((key, _)) = self.current_project.as_ref()
+        {
+            umbra_core::autosave::clear(&lib.project_path(key)?)?;
+        }
+        self.autosave.revision = self.project_undo.revision();
+        self.autosave.since = 0.0;
+        Ok(())
+    }
+
+    /// The project file of the open project.
+    fn current_project_file(&self) -> Option<std::path::PathBuf> {
+        let lib = self.project_library.as_ref()?;
+        lib.project_path(&self.current_project.as_ref()?.0).ok()
+    }
+
+    /// One UI frame of the autosave timer (`dt` seconds): every Preferences interval, when the
+    /// project changed since the last write, a snapshot is written on a T6 thread (ARCH 5.3).
+    pub fn tick_autosave(&mut self, dt: f64) {
+        if let Some(h) = self.autosave.pending.take_if(|h| h.is_finished()) {
+            match h.join() {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => {
+                    self.last_command_status = Some((format!("Autosave failed: {e}"), true))
+                }
+                Err(_) => self.last_command_status = Some(("Autosave failed".to_owned(), true)),
+            }
+        }
+        let ps = &self.prefs_dialog.committed().user.project_save_load;
+        let (enabled, interval, copies) =
+            (ps.autosave, f64::from(ps.autosave_interval_min) * 60.0, ps.autosave_copies as usize);
+        self.autosave.since += dt;
+        if !enabled
+            || self.autosave.since < interval
+            || self.autosave.pending.is_some()
+            || self.autosave.offer.is_some()
+            || self.autosave.revision == self.project_undo.revision()
+        {
+            return;
+        }
+        let (Some(file), Some((_, project))) =
+            (self.current_project_file(), self.current_project.as_ref())
+        else {
+            return;
+        };
+        let snapshot = project.clone();
+        self.autosave.since = 0.0;
+        self.autosave.revision = self.project_undo.revision();
+        self.autosave.pending = std::thread::Builder::new()
+            .name("umbra-t6-autosave".into())
+            .spawn(move || umbra_core::autosave::write(&file, &snapshot, copies))
+            .ok();
+    }
+
+    /// Wait for an autosave being written (tests, save, exit).
+    pub fn flush_autosave(&mut self) {
+        if let Some(h) = self.autosave.pending.take() {
+            let _ = h.join();
+        }
+    }
+
+    /// Newest autosave offered for recovery at open, if any.
+    #[must_use]
+    pub fn recovery_offer(&self) -> Option<&std::path::Path> {
+        self.autosave.offer.as_deref()
+    }
+
+    /// Answer the recovery prompt: `recover` loads the newest autosave as the open project
+    /// (unsaved, so the next save writes it); declining deletes the autosaves.
+    pub fn answer_recovery(&mut self, recover: bool) -> Result<(), umbra_core::CoreError> {
+        let Some(path) = self.autosave.offer.take() else {
+            return Ok(());
+        };
+        if recover {
+            let p = umbra_core::io::load(&path)?;
+            if let Some((_, project)) = self.current_project.as_mut() {
+                self.project_title.clone_from(&p.name);
+                *project = p;
+                // A fresh revision makes the recovered state unsaved for the autosave timer.
+                self.autosave.revision = u64::MAX;
+                self.audio.epoch += 1;
+            }
+            return Ok(());
+        }
+        match self.current_project_file() {
+            Some(file) => umbra_core::autosave::clear(&file),
+            None => Ok(()),
+        }
+    }
+
+    fn draw_recovery_prompt(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let mut answer = None;
+        ui.window("Recover Project###recover_autosave")
+            .size([440.0 * metrics.dpi_scale, 150.0 * metrics.dpi_scale], Condition::Appearing)
+            .flags(WindowFlags::NO_RESIZE | WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
+            .build(|| {
+                ui.text_wrapped(
+                    "This project has changes that were not saved (the application closed \
+                     without saving). Recover the latest autosave?",
+                );
+                ui.spacing();
+                if ui.button("Recover") {
+                    answer = Some(true);
+                }
+                ui.same_line();
+                if ui.button("Discard") {
+                    answer = Some(false);
+                }
+            });
+        if let Some(a) = answer
+            && let Err(e) = self.answer_recovery(a)
+        {
+            self.last_command_status = Some((format!("Recovery failed: {e}"), true));
+        }
     }
 
     fn draw_project_manager(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
@@ -2310,6 +2447,14 @@ impl UiShellState {
         // Dispatch global & page-context keyboard shortcuts when not capturing text or rebinding.
         self.process_shortcuts(ui);
 
+        // Pointer gestures are one undo step (M3-11): a press opens a group, the release closes it.
+        if ui.is_mouse_clicked(MouseButton::Left) {
+            self.project_undo.begin_gesture();
+        } else if !ui.is_mouse_down(MouseButton::Left) {
+            self.project_undo.end_group();
+        }
+        self.tick_autosave(f64::from(ui.io().delta_time()));
+
         // Source viewer clip and playback clock (wall time until the M3-10 audio clock).
         let pool = self.current_project.as_ref().map(|(_, p)| &p.media_pool);
         self.panel_content.sync_source_clip(pool);
@@ -2413,6 +2558,9 @@ impl UiShellState {
         }
         if self.project_manager_open {
             self.draw_project_manager(ui, &metrics);
+        }
+        if self.autosave.offer.is_some() {
+            self.draw_recovery_prompt(ui, &metrics);
         }
         if self.project_settings_open {
             self.draw_project_settings_dialog(ui, &metrics);
@@ -4505,6 +4653,99 @@ mod tests {
         rec.position = 3;
         assert!(a.drive(&mut rec, 0, fps, fail).is_none());
         assert_eq!(rec.position, 3);
+    }
+
+    /// M3-11 acceptance: a session that autosaved an edit and was then killed (abort, no save)
+    /// is recovered at the next open from the newest autosave.
+    #[test]
+    fn kill_and_recover_restores_the_last_autosave() -> Result<(), Box<dyn std::error::Error>> {
+        const CHILD: &str = "UMBRA_AUTOSAVE_CHILD_LIBRARY";
+        let new_shell = || -> Result<UiShellState, Box<dyn std::error::Error>> {
+            let preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+            Ok(UiShellState::new(
+                preset,
+                Theme::builtin("umbra-dark")?,
+                LocaleStrings::builtin_en()?,
+            )?)
+        };
+        let open = |shell: &mut UiShellState,
+                    root: &std::path::Path|
+         -> Result<(), Box<dyn std::error::Error>> {
+            let library = umbra_core::library::ProjectLibrary::open(root)?;
+            let key = library
+                .list("", umbra_core::library::SortKey::Name, false)
+                .first()
+                .map(|e| e.key.clone());
+            shell.configure_project_library(library, root.join("exports"), false);
+            let key = match key {
+                Some(k) => k,
+                None => {
+                    shell.apply_project_manager_action(PmAction::CreateProject("Crash".into()))?;
+                    shell.project_manager.selected.clone().ok_or("selected")?
+                }
+            };
+            shell.apply_project_manager_action(PmAction::Open(key))?;
+            Ok(())
+        };
+        if let Ok(root) = std::env::var(CHILD) {
+            // The session to kill: save, edit, autosave twice, abort.
+            let mut shell = new_shell()?;
+            open(&mut shell, std::path::Path::new(&root))?;
+            shell.save_current_project()?;
+            for (n, name) in [(1, "Edit one"), (2, "Edit two")] {
+                shell.dispatch_command("timeline.new_timeline");
+                if let Some((_, p)) = shell.current_project.as_mut() {
+                    let last = p.timelines.len() - 1;
+                    p.timelines[last].name = name.into();
+                }
+                shell.tick_autosave(121.0);
+                shell.flush_autosave();
+                assert_eq!(
+                    umbra_core::autosave::list(&shell.current_project_file().ok_or("file")?).len(),
+                    n
+                );
+            }
+            std::process::abort();
+        }
+        let root = std::env::temp_dir().join(format!("umbra-kill-recover-{}", ulid_like()));
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "shell::tests::kill_and_recover_restores_the_last_autosave",
+                "--test-threads",
+                "1",
+            ])
+            .env(CHILD, &root)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?;
+        assert!(!status.success(), "the child session must die without a clean exit");
+        let mut shell = new_shell()?;
+        open(&mut shell, &root)?;
+        assert!(shell.recovery_offer().is_some(), "autosave offered at open");
+        assert_eq!(shell.current_project().map(|p| p.timelines.len()), Some(0));
+        shell.answer_recovery(true)?;
+        let names: Vec<_> = shell
+            .current_project()
+            .ok_or("project")?
+            .timelines
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        assert_eq!(names.last().map(String::as_str), Some("Edit two"));
+        // Saving clears the autosaves.
+        shell.save_current_project()?;
+        assert!(
+            umbra_core::autosave::list(&shell.current_project_file().ok_or("file")?).is_empty()
+        );
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    fn ulid_like() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
     }
 
     #[test]

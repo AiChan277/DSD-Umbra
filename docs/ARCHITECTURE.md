@@ -246,6 +246,14 @@ frame 1800 at 29.97 DF is `00:01:00;02`, frame 17982 is `00:10:00;00`).
   functions `migrate_vN_to_vN+1` (one per version step, never in place).
 * Save is atomic (write `name.umbra.tmp`, fsync, rename). Autosave writes
   `name.umbra.autosave-<n>` every 2 minutes on T6 from a snapshot, keeping the last 10.
+  Interval, count and on/off come from Preferences (EMAD 2.6); a write happens only when the
+  undo revision changed since the last save or autosave (M3-11, `umbra-core::autosave`).
+* A save removes the project's autosaves, so autosaves found when a project is opened hold changes
+  that were never saved (a crash, or an exit without saving). The shell then asks to recover the
+  newest one: Recover loads it as the open, unsaved project; Discard deletes the autosaves.
+* Undo grouping: every command executed between a left-button press and its release is one undo
+  step, labelled by its first command (`UndoStack::begin_gesture`); timeline drags apply once at
+  the release.
 * Media references are stored as absolute path + relative-to-project path + content fingerprint
   (size, mtime, SHA-256 of the first and last 1 MiB). Relink uses the fingerprint.
 

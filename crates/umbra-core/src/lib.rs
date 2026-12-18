@@ -16,6 +16,7 @@
 //! * [`cache`] — media fingerprints (`sha2`), proxy paths/relinking, thumb/waveform caches, and render cache keys.
 //! * [`sequence`] — image sequence pattern parsing (`%0Nd`, `####`) and gap detection.
 
+pub mod autosave;
 pub mod cache;
 pub mod color_graph;
 pub mod command;

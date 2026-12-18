@@ -1137,4 +1137,42 @@ mod tests {
         assert_eq!(active_timeline(&p)?, &before);
         Ok(())
     }
+
+    /// M3-11 acceptance: a drag of 500 clips is one undo step and its undo takes <= 5 ms; a
+    /// pointer gesture groups every command until the release.
+    #[test]
+    fn drag_of_500_clips_undoes_in_one_step_within_5_ms() -> CoreResult<()> {
+        let mut tl = Timeline::new("t", crate::time::Rational::FPS_24);
+        let mut ids = Vec::new();
+        for k in 0..500 {
+            let c = Clip::new(
+                format!("c{k}"),
+                ClipSource::Generator(Generator::Solid { rgba: [0.5; 4] }),
+                FrameRange::new(k * 10, 10),
+            );
+            ids.push(c.id);
+            tl.video_tracks[0].insert_clip(c)?;
+        }
+        let mut p = Project::new("p");
+        p.active_timeline = Some(tl.id);
+        p.timelines.push(tl);
+        let before = p.timelines[0].clone();
+        let none: crate::trim::MediaLength<'_> = &|_| None;
+        let mut undo = UndoStack::new(500);
+        undo.begin_gesture();
+        for _ in 0..3 {
+            let cmd =
+                TimelineEdit::on_active("Move", &p, |tl| crate::trim::nudge(tl, &ids, 4, none))?;
+            undo.execute(&mut p, Box::new(cmd))?;
+        }
+        undo.end_group();
+        assert_eq!(undo.history(), ["Move"]);
+        assert_eq!(p.timelines[0].video_tracks[0].clips[0].range.start, 12);
+        let t = std::time::Instant::now();
+        undo.undo(&mut p)?;
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        assert!(ms <= 5.0, "undo took {ms} ms");
+        assert_eq!(p.timelines[0], before);
+        Ok(())
+    }
 }

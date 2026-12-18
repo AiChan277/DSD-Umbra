@@ -47,7 +47,11 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-10` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-11` done).
+  - M3-11: gesture undo groups (press to release is one step), autosave on a T6 thread every
+    Preferences interval with rotating copies, cleared by a save, and the recovery prompt at open.
+    Kill-and-recover test (child process aborted after two autosaves) restores the newest
+    autosave; undo of a 500-clip drag well under 5 ms (debug).
   - M3-10: timeline audio playback through `cpal` (Preferences device and buffer size) with the
     audio master clock driving the record transport, clip gain, clip fades, transition crossfades,
     mute and solo; the record viewer renders the open project's timeline at the playhead (render
@@ -99,7 +103,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
   - M3-01: `umbra-core::media` pool commands (import with image-sequence grouping, new bin, move,
     clip colour, user metadata, relink), each one undo step; `app.import_media`, `media.new_bin`,
     `clip.color`, `media.relink`, `app.undo` and `app.redo` are active (gesture grouping and
-    autosave remain M3-11). Metadata panel shows clip properties and edits Scene, Shot, Take,
+    autosave arrived with M3-11). Metadata panel shows clip properties and edits Scene, Shot, Take,
     Keywords and Comments. Hover scrub shows the source frame under the cursor on pool tiles;
     decoded thumbnail images on tiles arrive with the M3-10 decode path. `indexmap` and
     `insta` enabled. Fingerprint mtime is now `i64` (RON cannot store `i128`, which made projects
