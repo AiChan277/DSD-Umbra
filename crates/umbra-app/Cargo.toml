@@ -27,6 +27,7 @@ umbra-color.workspace = true
 umbra-gpu.workspace = true
 umbra-ffi.workspace = true
 umbra-ui.workspace = true
+umbra-audio.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 winit.workspace = true
@@ -44,9 +45,6 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-
-[dev-dependencies]
-umbra-audio.workspace = true
 
 [lints]
 workspace = true

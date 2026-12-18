@@ -47,7 +47,15 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-09` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-10` done).
+  - M3-10: timeline audio playback through `cpal` (Preferences device and buffer size) with the
+    audio master clock driving the record transport, clip gain, clip fades, transition crossfades,
+    mute and solo; the record viewer renders the open project's timeline at the playhead (render
+    errors show as a viewer notice); dropped frames counted and shown. VG-AUD-003 part 1 passes
+    (10 min, 32 tracks, no allocation). VG-EDT-003 on the RTX 5060 laptop's default output: 60 s,
+    max offset 7.5 ms, drift 0.0 ms/min, 0 underruns. Clip audio decodes whole at the first play
+    (a long file stalls that first play; streaming through the M2-05 cache is open). Audio is not
+    played while shuttling or scrubbing.
   - M3-09: all 29 composite modes on GPU and in the CPU twin (`umbra-app::blend`) with the excess
     pass-through rule; VG-EDT-002 passes (29 x 1 000 random pairs, 1e-5). Resolve comparison of
     the modes on 0..1 inputs is part of M3-PAR.
@@ -86,8 +94,8 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
   - M3-02: `umbra-core::transport` JKL state machine (EMAD 3.4) drives the source viewer: shuttle
     1x to 32x both ways, K+J/K+L step, K-hold slow play, Space, frame step, edit-point jumps, In/Out,
     markers and marker navigation; the viewer header shows clip, source timecode, speed and marks.
-    The transport clock is wall time until the M3-10 audio clock; the viewer image is still the
-    test pattern until decoded playback frames arrive with M3-10.
+    The source viewer transport runs on the system clock; the record transport follows the M3-10
+    audio clock.
   - M3-01: `umbra-core::media` pool commands (import with image-sequence grouping, new bin, move,
     clip colour, user metadata, relink), each one undo step; `app.import_media`, `media.new_bin`,
     `clip.color`, `media.relink`, `app.undo` and `app.redo` are active (gesture grouping and
@@ -114,8 +122,8 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     Playback, saved through the library. Both dialogs edit a draft: Save validates and writes, Cancel
     writes nothing. "Reload last project at startup" now drives the boot path of M3-00a. Stored but
     not yet consumed: image scaling and resize filter (M3-07), render cache and show-all-frames
-    (M3-10), decode toggles (read by the decoder with M3-10 playback), RAM cache limit and audio
-    device (M3-10).
+    (no task owns them yet; raised in the M3 report), decode toggles (read by the decoder with M3-10 playback) and RAM cache limit; the audio
+    device and buffer size are used by M3-10.
   - M3-00a: Project Manager at boot (EMAD 2.5): folder-based local library at `<data>/projects/`
     (`umbra-core::library`: create, rename, open with a 10-entry recent list, restorable trash,
     sort and search, `.umbraproj` archive export and import that re-imports to an equal `.umbra`);

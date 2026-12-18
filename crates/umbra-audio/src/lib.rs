@@ -10,10 +10,16 @@
 //! * [`loudness`] — ITU-R BS.1770-5 K-weighting and gating constants.
 //! * [`resample`] — 256-tap Blackman-Harris sinc resampling (`M2-05`).
 //! * [`cache`] — `2 s` pre-allocated planar read-ahead ring buffer (`M2-05`).
+//! * [`ring`], [`mixer`], [`playback`], [`sync`] — timeline playback on T4/T3 with the audio
+//!   master clock and the A/V sync measurement (`M3-10`).
 
 pub mod biquad;
 pub mod cache;
 pub mod dynamics;
 pub mod loudness;
+pub mod mixer;
+pub mod playback;
 pub mod resample;
+pub mod ring;
+pub mod sync;
 pub mod units;

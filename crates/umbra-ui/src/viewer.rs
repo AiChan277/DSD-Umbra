@@ -113,6 +113,8 @@ pub struct ViewerState {
     pub picked: Option<PickedPixel>,
     pub transform_dirty: bool,
     pub notice: Option<String>,
+    /// Frames dropped in the current play run (EMAD 10 drop indicator).
+    pub dropped_frames: u64,
 }
 
 impl Default for ViewerState {
@@ -132,6 +134,7 @@ impl Default for ViewerState {
             picked: None,
             transform_dirty: true,
             notice: None,
+            dropped_frames: 0,
         }
     }
 }
@@ -294,6 +297,11 @@ pub fn render_viewer_panel(
             state.output_display = disp;
             state.transform_dirty = true;
         }
+    }
+
+    if state.dropped_frames > 0 {
+        let msg = format!("{} frames dropped", state.dropped_frames);
+        ui.text_colored(theme.colors.warning.to_rgba_f32(), msg);
     }
 
     // Optional viewer notice strip (e.g. GV-9 device-loss recovery or ME-6 memory notice).

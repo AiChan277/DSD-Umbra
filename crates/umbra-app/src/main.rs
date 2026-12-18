@@ -6,11 +6,13 @@
 //! umbra-app --make-test-scene NAME --out SCENE.umbra
 //! umbra-app --validate-shaders [--shaders DIR]
 //! umbra-app --info
+//! umbra-app --av-sync-test [--seconds 60]           VG-EDT-003 (M3-10)
 //! ```
 //!
 //! Exit codes (stable, used by `tools/ci.ps1` and the agent gates):
 //! `0` success · `1` error · `2` usage error · `3` feature not available yet (see docs/STATUS.md).
 
+mod audio_out;
 mod blend;
 mod gui;
 mod hardware;
@@ -133,7 +135,10 @@ struct Cli {
     /// Benchmark hardware/compute decode + upload + RGBA32F conversion on a media file (`M2-13`).
     #[arg(long, value_name = "FILE")]
     decode_bench: Option<PathBuf>,
-    /// Duration in seconds for `--decode-bench` (default 5.0 s).
+    /// Measure A/V sync on the audio output (VG-EDT-003, M3-10) for `--seconds`.
+    #[arg(long)]
+    av_sync_test: bool,
+    /// Duration in seconds for `--decode-bench` and `--av-sync-test` (default 5.0 s).
     #[arg(long, default_value_t = 5.0)]
     seconds: f64,
 
@@ -230,6 +235,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
         let gpu_cfg = build_gpu_config(&cli)?;
         return run_idle_mem_report(&gpu_cfg, shaders_dir, cli.json);
+    }
+    if cli.av_sync_test {
+        return audio_out::av_sync_test(cli.seconds.max(1.0) as u32);
     }
     if cli.validate_shaders {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;

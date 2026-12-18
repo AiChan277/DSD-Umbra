@@ -81,6 +81,106 @@ impl std::fmt::Debug for MediaProbe {
     }
 }
 
+/// A running audio playback seen from the UI: its master clock (EMAD 10, M3-10).
+pub trait AudioClock {
+    /// Timeline frame now leaving the speaker.
+    fn frame(&self, fps: umbra_core::time::Rational) -> i64;
+}
+
+/// Starts audio playback of a timeline at a frame with the Audio I/O preferences; the app passes
+/// the cpal mixer of `umbra-audio`. `Err` makes playback fall back to the wall clock, shown in the
+/// viewer.
+pub type AudioStartFn = dyn Fn(
+        &umbra_core::project::Project,
+        &umbra_core::timeline::Timeline,
+        i64,
+        &prefs::AudioIo,
+    ) -> Result<Box<dyn AudioClock>, String>
+    + Send
+    + Sync;
+
+#[derive(Clone)]
+pub struct AudioOutput(pub std::sync::Arc<AudioStartFn>);
+
+impl std::fmt::Debug for AudioOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AudioOutput")
+    }
+}
+
+/// Record-transport playback state driven by the audio clock.
+#[derive(Default)]
+struct AudioPlayback {
+    output: Option<AudioOutput>,
+    running: Option<Box<dyn AudioClock>>,
+    /// The start of this play run failed; the wall clock drives it until play stops.
+    failed: bool,
+    /// Position written by the clock last UI frame (a different position means a seek).
+    last: i64,
+    /// Frames skipped because the UI frame came late (EMAD 10 drop counter), this play run.
+    dropped: u64,
+    /// Bumped when another project is opened (record viewer re-render key).
+    epoch: u64,
+}
+
+impl std::fmt::Debug for AudioPlayback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioPlayback")
+            .field("running", &self.running.is_some())
+            .field("failed", &self.failed)
+            .field("dropped", &self.dropped)
+            .finish()
+    }
+}
+
+impl AudioPlayback {
+    /// One UI frame of the record transport after its wall-clock advance (`before` = position
+    /// before it): at normal forward speed the audio clock sets the position (EMAD 10), a seek
+    /// restarts audio, late UI frames count as dropped. Returns the start error, once per run.
+    fn drive(
+        &mut self,
+        rec: &mut umbra_core::transport::Transport,
+        before: i64,
+        fps: umbra_core::time::Rational,
+        start: impl FnOnce(i64) -> Option<Result<Box<dyn AudioClock>, String>>,
+    ) -> Option<String> {
+        if (rec.speed - 1.0).abs() >= 1e-9 {
+            self.running = None;
+            self.failed = false;
+            return None;
+        }
+        let mut notice = None;
+        if self.running.is_some() && before != self.last {
+            self.running = None;
+        }
+        if self.running.is_none() && !self.failed {
+            match start(rec.position) {
+                Some(Ok(c)) => {
+                    self.running = Some(c);
+                    self.dropped = 0;
+                    self.last = rec.position;
+                }
+                Some(Err(e)) => {
+                    self.failed = true;
+                    notice = Some(e);
+                }
+                None => self.failed = true,
+            }
+        }
+        if let Some(c) = &self.running {
+            let end = (rec.duration - 1).max(0);
+            let f = c.frame(fps).clamp(0, end);
+            self.dropped += (f - self.last - 1).max(0) as u64;
+            rec.position = f;
+            if f >= end {
+                rec.speed = 0.0;
+            }
+        }
+        self.last = rec.position;
+        notice
+    }
+}
+
 /// Project undo history depth (ARCH 9.2 budget).
 const PROJECT_UNDO_LIMIT: usize = 500;
 
@@ -231,6 +331,8 @@ pub struct UiShellState {
     timeline_settings: Option<(String, String)>,
     /// Media probe for imports (FFmpeg in the app); `None` reports imports as unsupported.
     media_probe: Option<MediaProbe>,
+    /// Timeline audio playback and the dropped-frame counter (M3-10).
+    audio: AudioPlayback,
 }
 
 impl UiShellState {
@@ -311,6 +413,7 @@ impl UiShellState {
             panel_content: crate::panel_content::PanelContentState::default(),
             project_undo: umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT),
             media_probe: None,
+            audio: AudioPlayback::default(),
             timeline_settings: None,
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
@@ -841,6 +944,27 @@ impl UiShellState {
     /// Install the media probe used by `app.import_media` (the app passes FFmpeg's probe).
     pub fn set_media_probe(&mut self, probe: MediaProbe) {
         self.media_probe = Some(probe);
+    }
+
+    /// Install the audio output that drives record playback (the app passes `umbra-audio`).
+    pub fn set_audio_output(&mut self, output: AudioOutput) {
+        self.audio.output = Some(output);
+    }
+
+    /// Record viewer input (M3-10): the open project, the record playhead, and a key that changes
+    /// whenever the project is replaced or edited.
+    #[must_use]
+    pub fn record_view(&self) -> Option<(&umbra_core::project::Project, i64, (u64, u64))> {
+        let (_, p) = self.current_project.as_ref()?;
+        umbra_core::edit::active_timeline(p).ok()?;
+        let key = (self.audio.epoch, self.project_undo.revision());
+        Some((p, self.panel_content.record.position, key))
+    }
+
+    /// Frames dropped in the current (or last) play run of the record viewer.
+    #[must_use]
+    pub fn dropped_frames(&self) -> u64 {
+        self.audio.dropped
     }
 
     /// Panel state of Media Storage, Media Pool and Metadata (selection, picks, views).
@@ -1487,6 +1611,7 @@ impl UiShellState {
             self.project_title.clone_from(&project.name);
             self.current_project = Some((key, *project));
             self.project_undo = umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT);
+            self.audio.epoch += 1;
             self.panel_content.pool_selected.clear();
             self.project_manager_open = false;
         } else if let Some((key, project)) = self.current_project.as_mut() {
@@ -2199,7 +2324,19 @@ impl UiShellState {
             rec.duration = rec.duration.max(tl.duration() + 1);
             rec.mark_in = tl.in_point;
             rec.mark_out = tl.out_point;
+            let before = rec.position;
             rec.advance(f64::from(ui.io().delta_time()), tl.frame_rate.as_f64());
+            let audio_io = &self.prefs_dialog.committed().system.audio_io;
+            let output = self.audio.output.clone();
+            let start = |frame| {
+                let out = output?;
+                let (_, p) = self.current_project.as_ref()?;
+                Some((out.0)(p, tl, frame, audio_io))
+            };
+            if let Some(e) = self.audio.drive(rec, before, tl.frame_rate, start) {
+                self.viewer.set_notice(format!("{e}; playing on the system clock"));
+            }
+            self.viewer.dropped_frames = self.audio.dropped;
             let (pos, playing) = (rec.position, rec.speed != 0.0);
             let view = &mut self.panel_content.timeline;
             view.playhead = pos;
@@ -4319,6 +4456,55 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
         Ok(())
+    }
+
+    #[test]
+    fn audio_clock_drives_record_playback_and_counts_drops() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicI64, Ordering};
+        struct Fake(Arc<AtomicI64>);
+        impl AudioClock for Fake {
+            fn frame(&self, _: umbra_core::time::Rational) -> i64 {
+                self.0.load(Ordering::Relaxed)
+            }
+        }
+        let fps = umbra_core::time::Rational::FPS_24;
+        let now = Arc::new(AtomicI64::new(10));
+        let mut a = AudioPlayback::default();
+        let mut rec = umbra_core::transport::Transport::new(100);
+        rec.seek(10);
+        rec.toggle_play();
+        let starts = std::cell::Cell::new(0);
+        let start = |f: i64| {
+            starts.set(starts.get() + 1);
+            assert_eq!(f, now.load(Ordering::Relaxed));
+            Some(Ok(Box::new(Fake(Arc::clone(&now))) as Box<dyn AudioClock>))
+        };
+        assert!(a.drive(&mut rec, 10, fps, start).is_none());
+        now.store(11, Ordering::Relaxed);
+        a.drive(&mut rec, 10, fps, start);
+        now.store(14, Ordering::Relaxed); // a late UI frame: 12 and 13 never shown
+        a.drive(&mut rec, 11, fps, start);
+        assert_eq!((rec.position, a.dropped, starts.get()), (14, 2, 1));
+        // A seek while playing restarts audio at the new frame.
+        rec.position = 50;
+        now.store(50, Ordering::Relaxed);
+        a.drive(&mut rec, 50, fps, start);
+        assert_eq!((rec.position, a.dropped, starts.get()), (50, 0, 2));
+        // The end stops playback; stopping drops the clock.
+        now.store(500, Ordering::Relaxed);
+        a.drive(&mut rec, 50, fps, start);
+        assert_eq!((rec.position, rec.speed), (99, 0.0));
+        a.drive(&mut rec, 99, fps, start);
+        assert!(a.running.is_none());
+        // A failed start reports once and leaves the wall clock in charge for the run.
+        rec.seek(0);
+        rec.toggle_play();
+        let fail = |_| Some(Err::<Box<dyn AudioClock>, _>("no device".to_owned()));
+        assert_eq!(a.drive(&mut rec, 0, fps, fail).as_deref(), Some("no device"));
+        rec.position = 3;
+        assert!(a.drive(&mut rec, 0, fps, fail).is_none());
+        assert_eq!(rec.position, 3);
     }
 
     #[test]

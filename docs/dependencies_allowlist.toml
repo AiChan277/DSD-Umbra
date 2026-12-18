@@ -36,7 +36,7 @@ exr              = { version = "1.74.3",  license = "BSD-3-Clause",      status 
 spade            = { version = "2.15.1",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-01" }
 lyon             = { version = "1.0.19",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M6-03" }
 kurbo            = { version = "0.13.1",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M6-03" }
-cpal             = { version = "0.18.2",  license = "Apache-2.0",        status = "reserved", first_use = "M3-10" }
+cpal             = { version = "0.18.2",  license = "Apache-2.0",        status = "active",   first_use = "M3-10" }
 ebur128          = { version = "0.1.11",  license = "MIT",               status = "reserved", first_use = "M7-13", note = "cross-check only; umbra-audio owns the meter" }
 biquad           = { version = "0.6.0",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-11", note = "cross-check only" }
 rubato           = { version = "5.1.0",   license = "MIT",               status = "active",   first_use = "M2-05" }
@@ -49,7 +49,7 @@ criterion        = { version = "0.8.2",   license = "MIT OR Apache-2.0", status 
 rustybuzz        = { version = "pin-at-first-use", license = "MIT",               status = "reserved", first_use = "M3-12", purpose = "text shaping" }
 swash            = { version = "pin-at-first-use", license = "Apache-2.0 OR MIT", status = "reserved", first_use = "M3-12", purpose = "glyph rasterisation / SDF atlas" }
 quick-xml        = { version = "pin-at-first-use", license = "MIT",               status = "reserved", first_use = "M3-14", purpose = "FCPXML" }
-assert_no_alloc  = { version = "pin-at-first-use", license = "BSD-2-Clause",      status = "reserved", first_use = "M3-10", purpose = "test-only: audio callback allocation check (HR-02)" }
+assert_no_alloc  = { version = "1.1.2",           license = "BSD-2-Clause",      status = "active",   first_use = "M3-10", purpose = "test-only: audio callback allocation check (HR-02)" }
 png              = { version = "0.18.1",          license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-08", purpose = "16-bit PNG sequences (also via image)" }
 wgpu-hal         = { version = "30",              license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-12", purpose = "zero-copy interop with hardware video surfaces (ADR-0007), unsafe confined to umbra-gpu/src/interop" }
 windows          = { version = "0.62.2",          license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-12", purpose = "DXGI/D3D12 raw device, resource, fence and NT shared handles (ADR-0007)" }

@@ -11,6 +11,11 @@ publish.workspace = true
 
 [dependencies]
 rubato.workspace = true
+cpal.workspace = true
+umbra-core.workspace = true
+
+[dev-dependencies]
+assert_no_alloc.workspace = true
 
 [lints]
 workspace = true

@@ -36,6 +36,8 @@ pub struct UndoStack {
     open_group: Option<Entry>,
     limit: usize,
     clean_depth: Option<usize>,
+    /// Bumped by every execute, undo and redo (viewers re-render when it changes).
+    revision: u64,
 }
 
 impl Default for UndoStack {
@@ -53,12 +55,14 @@ impl UndoStack {
             open_group: None,
             limit: limit.max(1),
             clean_depth: Some(0),
+            revision: 0,
         }
     }
 
     /// Apply `cmd` and record it. Fails atomically: on error the project is unchanged.
     pub fn execute(&mut self, project: &mut Project, mut cmd: Box<dyn Command>) -> CoreResult<()> {
         cmd.apply(project)?;
+        self.revision += 1;
         self.undone.clear();
         if let Some(group) = self.open_group.as_mut() {
             group.commands.push(cmd);
@@ -101,6 +105,7 @@ impl UndoStack {
     pub fn undo(&mut self, project: &mut Project) -> CoreResult<String> {
         self.end_group();
         let mut e = self.done.pop().ok_or(CoreError::NothingToUndo)?;
+        self.revision += 1;
         for c in e.commands.iter_mut().rev() {
             c.revert(project)?;
         }
@@ -111,6 +116,7 @@ impl UndoStack {
 
     pub fn redo(&mut self, project: &mut Project) -> CoreResult<String> {
         let mut e = self.undone.pop().ok_or(CoreError::NothingToRedo)?;
+        self.revision += 1;
         for c in &mut e.commands {
             c.apply(project)?;
         }
@@ -131,6 +137,11 @@ impl UndoStack {
     #[must_use]
     pub fn history(&self) -> Vec<&str> {
         self.done.iter().map(|e| e.label.as_str()).collect()
+    }
+    /// Changes whenever the project content may have changed through this stack.
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
     }
     pub fn mark_clean(&mut self) {
         self.clean_depth = Some(self.done.len());

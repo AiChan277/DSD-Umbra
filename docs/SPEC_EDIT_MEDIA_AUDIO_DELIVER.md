@@ -896,6 +896,33 @@ Import reports unsupported elements in a dialog and never fails silently.
 * Sync test (M3-10): a test pattern with a flash and a beep every second plays for 60 s; the measured
   offset between the rendered flash frame time and the audio beep sample position on the output path
   stays within +/-1 frame at 24 fps (+/-41.7 ms), and the drift is under 1 ms per minute.
+* Implementation (M3-10, `umbra-audio::{mixer, ring, playback, sync}`):
+  * T4 mixes the timeline's audio tracks (clip gain, linear clip fades `Clip::fade_in`/`fade_out`
+    in frames, equal-power crossfades over transition spans, mute and solo) into 48 kHz interleaved
+    stereo blocks of 512 frames and keeps a lock-free single-producer ring 200 ms ahead. The device
+    callback (T3) copies the ring to the first two device channels (mono devices get the average,
+    other channels silence), counts underruns as silence and advances the master clock; it never
+    allocates, locks or logs (VG-AUD-003 part 1: `tests/rt_safety.rs`, 10 min of 32 tracks under
+    an aborting allocator).
+  * The master clock is `start + frames written - output latency`, the latency taken from the
+    device timestamps of each callback. The record transport at normal forward speed takes its
+    position from it; a seek while playing restarts audio at the new frame. Other shuttle speeds
+    and the source viewer run on the system clock (audio scrubbing is not played).
+  * Device: Preferences > Audio I/O output device (empty = system default) and buffer size
+    (0 = device default), 48 kHz `f32`. When no device opens, playback runs on the system clock
+    and the viewer shows a notice saying so.
+  * Dropped frames: frames the clock passes between two UI frames are counted per play run and
+    shown in the viewer ("N frames dropped").
+  * Clip audio is decoded through FFmpeg and resampled to 48 kHz with the M2-05 sinc resampler at
+    the first play and kept for the session.
+  * Sync test measurement (`--av-sync-test --seconds N`): beeps start on the first sample of a
+    flash frame every `ceil(fps)` frames. The maximum offset is measured at the display refresh
+    (twice the timeline rate in virtual time, 48 Hz on a device); the drift is the least-squares
+    slope of the offsets at the instant each flash frame becomes due by the audio clock. The
+    display refresh phase slides against the audio device clock at the crystal mismatch
+    (reported as `device_clock_ppm`, typically under 100 ppm); this slide stays within one refresh
+    and is not counted as drift. Without an output device the test runs on a virtual device and
+    says so.
 * Looping (Ctrl+/ PAR), play around current frame, play In to Out.
 
 ---

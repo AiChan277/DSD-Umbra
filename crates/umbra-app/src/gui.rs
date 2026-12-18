@@ -587,6 +587,7 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
             }
         };
         shell.set_media_probe(umbra_ui::shell::MediaProbe(Arc::new(probe_metadata)));
+        shell.set_audio_output(crate::audio_out::output());
         if options.project_path.is_none() {
             match umbra_core::library::ProjectLibrary::open(data.join("projects")) {
                 Ok(library) => {
@@ -615,6 +616,7 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         viewer_gpu,
         viewer_frame: 0,
         viewer_dirty: true,
+        viewer_shown: None,
         shell,
         runtime: None,
         smoke_idle_samples: Vec::new(),
@@ -755,6 +757,8 @@ struct GuiRunner {
     viewer_gpu: ViewerGpuSession,
     viewer_frame: i64,
     viewer_dirty: bool,
+    /// Record playhead and project key last rendered into the viewer.
+    viewer_shown: Option<(i64, (u64, u64))>,
     shell: UiShellState,
     runtime: Option<LiveRuntime>,
     smoke_idle_samples: Vec<f64>,
@@ -1082,14 +1086,19 @@ impl GuiRunner {
 
         let working = self.shell.viewer().working_space;
         let output = self.shell.viewer().output_display;
+        // The record viewer shows the open project's timeline at the playhead (M3-10, frame
+        // chosen by the audio clock while playing); without one it shows the startup scene.
+        let record = self.shell.record_view().map(|(_, f, k)| (f, k));
+        if record != self.viewer_shown {
+            self.viewer_shown = record;
+            self.viewer_dirty = true;
+        }
         if self.viewer_dirty || self.shell.viewer().transform_dirty {
-            match self.viewer_gpu.render_frame(
-                &self.gpu,
-                &self.project,
-                self.viewer_frame,
-                working,
-                output,
-            ) {
+            let (project, frame) = match self.shell.record_view() {
+                Some((p, f, _)) => (p, f),
+                None => (&self.project, self.viewer_frame),
+            };
+            match self.viewer_gpu.render_frame(&self.gpu, project, frame, working, output) {
                 Ok(recreated) => {
                     self.viewer_dirty = false;
                     self.shell.viewer_mut().transform_dirty = false;
@@ -1125,6 +1134,13 @@ impl GuiRunner {
                         event_loop.exit();
                     }
                     return;
+                }
+                // A frame of the user's project that cannot render (missing media, a clip kind
+                // still Unsupported) is shown as a notice; the app keeps running with the project.
+                Err(e) if self.viewer_shown.is_some() => {
+                    self.viewer_dirty = false;
+                    self.shell.viewer_mut().transform_dirty = false;
+                    self.shell.viewer_mut().set_notice(format!("Viewer: {e}"));
                 }
                 Err(e) => {
                     self.exit_error = Some(format!("viewer render failed: {e}"));

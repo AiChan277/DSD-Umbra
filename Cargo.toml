@@ -112,7 +112,8 @@ exr = "1.74.3"
 # kurbo = "0.13.1"
 
 # Audio (M2/M3/M7)
-# cpal = "0.18.2"
+cpal = "0.18.2"
+assert_no_alloc = "1.1.2"
 # ebur128 = "0.1.11"
 # biquad = "0.6.0"
 rubato = "5.1.0"

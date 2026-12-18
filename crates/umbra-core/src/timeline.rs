@@ -170,6 +170,11 @@ pub struct Clip {
     pub transform: ClipTransform,
     /// Audio clip gain in dB.
     pub gain_db: f32,
+    /// Audio fade-in and fade-out handles in timeline frames (linear, EMAD 10).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_in: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out: i64,
     /// Clips sharing a link group move/trim together (A/V sync).
     pub link_group: Option<u64>,
     /// Color page clip grade id (Pre/Post-clip groups resolved via `GradeOwner`).
@@ -194,6 +199,8 @@ impl Clip {
             composite: CompositeMode::Normal,
             transform: ClipTransform::default(),
             gain_db: 0.0,
+            fade_in: 0,
+            fade_out: 0,
             link_group: None,
             has_grade: false,
             effects: Vec::new(),
@@ -240,6 +247,10 @@ pub struct Track {
     /// Transitions at this track's edit points (EMAD 4.4, `crate::transition`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transitions: Vec<crate::transition::TrackTransition>,
+}
+
+const fn is_zero(v: &i64) -> bool {
+    *v == 0
 }
 
 const fn default_true() -> bool {
