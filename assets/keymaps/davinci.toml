@@ -5,6 +5,7 @@ name = "davinci"
 
 [bindings]
 "page.media" = ["Shift+2"]
+"page.cut" = ["Shift+3"]
 "page.edit" = ["Shift+4"]
 "page.stage" = ["Shift+5"]
 "page.color" = ["Shift+6"]

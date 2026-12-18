@@ -50,6 +50,8 @@ pub struct PanelContentState {
     pub timeline: crate::timeline_view::TimelineView,
     /// Finished timeline gestures (trim drags, blade clicks) applied by the shell after drawing.
     pub pending_timeline: Vec<crate::timeline_view::TimelineEvents>,
+    /// Cut page state (M3-16): insert mode, Source Tape, multiview, overview timeline.
+    pub cut: crate::cut_page::CutState,
     /// Inspector changes of this frame (M3-13), applied by the shell.
     pub pending_inspector: Vec<crate::inspector::InspectorAction>,
     /// Timeline (record) transport: playhead, JKL and the timeline In/Out (M3-04).
@@ -182,9 +184,7 @@ pub fn empty_state(panel: Panel) -> Option<(&'static str, &'static str)> {
         }
         Panel::Timeline => ("No timeline open", "Create a timeline with File > New Timeline"),
         Panel::AudioMeters | Panel::LoudnessMeter => ("No audio", "Meters move during playback"),
-        Panel::EffectsLibrary => {
-            ("Effects library", "Ctrl+T adds a Cross Dissolve; titles arrive with M3-12")
-        }
+        Panel::EffectsLibrary => ("Effects library", "Open a project to use the libraries"),
         Panel::StageOutliner => ("No Stage scene", "Stage scenes arrive with M6-01"),
         Panel::StageCamera | Panel::StageTop | Panel::StageSide => {
             ("No Stage scene", "Stage views arrive with M6-01")
@@ -204,6 +204,8 @@ pub fn empty_state(panel: Panel) -> Option<(&'static str, &'static str)> {
         Panel::Mixer => ("No audio tracks", "The mixer arrives with M7-11"),
         Panel::RenderQueue => ("No jobs in the render queue", "Add a job from Render Settings"),
         Panel::ScriptConsole => ("Script console", "Scripting arrives with M7-17"),
+        Panel::CutTimeline => ("No timeline open", "Create a timeline with File > New Timeline"),
+        Panel::SyncBin => ("No project open", "Open a project to sync angles by timecode"),
         Panel::MediaStorage
         | Panel::SourceViewer
         | Panel::TimelineViewer
@@ -723,7 +725,11 @@ pub fn draw_media_pool(
 }
 
 /// Clips of a bin key (`None` = Master: every clip not in a manual bin), filtered by search.
-fn visible_clips<'a>(pool: &'a MediaPool, bin: Option<&str>, search: &str) -> Vec<&'a MediaItem> {
+pub fn visible_clips<'a>(
+    pool: &'a MediaPool,
+    bin: Option<&str>,
+    search: &str,
+) -> Vec<&'a MediaItem> {
     let needle = search.to_lowercase();
     let smart = bin.and_then(|k| {
         pool.bins.iter().find(|b| format!("{:?}", b.id) == k).and_then(|b| b.smart_rules.as_ref())

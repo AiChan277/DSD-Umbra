@@ -158,6 +158,12 @@ pub enum EditKind {
     Append,
     FitToFill,
     RippleOverwrite,
+    /// Cut page (EMAD 4.9): insert at the edit point nearest the playhead.
+    SmartInsert,
+    /// Cut page: superimposed over all clips at 150 % zoom, video only.
+    CloseUp,
+    /// Cut page: superimposed over all clips, aligned by source timecode.
+    SourceOverwrite,
 }
 
 /// The source side of an edit: what the source viewer has loaded and marked.
@@ -173,6 +179,8 @@ pub struct EditSource {
     pub playhead: i64,
     pub has_video: bool,
     pub has_audio: bool,
+    /// Start timecode of the source media in frames (Source Overwrite), 0 for generators.
+    pub timecode: i64,
 }
 
 /// The timeline side: marks, playhead and source patching (destination tracks).
@@ -340,6 +348,10 @@ fn make_clip(
     );
     c.source_in = tp.source_in;
     c.link_group = link;
+    if kind == EditKind::CloseUp {
+        crate::params::set(&mut c, "zoom_x", CLOSE_UP_ZOOM);
+        crate::params::set(&mut c, "zoom_y", CLOSE_UP_ZOOM);
+    }
     if kind == EditKind::FitToFill && tp.source_duration != tp.duration {
         c.speed = crate::timeline::Speed::Constant(crate::time::Rational {
             num: tp.source_duration,
@@ -388,6 +400,28 @@ pub fn apply_edit(
     match kind {
         EditKind::Replace => return replace(tl, src, &tgt),
         EditKind::RippleOverwrite => return ripple_overwrite(tl, src, &tgt, link),
+        EditKind::SmartInsert => {
+            let track = tgt
+                .video_track
+                .and_then(|i| tl.video_tracks.get(i))
+                .or_else(|| tgt.audio_track.and_then(|i| tl.audio_tracks.get(i)));
+            let at = track.map_or(0, |t| nearest_edit_point(t, tgt.playhead));
+            let tgt = EditTarget { mark_in: Some(at), mark_out: None, ..tgt };
+            return apply_edit(tl, EditKind::Insert, src, &tgt);
+        }
+        EditKind::CloseUp | EditKind::SourceOverwrite => {
+            let tgt = EditTarget {
+                video_track: tgt.video_track.map(|_| top_track(&tl.video_tracks)),
+                audio_track: (kind == EditKind::SourceOverwrite)
+                    .then(|| tgt.audio_track.map(|_| top_track(&tl.audio_tracks)))
+                    .flatten(),
+                ..tgt
+            };
+            let tp = three_point(src, &tgt, EditKind::Overwrite)?;
+            let link = (tgt.video_track.is_some() && tgt.audio_track.is_some())
+                .then(|| next_link_group(tl));
+            return place_on_top(tl, src, &tgt, &tp, link, kind);
+        }
         _ => {}
     }
     let mut tp = three_point(src, &tgt, kind)?;
@@ -399,7 +433,7 @@ pub fn apply_edit(
                 shift_from(t, tp.timeline_in, tp.duration);
             }
         }
-        EditKind::PlaceOnTop => return place_on_top(tl, src, &tgt, &tp, link),
+        EditKind::PlaceOnTop => return place_on_top(tl, src, &tgt, &tp, link, kind),
         _ => {}
     }
     let end = tp.timeline_in + tp.duration;
@@ -421,9 +455,10 @@ fn place_on_top(
     tgt: &EditTarget,
     tp: &ThreePoint,
     link: Option<u64>,
+    kind: EditKind,
 ) -> CoreResult<()> {
     let range = crate::time::FrameRange::new(tp.timeline_in, tp.duration);
-    for (tracks, idx, kind, prefix) in [
+    for (tracks, idx, track_kind, prefix) in [
         (&mut tl.video_tracks, tgt.video_track, crate::timeline::TrackKind::Video, "V"),
         (&mut tl.audio_tracks, tgt.audio_track, crate::timeline::TrackKind::Audio, "A"),
     ] {
@@ -434,11 +469,11 @@ fn place_on_top(
         let i = match free {
             Some(i) => i,
             None => {
-                tracks.push(Track::new(kind, format!("{prefix}{}", tracks.len() + 1)));
+                tracks.push(Track::new(track_kind, format!("{prefix}{}", tracks.len() + 1)));
                 tracks.len() - 1
             }
         };
-        tracks[i].insert_clip(make_clip(src, tp, tp.timeline_in, EditKind::PlaceOnTop, link))?;
+        tracks[i].insert_clip(make_clip(src, tp, tp.timeline_in, kind, link))?;
     }
     Ok(())
 }
@@ -512,6 +547,88 @@ fn ripple_overwrite(
         a.insert_clip(make_clip(src, &tp, tp.timeline_in, EditKind::RippleOverwrite, link))?;
     }
     Ok(())
+}
+
+/// Close Up zoom (RM21 p.698: "an approximate 150% scaled close up"; the face reframing is
+/// PAR-EDT-8).
+pub const CLOSE_UP_ZOOM: f64 = 1.5;
+
+/// Cut page Smart Indicator distance: Place On Top snaps to an edit point this close (RM21 p.699).
+pub const SMART_SNAP_FRAMES: i64 = 5;
+
+/// The edit point (timeline start, clip start or end) of `track` closest to `frame`; ties go to
+/// the earlier point.
+#[must_use]
+pub fn nearest_edit_point(track: &Track, frame: i64) -> i64 {
+    std::iter::once(0)
+        .chain(track.clips.iter().flat_map(|c| [c.range.start, c.range.end()]))
+        .min_by_key(|&p| ((p - frame).abs(), p))
+        .unwrap_or(0)
+}
+
+/// Highest track index that holds a clip (0 on an empty timeline): Cut page superimpositions go
+/// on the track above it.
+fn top_track(tracks: &[Track]) -> usize {
+    tracks.iter().rposition(|t| !t.clips.is_empty()).unwrap_or(0)
+}
+
+/// Cut page Place On Top (RM21 p.699): above every clip whatever track is selected; without
+/// timeline marks the clip snaps to an edit point within [`SMART_SNAP_FRAMES`] of the playhead.
+#[must_use]
+pub fn cut_place_on_top_target(tl: &Timeline, tgt: &EditTarget) -> EditTarget {
+    let mut t = EditTarget {
+        video_track: tgt.video_track.map(|_| top_track(&tl.video_tracks)),
+        audio_track: tgt.audio_track.map(|_| top_track(&tl.audio_tracks)),
+        ..*tgt
+    };
+    if t.mark_in.is_none() && t.mark_out.is_none() {
+        let near = tl
+            .video_tracks
+            .iter()
+            .chain(&tl.audio_tracks)
+            .map(|tr| nearest_edit_point(tr, t.playhead))
+            .min_by_key(|&p| ((p - t.playhead).abs(), p))
+            .filter(|p| (p - t.playhead).abs() <= SMART_SNAP_FRAMES);
+        t.mark_in = near;
+    }
+    t
+}
+
+/// Source Overwrite (RM21 p.700) on `tl`: the source range whose timecode matches the timeline
+/// In to Out, or the marked source range placed where its timecode falls under the topmost
+/// media clip. `media_timecode` gives a media clip's start timecode; no overlap is an error.
+pub fn source_overwrite(
+    tl: &mut Timeline,
+    src: &EditSource,
+    tgt: &EditTarget,
+    media_timecode: impl Fn(&crate::timeline::ClipSource) -> Option<i64>,
+) -> CoreResult<()> {
+    let probe = tgt.mark_in.unwrap_or(tgt.playhead);
+    // Timeline frame f shows source timecode `origin + f` on the topmost clip under the probe.
+    let origin = tl
+        .video_tracks
+        .iter()
+        .rev()
+        .chain(&tl.audio_tracks)
+        .find_map(|t| t.clips.iter().find(|c| c.range.contains(probe)))
+        .and_then(|c| Some(media_timecode(&c.source)? + c.source_in - c.range.start))
+        .ok_or_else(|| CoreError::EditRejected("no media clip under the timeline In".into()))?;
+    let (src_in, tl_in, dur) = match (tgt.mark_in, tgt.mark_out) {
+        (Some(i), Some(o)) if o >= i => (origin + i - src.timecode, i, o - i + 1),
+        _ => {
+            let i = src.mark_in.unwrap_or(0);
+            let o = src.mark_out.or(src.media_frames.map(|n| n - 1)).ok_or_else(|| {
+                CoreError::EditRejected("mark the source range for Source Overwrite".into())
+            })?;
+            (i, src.timecode + i - origin, o - i + 1)
+        }
+    };
+    if src_in < 0 || tl_in < 0 || src.media_frames.is_some_and(|n| src_in + dur > n) {
+        return Err(CoreError::EditRejected("source and timeline timecode do not overlap".into()));
+    }
+    let src = EditSource { mark_in: Some(src_in), mark_out: Some(src_in + dur - 1), ..src.clone() };
+    let tgt = EditTarget { mark_in: Some(tl_in), mark_out: None, ..*tgt };
+    apply_edit(tl, EditKind::SourceOverwrite, &src, &tgt)
 }
 
 /// One undoable edit on the active timeline.
@@ -686,6 +803,7 @@ mod tests {
             playhead: 0,
             has_video: true,
             has_audio: true,
+            timecode: 0,
         }
     }
 
@@ -1173,6 +1291,78 @@ mod tests {
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         assert!(ms <= 5.0, "undo took {ms} ms");
         assert_eq!(p.timelines[0], before);
+        Ok(())
+    }
+
+    fn spans(t: &Track) -> Vec<(String, i64, i64, i64)> {
+        t.clips
+            .iter()
+            .map(|c| (c.name.clone(), c.range.start, c.range.duration, c.source_in))
+            .collect()
+    }
+
+    /// M3-16: Smart Insert snaps to the nearest edit point, Place On Top (Cut) goes above every
+    /// clip and snaps within five frames, Close Up is video only at 150 %.
+    #[test]
+    fn cut_page_edits_follow_the_smart_indicator() -> CoreResult<()> {
+        let tgt = EditTarget {
+            playhead: 13,
+            video_track: Some(0),
+            audio_track: Some(0),
+            ..Default::default()
+        };
+        let mut tl = two_clip_timeline()?;
+        apply_edit(&mut tl, EditKind::SmartInsert, &solid_src(4), &tgt)?;
+        let v1 = spans(&tl.video_tracks[0]);
+        assert_eq!(v1[1], ("src".into(), 10, 4, 0), "{v1:?}");
+        assert_eq!(v1[2].1, 14);
+        assert_eq!(nearest_edit_point(&tl.video_tracks[0], 2), 0);
+
+        let mut tl = two_clip_timeline()?;
+        let far = EditTarget {
+            playhead: 30,
+            video_track: Some(0),
+            audio_track: Some(0),
+            ..Default::default()
+        };
+        let near = cut_place_on_top_target(&tl, &EditTarget { playhead: 12, ..far });
+        assert_eq!((near.mark_in, near.video_track), (Some(10), Some(0)));
+        assert_eq!(cut_place_on_top_target(&tl, &far).mark_in, None);
+        apply_edit(&mut tl, EditKind::PlaceOnTop, &solid_src(3), &near)?;
+        apply_edit(&mut tl, EditKind::CloseUp, &solid_src(3), &far)?;
+        assert_eq!(spans(&tl.video_tracks[1]), vec![("src".into(), 10, 3, 0)]);
+        let up = &tl.video_tracks[2].clips[0];
+        assert_eq!((up.range.start, up.range.duration), (30, 3));
+        assert!(crate::params::get(up, "zoom_x").is_some_and(|z| (z - CLOSE_UP_ZOOM).abs() < 1e-6));
+        assert_eq!(tl.audio_tracks.len(), 2, "Close Up adds no audio");
+        Ok(())
+    }
+
+    /// M3-16: Source Overwrite places the range whose timecode matches, either from timeline
+    /// marks or from source marks.
+    #[test]
+    fn source_overwrite_aligns_by_timecode() -> CoreResult<()> {
+        // Timeline clip "a" shows source timecode 1000 + source_in(0) at frame 0.
+        let tc = |s: &ClipSource| {
+            matches!(s, ClipSource::Generator(Generator::Solid { rgba }) if rgba[0] == 0.0)
+                .then_some(1000)
+        };
+        let mut src = solid_src(100);
+        src.source = ClipSource::Generator(Generator::Solid { rgba: [0.5; 4] });
+        src.timecode = 995;
+        let base = EditTarget { video_track: Some(0), audio_track: None, ..Default::default() };
+        let mut tl = two_clip_timeline()?;
+        let marked = EditTarget { mark_in: Some(2), mark_out: Some(5), ..base };
+        source_overwrite(&mut tl, &src, &marked, tc)?;
+        assert_eq!(spans(&tl.video_tracks[1]), vec![("src".into(), 2, 4, 7)]);
+
+        let mut tl = two_clip_timeline()?;
+        let src2 = EditSource { mark_in: Some(10), mark_out: Some(11), ..src.clone() };
+        source_overwrite(&mut tl, &src2, &EditTarget { playhead: 3, ..base }, tc)?;
+        assert_eq!(spans(&tl.video_tracks[1]), vec![("src".into(), 5, 2, 10)]);
+
+        let early = EditSource { timecode: 2000, ..src };
+        assert!(source_overwrite(&mut tl, &early, &marked, tc).is_err());
         Ok(())
     }
 }

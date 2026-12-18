@@ -512,6 +512,18 @@ fn default_dock(page: Page) -> DockNode {
             ),
             D::tabs(&[Metadata, AudioMeters]),
         ),
+        // Cut page measured on Resolve 21.1.1 (M3-16): pool and viewer share the top half, the
+        // dual timeline spans the bottom. Source and timeline viewer are tabs of Resolve's single
+        // Cut viewer.
+        Page::Cut => D::vsplit(
+            0.5,
+            D::hsplit(
+                0.5,
+                D::tabs(&[MediaPool, SyncBin, EffectsLibrary, Inspector]),
+                D::tabs(&[SourceViewer, TimelineViewer]),
+            ),
+            D::tabs(&[CutTimeline]),
+        ),
         // Media Pool full height on the left, dual viewers over the timeline (Resolve default).
         // Inspector and meters are closed by default in Resolve; Umbra keeps them as tabs.
         Page::Edit => D::hsplit(
@@ -637,15 +649,9 @@ pub fn list_available_presets(user_dir: Option<&Path>) -> Vec<(String, String, b
     list
 }
 
-const fn page_sort_key(page: Page) -> usize {
-    match page {
-        Page::Media => 0,
-        Page::Edit => 1,
-        Page::Stage => 2,
-        Page::Color => 3,
-        Page::Audio => 4,
-        Page::Deliver => 5,
-    }
+/// Position of `page` in [`Page::ALL`].
+fn page_sort_key(page: Page) -> usize {
+    Page::ALL.iter().position(|p| *p == page).unwrap_or(0)
 }
 
 /// Built-in presets shipped in `assets/workspaces/` as `(file stem, preset)`.
@@ -826,7 +832,7 @@ mod tests {
     /// dock area y 66..985); Umbra's dock area at 1920x1080 is y 70..1030 (menu, toolbar and page
     /// bar heights of the umbra-dark theme). Values are fractions of the window.
     #[test]
-    fn layout_par_media_and_edit_within_five_percent() {
+    fn layout_par_media_edit_and_cut_within_five_percent() {
         let resolve: &[(Page, Panel, [f32; 4])] = &[
             (Page::Media, Panel::MediaStorage, [0.0, 66.0, 750.0, 525.0]),
             (Page::Media, Panel::SourceViewer, [750.0, 66.0, 1500.0, 525.0]),
@@ -836,6 +842,10 @@ mod tests {
             (Page::Edit, Panel::SourceViewer, [460.0, 66.0, 1190.0, 530.0]),
             (Page::Edit, Panel::TimelineViewer, [1190.0, 66.0, 1920.0, 530.0]),
             (Page::Edit, Panel::Timeline, [460.0, 530.0, 1920.0, 985.0]),
+            // Cut page, screenshot 30_cut_page (M3-16).
+            (Page::Cut, Panel::MediaPool, [0.0, 66.0, 960.0, 525.0]),
+            (Page::Cut, Panel::SourceViewer, [962.0, 66.0, 1920.0, 525.0]),
+            (Page::Cut, Panel::CutTimeline, [0.0, 525.0, 1920.0, 985.0]),
         ];
         let (rw, rh) = (1920.0_f32, 1032.0_f32);
         let (uw, uh) = (1920.0_f32, 1080.0_f32);

@@ -70,7 +70,7 @@ accent colour (`accent` token, `docs/UI_TOKENS.md`). Pages and default shortcuts
 |---|---|---|---|
 | Media | `page.media` | Shift+2 | Media (Shift+2) |
 | Photo | `page.photo` | none until M3-PAR | Photo (new in Resolve 21) |
-| Cut | `page.cut` | Shift+3 | Cut (Shift+3) |
+| Cut | `page.cut` | Shift+3 | Cut (Shift+3), section 4.9 |
 | Edit | `page.edit` | Shift+4 | Edit (Shift+4) |
 | Composite | `page.composite` | Shift+5 | Fusion (Shift+5) |
 | Stage | `page.stage` | none (Umbra page) | none |
@@ -543,6 +543,39 @@ between labels. Clicking or dragging in the ruler moves the playhead; with snapp
 clip edges and In/Out within 8 px and draws the snap line. New timelines (`timeline.new_timeline`)
 use the project frame rate and the project's timeline start timecode and start with V1 and A1;
 Timeline Settings edits the name and start timecode (one undo step).
+
+### 4.9 Cut page
+
+The Cut page (ADR-0009, M3-16, [RM21 chapter 35]) is a second view of the active timeline. Every
+edit goes through the same `umbra_core::edit` commands as the Edit page and is one undo step.
+
+Layout (`umbra-ui::cut_page`, default dock measured on Resolve 21.1.1, UI_TOKENS 8.4): Media Pool
+with Sync Bin, Effects library and Inspector as tabs top left, the viewer top right (Source Viewer
+and Timeline Viewer tabs stand for Resolve's single Cut viewer, switched with Q there), the Cut
+Timeline across the bottom. The Cut Timeline draws an upper strip that always fits the whole
+programme and a lower detail strip that keeps the playhead in the middle; both seek, trim and blade
+like the Edit timeline.
+
+Edit buttons, left to right, with the source viewer clip and its marks as the source and the
+patched tracks filtered by the insert mode (Video and Audio, Video Only, Audio Only):
+
+| Button | Command | Rule |
+|---|---|---|
+| Smart Insert | `cut.smart_insert` | insert at the edit point (timeline start, clip start or end) of the destination track nearest the playhead; ties go to the earlier point; the timeline marks are ignored |
+| Append | `cut.append` | after the last clip, playhead ignored |
+| Ripple Overwrite | `cut.ripple_overwrite` | as EMAD 4.2 Ripple Overwrite |
+| Close Up | `cut.close_up` | three-point placement (playhead, timeline In, or back-timed from Out) on the first free track above the highest track that holds a clip, video only, Zoom X and Y 1.5 (PAR-EDT-8: no face reframing) |
+| Place On Top | `cut.place_on_top` | as Close Up at 100 % with audio; without timeline marks the clip snaps to the edit point of any track within 5 frames of the playhead (Smart Indicator) |
+| Source Overwrite | `cut.source_overwrite` | with timeline In and Out: the source frames whose timecode matches that range under the topmost media clip; else the marked source range placed where its timecode falls; placed as Place On Top; no overlapping timecode is an error |
+
+Source Tape (`cut.source_tape`): the clips of the current bin (with the pool search) back to back;
+the tape slider in the Cut Timeline toolbar loads the clip under the tape position into the source
+viewer at the matching frame. Sync Bin: media clips whose timecode range contains the timecode of
+the topmost media clip under the playhead, up to nine, in a 1, 2x2 or 3x3 grid; a click loads the
+angle at the synced frame. `cut.multiview` shows the same grid over the whole window. The Effects
+library lists Transitions (Cross Dissolve, `edit.add_transition`), Titles (Text, `edit.add_title`)
+and Generators (Solid Color, `edit.add_solid`); library items go on the first free track above V1
+at the playhead for five seconds. Filter effects render from M6-09.
 
 ---
 

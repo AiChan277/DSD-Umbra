@@ -180,8 +180,8 @@ the milestone report a table of regions (panel name, Resolve rectangle, Umbra re
 % of the window) plus the list of UI-M differences visible on that page. Pass: every UI-P2 region
 within 5 %, every applicable UI-M item present.
 
-The Media and Edit regions measured on Resolve 21.1.1 are checked by the unit test
-`workspace::tests::layout_par_media_and_edit_within_five_percent` (M3-00d), which lays out the
+The Media, Edit (M3-00d) and Cut (M3-16) regions measured on Resolve 21.1.1 are checked by the unit
+test `workspace::tests::layout_par_media_edit_and_cut_within_five_percent`, which lays out the
 default dock tree in Umbra's 1920x1080 dock area.
 
 ### 8.5 Panel content and empty states

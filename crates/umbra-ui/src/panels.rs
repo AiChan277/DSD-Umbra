@@ -270,6 +270,31 @@ pub(crate) fn render_panel_body(
         let playhead = content.record.position;
         let retime = content.timeline.retime_controls;
         crate::inspector::draw(ui, theme, clip, playhead, retime, &mut content.pending_inspector);
+    } else if panel == Panel::EffectsLibrary && project.is_some() {
+        crate::cut_page::draw_effects_library(ui, theme, &mut content.pending_command);
+    } else if panel == Panel::SyncBin
+        && let Some(p) = project
+    {
+        crate::cut_page::draw_sync_bin(ui, theme, content, p);
+    } else if panel == Panel::CutTimeline
+        && let Some(tl) = project.and_then(|p| umbra_core::edit::active_timeline(p).ok())
+    {
+        let tape_len = pool.map_or(0, |p| {
+            let clips = crate::panel_content::visible_clips(
+                p,
+                content.pool_bin.as_deref(),
+                &content.pool_search,
+            );
+            crate::cut_page::source_tape(&clips).last().map_or(0, |t| t.1 + t.2)
+        });
+        let ev = crate::cut_page::draw_cut_timeline(ui, theme, metrics, content, tl, tape_len);
+        if ev.trim.is_some() || ev.blade.is_some() {
+            content.pending_timeline.push(ev.clone());
+        }
+        if let Some(f) = ev.seek {
+            content.record.position = f;
+            content.record.speed = 0.0;
+        }
     } else if panel == Panel::Timeline
         && let Some(tl) = content
             .bench_timeline

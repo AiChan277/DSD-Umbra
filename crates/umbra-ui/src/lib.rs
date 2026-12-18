@@ -11,6 +11,7 @@
 //! * [`workspace`] — multi-window workspace presets (tear-off layout persistence).
 
 pub mod commands;
+pub mod cut_page;
 pub mod deliver;
 pub mod hardware;
 pub mod i18n;

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Page {
     Media,
+    Cut,
     Edit,
     Stage,
     Color,
@@ -14,13 +15,14 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 6] =
-        [Self::Media, Self::Edit, Self::Stage, Self::Color, Self::Audio, Self::Deliver];
+    pub const ALL: [Self; 7] =
+        [Self::Media, Self::Cut, Self::Edit, Self::Stage, Self::Color, Self::Audio, Self::Deliver];
 
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
             Self::Media => "Media",
+            Self::Cut => "Cut",
             Self::Edit => "Edit",
             Self::Stage => "Stage",
             Self::Color => "Color",
@@ -34,6 +36,7 @@ impl Page {
     pub const fn stable_id(self) -> &'static str {
         match self {
             Self::Media => "media",
+            Self::Cut => "cut",
             Self::Edit => "edit",
             Self::Stage => "stage",
             Self::Color => "color",
@@ -52,6 +55,7 @@ impl Page {
             Self::Color => 0x554D_3004,
             Self::Audio => 0x554D_3005,
             Self::Deliver => 0x554D_3006,
+            Self::Cut => 0x554D_3007,
         }
     }
 
@@ -60,6 +64,7 @@ impl Page {
     pub const fn icon(self) -> &'static str {
         match self {
             Self::Media => "page-media.svg",
+            Self::Cut => "page-cut.svg",
             Self::Edit => "page-edit.svg",
             Self::Stage => "page-stage.svg",
             Self::Color => "page-color.svg",
@@ -73,6 +78,7 @@ impl Page {
     pub const fn command(self) -> &'static str {
         match self {
             Self::Media => "page.media",
+            Self::Cut => "page.cut",
             Self::Edit => "page.edit",
             Self::Stage => "page.stage",
             Self::Color => "page.color",
@@ -87,6 +93,15 @@ impl Page {
         use Panel::*;
         match self {
             Self::Media => &[MediaStorage, MediaPool, SourceViewer, Metadata, AudioMeters],
+            Self::Cut => &[
+                MediaPool,
+                SyncBin,
+                EffectsLibrary,
+                Inspector,
+                SourceViewer,
+                TimelineViewer,
+                CutTimeline,
+            ],
             Self::Edit => &[
                 MediaPool,
                 EffectsLibrary,
@@ -154,11 +169,15 @@ pub enum Panel {
     RenderSettings,
     RenderQueue,
     ScriptConsole,
+    /// Cut page dual timeline: whole-programme overview over a detail view (M3-16).
+    CutTimeline,
+    /// Cut page multicam angles synced by timecode (M3-16).
+    SyncBin,
 }
 
 impl Panel {
-    /// All 29 dockable panels in deterministic order.
-    pub const ALL: [Self; 29] = [
+    /// All 31 dockable panels in deterministic order.
+    pub const ALL: [Self; 31] = [
         Self::MediaStorage,
         Self::MediaPool,
         Self::Metadata,
@@ -188,6 +207,8 @@ impl Panel {
         Self::RenderSettings,
         Self::RenderQueue,
         Self::ScriptConsole,
+        Self::CutTimeline,
+        Self::SyncBin,
     ];
 
     /// Stable lowercase snake_case identifier matching `assets/i18n/en.toml` `[panels]`.
@@ -223,6 +244,8 @@ impl Panel {
             Self::RenderSettings => "render_settings",
             Self::RenderQueue => "render_queue",
             Self::ScriptConsole => "script_console",
+            Self::CutTimeline => "cut_timeline",
+            Self::SyncBin => "sync_bin",
         }
     }
 
@@ -259,6 +282,8 @@ impl Panel {
             Self::RenderSettings => "Render Settings",
             Self::RenderQueue => "Render Queue",
             Self::ScriptConsole => "Console",
+            Self::CutTimeline => "Cut Timeline",
+            Self::SyncBin => "Sync Bin",
         }
     }
 
@@ -284,6 +309,8 @@ impl Panel {
             Self::Mixer | Self::AudioMeters | Self::LoudnessMeter => "tools/mixer",
             Self::RenderSettings | Self::RenderQueue => "tools/render",
             Self::ScriptConsole => "tools/marker",
+            Self::CutTimeline => "pages/page-cut",
+            Self::SyncBin => "tools/sync-bin",
         }
     }
 }
@@ -293,11 +320,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn six_pages_with_unique_commands() {
+    fn pages_have_unique_commands() {
         let mut cmds: Vec<_> = Page::ALL.iter().map(|p| p.command()).collect();
         cmds.sort_unstable();
         cmds.dedup();
-        assert_eq!(cmds.len(), 6);
+        assert_eq!(cmds.len(), Page::ALL.len());
         assert!(Page::ALL.iter().all(|p| !p.default_panels().is_empty()));
     }
 }

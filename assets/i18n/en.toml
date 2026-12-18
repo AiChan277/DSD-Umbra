@@ -9,6 +9,7 @@ about_copyright = "Copyright (c) 2026 Rachel (AiChan277). Source-Available."
 
 [pages]
 media = "Media"
+cut = "Cut"
 edit = "Edit"
 stage = "Stage"
 color = "Color"
@@ -45,6 +46,8 @@ loudness_meter = "Loudness"
 render_settings = "Render Settings"
 render_queue = "Render Queue"
 script_console = "Console"
+cut_timeline = "Cut Timeline"
+sync_bin = "Sync Bin"
 
 [menus]
 file = "File"

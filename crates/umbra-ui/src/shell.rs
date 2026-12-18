@@ -214,8 +214,8 @@ struct TornOffState {
 struct CompiledPresetState {
     torn_off: HashMap<(Page, Panel), TornOffState>,
     floating_panels: HashMap<Panel, TornOffState>,
-    live_dock_trees: [DockNode; 6],
-    dock_layouts: [DockLayout; 6],
+    live_dock_trees: [DockNode; Page::ALL.len()],
+    dock_layouts: [DockLayout; Page::ALL.len()],
 }
 
 /// EMAD 4.4 commands handled by `run_cut_command` (M3-06).
@@ -310,9 +310,9 @@ pub struct UiShellState {
     viewer: ViewerState,
     window_keys: HashMap<(Page, Panel), WindowKey>,
     floating_keys: HashMap<Panel, WindowKey>,
-    live_dock_trees: [DockNode; 6],
-    dock_layouts: [DockLayout; 6],
-    dock_apply: [DockLayoutApply; 6],
+    live_dock_trees: [DockNode; Page::ALL.len()],
+    dock_layouts: [DockLayout; Page::ALL.len()],
+    dock_apply: [DockLayoutApply; Page::ALL.len()],
     saved_dock_ids: HashMap<(Page, Panel), Id>,
     torn_off: HashMap<(Page, Panel), TornOffState>,
     floating_panels: HashMap<Panel, TornOffState>,
@@ -485,7 +485,7 @@ impl UiShellState {
             floating_keys,
             live_dock_trees,
             dock_layouts,
-            dock_apply: [DockLayoutApply::Replace; 6],
+            dock_apply: [DockLayoutApply::Replace; Page::ALL.len()],
             saved_dock_ids: HashMap::new(),
             torn_off,
             floating_panels,
@@ -572,9 +572,9 @@ impl UiShellState {
             layouts.push(layout);
         }
 
-        let live_dock_trees: [DockNode; 6] =
+        let live_dock_trees: [DockNode; Page::ALL.len()] =
             trees.try_into().map_err(|_| ShellError::Context(ContextError::MissingRootId))?;
-        let dock_layouts: [DockLayout; 6] =
+        let dock_layouts: [DockLayout; Page::ALL.len()] =
             layouts.try_into().map_err(|_| ShellError::Context(ContextError::MissingRootId))?;
         Ok(CompiledPresetState { torn_off, floating_panels, live_dock_trees, dock_layouts })
     }
@@ -1508,6 +1508,135 @@ impl UiShellState {
         Ok(id.to_owned())
     }
 
+    /// Cut page commands and the Titles / Generators library items (M3-16, EMAD 4.9). Edits use
+    /// the insert mode to filter the patched tracks and go through `umbra_core::edit`.
+    fn run_cut_page_command(&mut self, id: &str) -> Result<String, String> {
+        use crate::cut_page::InsertMode;
+        use umbra_core::edit::{EditKind, EditSource, EditTarget, TimelineEdit};
+        use umbra_core::timeline::{ClipSource, Generator};
+        let cut = &mut self.panel_content.cut;
+        match id {
+            "cut.insert_video_audio" | "cut.insert_video" | "cut.insert_audio" => {
+                cut.insert_mode = match id {
+                    "cut.insert_video" => InsertMode::Video,
+                    "cut.insert_audio" => InsertMode::Audio,
+                    _ => InsertMode::VideoAudio,
+                };
+                return Ok(format!("Insert mode {:?}", cut.insert_mode));
+            }
+            "cut.multiview" => {
+                cut.multiview = !cut.multiview;
+                return Ok(format!("Multiview {}", if cut.multiview { "on" } else { "off" }));
+            }
+            "cut.source_tape" => {
+                cut.source_tape = !cut.source_tape;
+                let on = cut.source_tape;
+                if on {
+                    self.load_source_tape_frame()?;
+                }
+                return Ok(format!("Source Tape {}", if on { "on" } else { "off" }));
+            }
+            _ => {}
+        }
+        let rate = self
+            .current_project()
+            .and_then(|p| umbra_core::edit::active_timeline(p).ok())
+            .map_or(24, |t| t.frame_rate.as_f64().round() as i64);
+        let generator = match id {
+            "edit.add_title" => Some((
+                "Text",
+                Generator::Text {
+                    text: "Title".into(),
+                    font: "Open Sans SemiBold".into(),
+                    size_px: 72.0,
+                    rgba: [1.0; 4],
+                    style: umbra_core::timeline::TextStyle::default(),
+                },
+            )),
+            "edit.add_solid" => {
+                Some(("Solid Color", Generator::Solid { rgba: [0.5, 0.5, 0.5, 1.0] }))
+            }
+            _ => None,
+        };
+        // Library items: five seconds on the track above V1 at the playhead (Resolve default).
+        let library = generator.is_some();
+        let src = match generator {
+            Some((name, g)) => EditSource {
+                source: ClipSource::Generator(g),
+                name: name.into(),
+                media_frames: None,
+                mark_in: Some(0),
+                mark_out: Some(rate * 5 - 1),
+                playhead: 0,
+                has_video: true,
+                has_audio: false,
+                timecode: 0,
+            },
+            None => self.edit_source()?,
+        };
+        let view = &self.panel_content.timeline;
+        let (v, a) = if library {
+            (Some(0), None)
+        } else {
+            self.panel_content.cut.insert_mode.patch(view.patch_video, view.patch_audio)
+        };
+        let playhead = self.panel_content.record.position;
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+        let tgt = EditTarget {
+            mark_in: tl.in_point.filter(|_| !library),
+            mark_out: tl.out_point.filter(|_| !library),
+            playhead,
+            video_track: v,
+            audio_track: a,
+        };
+        let edit = |kind| umbra_core::edit::edit_command(project, kind, &src, &tgt);
+        let cmd = match id {
+            "cut.smart_insert" => edit(EditKind::SmartInsert),
+            "cut.append" => edit(EditKind::Append),
+            "cut.ripple_overwrite" => edit(EditKind::RippleOverwrite),
+            "cut.close_up" => edit(EditKind::CloseUp),
+            "cut.place_on_top" => {
+                let t = umbra_core::edit::cut_place_on_top_target(tl, &tgt);
+                umbra_core::edit::edit_command(project, EditKind::PlaceOnTop, &src, &t)
+            }
+            "cut.source_overwrite" => {
+                let pool = &project.media_pool;
+                let tc = |s: &ClipSource| match s {
+                    ClipSource::Media(m) => pool.item(*m).map(|m| m.metadata.start_timecode_frame),
+                    _ => None,
+                };
+                TimelineEdit::on_active("Source Overwrite", project, |tl| {
+                    umbra_core::edit::source_overwrite(tl, &src, &tgt, tc)
+                })
+            }
+            _ => edit(EditKind::PlaceOnTop),
+        }
+        .map_err(|e| e.to_string())?;
+        let label = umbra_core::command::Command::label(&cmd);
+        self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+        Ok(label)
+    }
+
+    /// Source Tape (RM21 p.696): load the bin clip under the tape position into the source
+    /// viewer at the matching frame.
+    pub fn load_source_tape_frame(&mut self) -> Result<(), String> {
+        let pool =
+            self.current_project().map(|p| p.media_pool.clone()).ok_or("no project is open")?;
+        let c = &self.panel_content;
+        let clips =
+            crate::panel_content::visible_clips(&pool, c.pool_bin.as_deref(), &c.pool_search);
+        let tape = crate::cut_page::source_tape(&clips);
+        let (id, frame) = crate::cut_page::tape_locate(&tape, c.cut.tape_position)
+            .ok_or("the bin has no clips for the Source Tape")?;
+        self.panel_content.pool_selected = vec![id];
+        self.panel_content.sync_source_clip(Some(&pool));
+        self.panel_content.source.seek(frame);
+        Ok(())
+    }
+
     /// Source side of an edit: the clip loaded in the source viewer with its marks.
     fn edit_source(&self) -> Result<umbra_core::edit::EditSource, String> {
         use umbra_core::project::MediaKind;
@@ -1525,6 +1654,7 @@ impl UiShellState {
             playhead: t.position,
             has_video: m.kind != MediaKind::Audio,
             has_audio: m.metadata.audio_channels > 0 || m.kind == MediaKind::Audio,
+            timecode: m.metadata.start_timecode_frame,
         })
     }
 
@@ -2097,7 +2227,7 @@ impl UiShellState {
         self.floating_panels = compiled.floating_panels;
         self.live_dock_trees = compiled.live_dock_trees;
         self.dock_layouts = compiled.dock_layouts;
-        self.dock_apply = [DockLayoutApply::Replace; 6];
+        self.dock_apply = [DockLayoutApply::Replace; Page::ALL.len()];
         self.saved_dock_ids.clear();
         self.last_observations.clear();
         self.last_floating_observations.clear();
@@ -2272,6 +2402,7 @@ impl UiShellState {
             "page.color" => self.set_page(Page::Color),
             "page.audio" => self.set_page(Page::Audio),
             "page.deliver" => self.set_page(Page::Deliver),
+            "page.cut" => self.set_page(Page::Cut),
             "app.preferences" => self.preferences_open = true,
             "app.command_palette" => self.open_command_palette(),
             "app.keyboard_customization" => self.open_keyboard_customization(),
@@ -2341,8 +2472,25 @@ impl UiShellState {
             | "edit.select_clips_forward"
             | "edit.link_toggle"
             | "edit.add_transition"
-            | "clip.enable_toggle" => {
-                let result = if TRIM_COMMANDS.contains(&spec.id) {
+            | "clip.enable_toggle"
+            | "cut.smart_insert"
+            | "cut.append"
+            | "cut.ripple_overwrite"
+            | "cut.close_up"
+            | "cut.place_on_top"
+            | "cut.source_overwrite"
+            | "cut.insert_video_audio"
+            | "cut.insert_video"
+            | "cut.insert_audio"
+            | "cut.source_tape"
+            | "cut.multiview"
+            | "edit.add_title"
+            | "edit.add_solid" => {
+                let result = if spec.id.starts_with("cut.")
+                    || matches!(spec.id, "edit.add_title" | "edit.add_solid")
+                {
+                    self.run_cut_page_command(spec.id)
+                } else if TRIM_COMMANDS.contains(&spec.id) {
                     self.run_trim_command(spec.id)
                 } else if CUT_COMMANDS.contains(&spec.id) {
                     self.run_cut_command(spec.id)
@@ -2705,6 +2853,14 @@ impl UiShellState {
         }
 
         // 6. Command Palette, Keyboard Customization, Preferences, Save Workspace, and About dialogs.
+        if self.panel_content.cut.multiview && self.active_page == Page::Cut {
+            self.draw_multiview(ui);
+        }
+        if std::mem::take(&mut self.panel_content.cut.tape_moved)
+            && let Err(e) = self.load_source_tape_frame()
+        {
+            self.last_command_status = Some((e, true));
+        }
         if self.change_speed.is_some() {
             self.draw_change_speed(ui, &metrics);
         }
@@ -2766,6 +2922,26 @@ impl UiShellState {
         }
         if save || cancel || !open {
             self.timeline_settings = None;
+        }
+    }
+
+    /// Full-screen multiview (RM21 p.700): the Sync Bin angles over the whole window; the
+    /// Multiview command or the close box leaves it.
+    fn draw_multiview(&mut self, ui: &Ui) {
+        let mut open = true;
+        let Some((_, project)) = self.current_project.as_ref() else {
+            return;
+        };
+        let theme = &self.theme;
+        let content = &mut self.panel_content;
+        ui.window("Multiview###umbra_multiview")
+            .position([0.0, 0.0], Condition::Always)
+            .size(ui.io().display_size(), Condition::Always)
+            .opened(&mut open)
+            .flags(WindowFlags::NO_DOCKING | WindowFlags::NO_COLLAPSE | WindowFlags::NO_MOVE)
+            .build(|| crate::cut_page::draw_sync_bin(ui, theme, content, project));
+        if !open {
+            self.panel_content.cut.multiview = false;
         }
     }
 
@@ -4614,15 +4790,9 @@ fn capture_live_dock_tree(node: &DockNode, obs: &HashMap<Panel, PanelObservation
     }
 }
 
-const fn page_index(page: Page) -> usize {
-    match page {
-        Page::Media => 0,
-        Page::Edit => 1,
-        Page::Stage => 2,
-        Page::Color => 3,
-        Page::Audio => 4,
-        Page::Deliver => 5,
-    }
+/// Position of `page` in [`Page::ALL`].
+fn page_index(page: Page) -> usize {
+    Page::ALL.iter().position(|p| *p == page).unwrap_or(0)
 }
 
 fn dock_node_to_layout(
@@ -4884,6 +5054,166 @@ mod tests {
         rec.position = 3;
         assert!(a.drive(&mut rec, 0, fps, fail).is_none());
         assert_eq!(rec.position, 3);
+    }
+
+    /// Project with clips "a" (timecode 1000) and "b" (timecode 990) of 100 frames with audio,
+    /// and an empty 24 fps timeline.
+    fn cut_fixture()
+    -> Result<(UiShellState, [umbra_core::ids::MediaId; 2]), Box<dyn std::error::Error>> {
+        let preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell =
+            UiShellState::new(preset, Theme::builtin("umbra-dark")?, LocaleStrings::builtin_en()?)?;
+        let mut p = umbra_core::project::Project::new("Cut");
+        let mut ids = Vec::new();
+        for (name, tc) in [("a", 1000), ("b", 990)] {
+            let id = crate::cut_page::tests::item(&mut p.media_pool, name, 100, tc);
+            if let Some(m) = p.media_pool.items.iter_mut().find(|m| m.id == id) {
+                m.metadata.audio_channels = 2;
+            }
+            ids.push(id);
+        }
+        let tl = umbra_core::timeline::Timeline::new("T", umbra_core::time::Rational::FPS_24);
+        p.active_timeline = Some(tl.id);
+        p.timelines.push(tl);
+        shell.current_project = Some(("k".into(), p));
+        Ok((shell, [ids[0], ids[1]]))
+    }
+
+    /// Load `clip` in the source viewer with marks, put the playhead and the timeline marks.
+    fn cue(
+        s: &mut UiShellState,
+        clip: umbra_core::ids::MediaId,
+        src: (i64, i64),
+        playhead: i64,
+        tl_marks: (Option<i64>, Option<i64>),
+    ) {
+        let pool = s.current_project().map(|p| p.media_pool.clone());
+        s.panel_content.pool_selected = vec![clip];
+        s.panel_content.sync_source_clip(pool.as_ref());
+        s.panel_content.source.mark_in = Some(src.0);
+        s.panel_content.source.mark_out = Some(src.1);
+        s.panel_content.record.position = playhead;
+        if let Some((_, p)) = s.current_project.as_mut() {
+            p.timelines[0].in_point = tl_marks.0;
+            p.timelines[0].out_point = tl_marks.1;
+        }
+    }
+
+    type Summary = Vec<(String, Vec<(String, i64, i64, i64, f64)>)>;
+    /// Command, source clip, source marks, playhead, timeline marks.
+    type Step =
+        (&'static str, umbra_core::ids::MediaId, (i64, i64), i64, (Option<i64>, Option<i64>));
+
+    /// Tracks and clips without ids: name, start, duration, source In, zoom.
+    fn summary(s: &UiShellState) -> Summary {
+        let Some(tl) = s.current_project().map(|p| &p.timelines[0]) else { return Vec::new() };
+        tl.video_tracks
+            .iter()
+            .chain(&tl.audio_tracks)
+            .map(|t| {
+                let clips = t.clips.iter().map(|c| {
+                    let zoom = umbra_core::params::get(c, "zoom_x").unwrap_or(1.0);
+                    (c.name.clone(), c.range.start, c.range.duration, c.source_in, zoom)
+                });
+                (t.name.clone(), clips.collect())
+            })
+            .collect()
+    }
+
+    /// M3-16 acceptance: one edit of each Cut button kind gives the timeline that the Edit page
+    /// commands give (`tests/ui/cut_edits.ron`), each in one undo step.
+    #[test]
+    fn cut_page_buttons_match_edit_page_reference() -> Result<(), Box<dyn std::error::Error>> {
+        let (mut cut, [a, b]) = cut_fixture()?;
+        let steps: [Step; 7] = [
+            ("cut.append", a, (0, 47), 0, (None, None)),
+            ("cut.append", b, (0, 23), 0, (None, None)),
+            ("cut.smart_insert", a, (10, 19), 45, (None, None)),
+            ("cut.ripple_overwrite", a, (0, 4), 60, (None, None)),
+            ("cut.close_up", b, (20, 31), 5, (None, None)),
+            ("cut.place_on_top", a, (30, 35), 47, (None, None)),
+            ("cut.source_overwrite", b, (0, 99), 0, (Some(20), Some(29))),
+        ];
+        for (i, (id, clip, src, playhead, marks)) in steps.into_iter().enumerate() {
+            cue(&mut cut, clip, src, playhead, marks);
+            assert_eq!(
+                cut.dispatch_command(id),
+                CommandOutcome::Executed(id),
+                "{id}: {:?}",
+                cut.last_command_status
+            );
+            assert_eq!(cut.project_undo.history().len(), i + 1, "{id} is one undo step");
+        }
+
+        // The same edits with Edit page commands, marks and patching set by hand.
+        let (mut edit, [a2, b2]) = cut_fixture()?;
+        let (a, b, a1, b1) = (a2, b2, a, b);
+        let patch = |s: &mut UiShellState, v: Option<usize>, a: Option<usize>| {
+            s.panel_content.timeline.patch_video = v;
+            s.panel_content.timeline.patch_audio = a;
+        };
+        let run = |s: &mut UiShellState, id: &'static str| {
+            assert_eq!(
+                s.dispatch_command(id),
+                CommandOutcome::Executed(id),
+                "{id}: {:?}",
+                s.last_command_status
+            );
+        };
+        cue(&mut edit, a, (0, 47), 0, (None, None));
+        run(&mut edit, "edit.append");
+        cue(&mut edit, b, (0, 23), 0, (None, None));
+        run(&mut edit, "edit.append");
+        cue(&mut edit, a, (10, 19), 45, (Some(48), None));
+        run(&mut edit, "edit.insert");
+        cue(&mut edit, a, (0, 4), 60, (None, None));
+        run(&mut edit, "edit.ripple_overwrite");
+        cue(&mut edit, b, (20, 31), 5, (None, None));
+        patch(&mut edit, Some(0), None);
+        run(&mut edit, "edit.place_on_top");
+        let close_up = edit
+            .current_project()
+            .and_then(|p| p.timelines[0].video_tracks[1].clips.first().map(|c| c.id))
+            .ok_or("close-up clip")?;
+        for id in ["zoom_x", "zoom_y"] {
+            edit.apply_inspector(&crate::inspector::InspectorAction::Set {
+                clip: close_up,
+                id: id.into(),
+                value: 1.5,
+            })?;
+        }
+        cue(&mut edit, a, (30, 35), 47, (Some(48), None));
+        patch(&mut edit, Some(1), Some(0));
+        run(&mut edit, "edit.place_on_top");
+        cue(&mut edit, b, (30, 39), 0, (Some(20), Some(29)));
+        patch(&mut edit, Some(2), Some(1));
+        run(&mut edit, "edit.place_on_top");
+
+        let _ = b1;
+        let got = summary(&cut);
+        assert_eq!(got, summary(&edit), "Cut page and Edit page timelines differ");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/cut_edits.ron");
+        let pretty = ron::ser::PrettyConfig::default();
+        if std::env::var_os("UMBRA_BLESS").is_some() {
+            std::fs::write(&path, ron::ser::to_string_pretty(&got, pretty)? + "\n")?;
+        }
+        let reference: Summary = ron::from_str(&std::fs::read_to_string(&path)?)?;
+        assert_eq!(got, reference, "{} is the Edit page reference", path.display());
+
+        // Insert mode Video Only edits no audio track.
+        cue(&mut cut, a1, (0, 4), 0, (None, None));
+        assert_eq!(
+            cut.dispatch_command("cut.insert_video"),
+            CommandOutcome::Executed("cut.insert_video")
+        );
+        let audio_before = cut.current_project().map(|p| p.timelines[0].audio_tracks.clone());
+        assert_eq!(cut.dispatch_command("cut.append"), CommandOutcome::Executed("cut.append"));
+        assert_eq!(
+            cut.current_project().map(|p| p.timelines[0].audio_tracks.clone()),
+            audio_before
+        );
+        Ok(())
     }
 
     /// M3-15: Change Clip Speed and the retime controls each edit in one undo step.
@@ -5338,6 +5668,7 @@ mod tests {
                         "page.color" => shell.active_page() == Page::Color,
                         "page.audio" => shell.active_page() == Page::Audio,
                         "page.deliver" => shell.active_page() == Page::Deliver,
+                        "page.cut" => shell.active_page() == Page::Cut,
                         "app.preferences" => shell.preferences_open,
                         "app.command_palette" => shell.command_palette_open,
                         "app.keyboard_customization" => shell.keyboard_dialog_open,
@@ -5425,6 +5756,28 @@ mod tests {
                             !shell.panel_content.timeline.selected.is_empty()
                         }
                         "edit.link_toggle" => !shell.panel_content.timeline.linked,
+                        "cut.smart_insert"
+                        | "cut.append"
+                        | "cut.ripple_overwrite"
+                        | "cut.close_up"
+                        | "cut.place_on_top"
+                        | "cut.source_overwrite"
+                        | "edit.add_title"
+                        | "edit.add_solid" => timeline(&shell) != tl_before,
+                        "cut.insert_video_audio" => {
+                            shell.panel_content.cut.insert_mode
+                                == crate::cut_page::InsertMode::VideoAudio
+                        }
+                        "cut.insert_video" => {
+                            shell.panel_content.cut.insert_mode
+                                == crate::cut_page::InsertMode::Video
+                        }
+                        "cut.insert_audio" => {
+                            shell.panel_content.cut.insert_mode
+                                == crate::cut_page::InsertMode::Audio
+                        }
+                        "cut.source_tape" => shell.panel_content.cut.source_tape,
+                        "cut.multiview" => shell.panel_content.cut.multiview,
                         "edit.ripple_trim_start"
                         | "edit.ripple_trim_end"
                         | "edit.extend_edit"

@@ -51,6 +51,38 @@ panels = [
 active = 0
 
 [[pages]]
+page = "Cut"
+windows = []
+
+[pages.dock.Split]
+dir = "Vertical"
+ratio = 0.5
+
+[pages.dock.Split.a.Split]
+dir = "Horizontal"
+ratio = 0.5
+
+[pages.dock.Split.a.Split.a.Tabs]
+panels = [
+    "MediaPool",
+    "SyncBin",
+    "EffectsLibrary",
+    "Inspector",
+]
+active = 0
+
+[pages.dock.Split.a.Split.b.Tabs]
+panels = [
+    "SourceViewer",
+    "TimelineViewer",
+]
+active = 0
+
+[pages.dock.Split.b.Tabs]
+panels = ["CutTimeline"]
+active = 0
+
+[[pages]]
 page = "Edit"
 windows = []
 

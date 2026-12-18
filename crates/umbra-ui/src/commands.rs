@@ -29,6 +29,8 @@ impl CommandContext {
         let b = id.as_bytes();
         if starts_with_bytes(b, b"media.") {
             Self::Page(Page::Media)
+        } else if starts_with_bytes(b, b"cut.") {
+            Self::Page(Page::Cut)
         } else if starts_with_bytes(b, b"edit.") {
             Self::Page(Page::Edit)
         } else if starts_with_bytes(b, b"stage.") {
@@ -50,6 +52,7 @@ impl CommandContext {
         match self {
             Self::Global => "Global",
             Self::Page(Page::Media) => "Media",
+            Self::Page(Page::Cut) => "Cut",
             Self::Page(Page::Edit) => "Edit",
             Self::Page(Page::Stage) => "Stage",
             Self::Page(Page::Color) => "Color",
@@ -116,6 +119,7 @@ const fn until(task: &'static str, reason: &'static str) -> CommandAvailability 
 /// Complete registry of command specs (`EMAD 12.4`).
 pub const COMMAND_SPECS: &[CommandSpec] = &[
     spec("page.media", "Switch to Media page", "Workspace", ACTIVE),
+    spec("page.cut", "Switch to Cut page", "Workspace", ACTIVE),
     spec("page.edit", "Switch to Edit page", "Workspace", ACTIVE),
     spec("page.stage", "Switch to Stage page", "Workspace", ACTIVE),
     spec("page.color", "Switch to Color page", "Workspace", ACTIVE),
@@ -396,6 +400,20 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         until("M7-11", "Audio page processing in M7-11"),
     ),
     spec("view.safe_area", "Safe Area", "View", ACTIVE),
+    // Cut page (M3-16): edit buttons, insert mode menu, Source Tape, multiview, libraries.
+    spec("cut.smart_insert", "Smart Insert", "Edit", ACTIVE),
+    spec("cut.append", "Append", "Edit", ACTIVE),
+    spec("cut.ripple_overwrite", "Ripple Overwrite", "Edit", ACTIVE),
+    spec("cut.close_up", "Close Up", "Edit", ACTIVE),
+    spec("cut.place_on_top", "Place On Top", "Edit", ACTIVE),
+    spec("cut.source_overwrite", "Source Overwrite", "Edit", ACTIVE),
+    spec("cut.insert_video_audio", "Insert Video and Audio", "Edit", ACTIVE),
+    spec("cut.insert_video", "Insert Video Only", "Edit", ACTIVE),
+    spec("cut.insert_audio", "Insert Audio Only", "Edit", ACTIVE),
+    spec("cut.source_tape", "Source Tape", "View", ACTIVE),
+    spec("cut.multiview", "Multiview", "View", ACTIVE),
+    spec("edit.add_title", "Add Text title", "Timeline", ACTIVE),
+    spec("edit.add_solid", "Add Solid Color", "Timeline", ACTIVE),
     spec("timeline.zoom_in", "Zoom In", "View", ACTIVE),
     spec("timeline.zoom_out", "Zoom Out", "View", ACTIVE),
     spec("timeline.zoom_fit", "Zoom to Fit", "View", ACTIVE),
@@ -412,6 +430,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
 /// Legacy `(id, title)` command slice retained for compatibility (`EMAD 12.4`).
 pub const COMMANDS: &[(&str, &str)] = &[
     ("page.media", "Switch to Media page"),
+    ("page.cut", "Switch to Cut page"),
     ("page.edit", "Switch to Edit page"),
     ("page.stage", "Switch to Stage page"),
     ("page.color", "Switch to Color page"),
@@ -537,6 +556,19 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("audio.mixer", "Mixer"),
     ("audio.normalize_levels", "Normalize Audio Levels"),
     ("view.safe_area", "Safe Area"),
+    ("cut.smart_insert", "Smart Insert"),
+    ("cut.append", "Append"),
+    ("cut.ripple_overwrite", "Ripple Overwrite"),
+    ("cut.close_up", "Close Up"),
+    ("cut.place_on_top", "Place On Top"),
+    ("cut.source_overwrite", "Source Overwrite"),
+    ("cut.insert_video_audio", "Insert Video and Audio"),
+    ("cut.insert_video", "Insert Video Only"),
+    ("cut.insert_audio", "Insert Audio Only"),
+    ("cut.source_tape", "Source Tape"),
+    ("cut.multiview", "Multiview"),
+    ("edit.add_title", "Add Text title"),
+    ("edit.add_solid", "Add Solid Color"),
     ("timeline.zoom_in", "Zoom In"),
     ("timeline.zoom_out", "Zoom Out"),
     ("timeline.zoom_fit", "Zoom to Fit"),
@@ -556,6 +588,7 @@ pub fn command_spec(id: &str) -> Option<CommandSpec> {
 pub const fn page_command_id(page: Page) -> &'static str {
     match page {
         Page::Media => "page.media",
+        Page::Cut => "page.cut",
         Page::Edit => "page.edit",
         Page::Stage => "page.stage",
         Page::Color => "page.color",
