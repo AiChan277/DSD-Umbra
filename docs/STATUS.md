@@ -47,7 +47,14 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-14` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-15` done).
+  - M3-15: constant speed with reverse (Change Clip Speed, Inspector), speed points with segment
+    speeds and ramps (Inspector retime controls, Ctrl+R), Nearest and Frame Blend on CPU and GPU
+    (GPU equals CPU within 1e-4 display-encoded). Acceptance passes: 50 % Nearest repeats each
+    source frame, Frame Blend mid-frame equals the neighbour average within 1e-6. PAR-EDT-6:
+    speed points are edited in the Inspector, not on the timeline clip; PAR-EDT-7: speed changes
+    keep the clip length. Optical Flow renders as Nearest (M5-04); audio of speed-ramped clips is
+    muted and constant-speed audio has no pitch correction.
   - M3-14: OTIO, EDL CMX 3600 and FCPXML 1.10 import and export (File menu), with the interchange
     report dialog; VG-EDT-004 passes (reference timelines round-trip through files). Exact
     drop-frame timecode parsing. Not carried: see EMAD 9. PAR-EDT-5: EDL import takes the rate

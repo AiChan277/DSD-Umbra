@@ -185,12 +185,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         "Clip",
         until("M3-07", "Compound clip creation wired in M3-07"),
     ),
-    spec(
-        "edit.retime_controls",
-        "Retime controls",
-        "Clip",
-        until("M3-15", "Retime controls wired in M3-15"),
-    ),
+    spec("edit.retime_controls", "Retime controls", "Clip", ACTIVE),
     spec(
         "color.add_serial",
         "Add serial node",
@@ -367,12 +362,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     spec("timeline.auto_select_toggle", "Auto Select", "Timeline", ACTIVE),
     spec("timeline.settings", "Timeline Settings", "Timeline", ACTIVE),
     spec("clip.enable_toggle", "Enable Clip", "Clip", ACTIVE),
-    spec(
-        "clip.change_speed",
-        "Change Clip Speed",
-        "Clip",
-        until("M3-15", "Constant speed retime in M3-15"),
-    ),
+    spec("clip.change_speed", "Change Clip Speed", "Clip", ACTIVE),
     spec("clip.color", "Clip Color", "Clip", ACTIVE),
     spec("mark.clear_in", "Clear In", "Mark", ACTIVE),
     spec("mark.clear_out", "Clear Out", "Mark", ACTIVE),

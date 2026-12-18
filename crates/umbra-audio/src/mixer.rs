@@ -82,7 +82,8 @@ impl MixPlan {
                 let Some(src) = source(id) else { continue };
                 let speed = match c.speed {
                     Speed::Constant(r) if r.den != 0 => (r.num, r.den),
-                    _ => (1, 1),
+                    // shortcut: speed-ramped audio is muted, varispeed audio comes with M5 audio.
+                    _ => continue,
                 };
                 let mut m = MixClip {
                     source: src,

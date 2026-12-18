@@ -80,6 +80,8 @@ pub struct TimelineView {
     /// Linked selection (`edit.link_toggle`): trims, blades and deletes include linked clips.
     pub linked: bool,
     pub clipboard: umbra_core::edit::Clipboard,
+    /// Retime controls (Ctrl+R, M3-15): the Inspector shows the speed points of the clip.
+    pub retime_controls: bool,
     /// CPU time of the last draw in milliseconds (`--bench-timeline`).
     pub last_draw_ms: f64,
 }
@@ -102,6 +104,7 @@ impl Default for TimelineView {
             gesture: None,
             linked: true,
             clipboard: Vec::new(),
+            retime_controls: false,
             last_draw_ms: 0.0,
         }
     }

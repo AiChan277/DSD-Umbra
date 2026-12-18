@@ -343,6 +343,8 @@ pub struct UiShellState {
     project_undo: umbra_core::command::UndoStack,
     /// Timeline Settings dialog draft: (name, start timecode), M3-03.
     timeline_settings: Option<(String, String)>,
+    /// Change Clip Speed dialog draft (M3-15): percent and reverse.
+    change_speed: Option<(f32, bool)>,
     /// Media probe for imports (FFmpeg in the app); `None` reports imports as unsupported.
     media_probe: Option<MediaProbe>,
     /// Timeline audio playback and the dropped-frame counter (M3-10).
@@ -433,6 +435,7 @@ impl UiShellState {
             audio: AudioPlayback::default(),
             autosave: Autosave::default(),
             interchange_report: None,
+            change_speed: None,
             timeline_settings: None,
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
@@ -1140,16 +1143,7 @@ impl UiShellState {
         &mut self,
         action: &crate::inspector::InspectorAction,
     ) -> Result<String, String> {
-        use crate::inspector::InspectorAction as A;
-        let clip = match action {
-            A::Set { clip, .. }
-            | A::Reset { clip, .. }
-            | A::ToggleKey { clip, .. }
-            | A::Flip { clip, .. }
-            | A::Composite { clip, .. }
-            | A::Retime { clip, .. }
-            | A::EffectEnabled { clip, .. } => *clip,
-        };
+        let clip = action.clip();
         let Some((_, project)) = self.current_project.as_mut() else {
             return Err("no project is open".to_owned());
         };
@@ -1687,6 +1681,29 @@ impl UiShellState {
                     self.interchange_report = Some((label.clone(), lost));
                 }
                 Ok(label)
+            }
+            "edit.retime_controls" => {
+                let on = !self.panel_content.timeline.retime_controls;
+                self.panel_content.timeline.retime_controls = on;
+                Ok(format!("Retime controls {}", if on { "on" } else { "off" }))
+            }
+            "clip.change_speed" => {
+                let project =
+                    self.current_project.as_ref().map(|(_, p)| p).ok_or("no project is open")?;
+                let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+                let first = self.panel_content.timeline.selected.first().and_then(|id| {
+                    tl.video_tracks
+                        .iter()
+                        .chain(&tl.audio_tracks)
+                        .flat_map(|t| &t.clips)
+                        .find(|c| c.id == *id)
+                });
+                let Some(c) = first else {
+                    return Err("select a clip first".to_owned());
+                };
+                let speed = umbra_core::retime::segments(c).first().map_or(1.0, |s| s.2);
+                self.change_speed = Some(((speed.abs() * 100.0) as f32, speed < 0.0));
+                Ok("Change Clip Speed".to_owned())
             }
             "timeline.new_timeline" => {
                 let Some((_, project)) = self.current_project.as_mut() else {
@@ -2279,6 +2296,8 @@ impl UiShellState {
                 self.run_transport_command(id);
             }
             "app.import_media"
+            | "edit.retime_controls"
+            | "clip.change_speed"
             | "app.import_timeline"
             | "app.export_timeline"
             | "media.new_bin"
@@ -2327,6 +2346,8 @@ impl UiShellState {
                     self.run_trim_command(spec.id)
                 } else if CUT_COMMANDS.contains(&spec.id) {
                     self.run_cut_command(spec.id)
+                } else if spec.id == "edit.retime_controls" {
+                    self.run_media_command(spec.id)
                 } else if spec.id.starts_with("edit.") || spec.id == "timeline.auto_select_toggle" {
                     self.run_edit_command(spec.id)
                 } else {
@@ -2684,6 +2705,9 @@ impl UiShellState {
         }
 
         // 6. Command Palette, Keyboard Customization, Preferences, Save Workspace, and About dialogs.
+        if self.change_speed.is_some() {
+            self.draw_change_speed(ui, &metrics);
+        }
         if self.timeline_settings.is_some() {
             self.draw_timeline_settings(ui, &metrics);
         }
@@ -2743,6 +2767,61 @@ impl UiShellState {
         if save || cancel || !open {
             self.timeline_settings = None;
         }
+    }
+
+    fn draw_change_speed(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let (mut open, mut ok, mut cancel) = (true, false, false);
+        if let Some((pct, reverse)) = self.change_speed.as_mut() {
+            ui.window("Change Clip Speed###umbra_change_speed")
+                .size([360.0 * metrics.dpi_scale, 140.0 * metrics.dpi_scale], Condition::Appearing)
+                .opened(&mut open)
+                .flags(WindowFlags::NO_DOCKING | WindowFlags::NO_COLLAPSE)
+                .build(|| {
+                    ui.input_float("Speed %", pct);
+                    ui.checkbox("Reverse speed", reverse);
+                    ok = ui.button("Change");
+                    ui.same_line();
+                    cancel = ui.button("Cancel");
+                });
+        }
+        if ok && let Some((pct, reverse)) = self.change_speed {
+            let status = self.apply_change_speed(f64::from(pct), reverse);
+            self.last_command_status = Some(match status {
+                Ok(l) => (l, false),
+                Err(e) => (e, true),
+            });
+        }
+        if ok || cancel || !open {
+            self.change_speed = None;
+        }
+    }
+
+    /// Change Clip Speed on the selected clips as one undo step (constant speed, M3-15). The
+    /// clips keep their timeline length (PAR-EDT-7: Resolve can ripple it).
+    pub fn apply_change_speed(&mut self, percent: f64, reverse: bool) -> Result<String, String> {
+        if percent <= 0.0 {
+            return Err("speed must be above 0 %".to_owned());
+        }
+        let r = umbra_core::params::speed_ratio(if reverse { -percent } else { percent });
+        let ids = self.panel_content.timeline.selected.clone();
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let edit = umbra_core::edit::TimelineEdit::on_active("Change Clip Speed", project, |t| {
+            for c in t
+                .video_tracks
+                .iter_mut()
+                .chain(t.audio_tracks.iter_mut())
+                .flat_map(|t| t.clips.iter_mut())
+                .filter(|c| ids.contains(&c.id))
+            {
+                umbra_core::retime::change_speed(c, r)?;
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+        self.project_undo.execute(project, Box::new(edit)).map_err(|e| e.to_string())?;
+        Ok(format!("Speed {percent}%{}", if reverse { " reverse" } else { "" }))
     }
 
     /// Apply the Timeline Settings draft as one undo step.
@@ -4807,6 +4886,70 @@ mod tests {
         assert_eq!(rec.position, 3);
     }
 
+    /// M3-15: Change Clip Speed and the retime controls each edit in one undo step.
+    #[test]
+    fn retime_change_speed_and_speed_points_are_undoable() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::inspector::InspectorAction as A;
+        use umbra_core::timeline::{ClipSource, Generator, Speed};
+        let preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell =
+            UiShellState::new(preset, Theme::builtin("umbra-dark")?, LocaleStrings::builtin_en()?)?;
+        let mut p = umbra_core::project::Project::new("Retime");
+        let mut tl = umbra_core::timeline::Timeline::new("T", umbra_core::time::Rational::FPS_24);
+        let mut c = umbra_core::timeline::Clip::new(
+            "c",
+            ClipSource::Generator(Generator::Solid { rgba: [1.0; 4] }),
+            umbra_core::time::FrameRange::new(0, 40),
+        );
+        c.source_in = 5;
+        let clip = c.id;
+        tl.video_tracks[0].insert_clip(c)?;
+        p.active_timeline = Some(tl.id);
+        p.timelines.push(tl);
+        shell.current_project = Some(("k".into(), p));
+        shell.panel_content.timeline.selected = vec![clip];
+        let get = |s: &UiShellState| {
+            s.current_project().and_then(|p| p.timelines[0].video_tracks[0].clips.first().cloned())
+        };
+
+        assert_eq!(
+            shell.dispatch_command("clip.change_speed"),
+            CommandOutcome::Executed("clip.change_speed")
+        );
+        assert_eq!(shell.change_speed, Some((100.0, false)));
+        shell.apply_change_speed(50.0, true)?;
+        let c = get(&shell).ok_or("clip")?;
+        assert_eq!(c.speed, Speed::Constant(umbra_core::time::Rational { num: -1, den: 2 }));
+        assert_eq!(umbra_core::retime::source_frame(&c, 39), 5, "reverse ends on the first frame");
+
+        shell.panel_content.record.position = 20;
+        let steps = shell.project_undo.history().len();
+        for a in [
+            A::SpeedPoint { clip },
+            A::SegmentSpeed { clip, index: 1, percent: 200.0 },
+            A::Ramp { clip, index: 1, on: true },
+        ] {
+            shell.apply_inspector(&a)?;
+        }
+        assert_eq!(shell.project_undo.history().len(), steps + 3);
+        let c = get(&shell).ok_or("clip")?;
+        assert!(matches!(c.speed, Speed::Remap(_)));
+        let seg = umbra_core::retime::segments(&c);
+        assert!((seg[0].2 + 0.5).abs() < 1e-9 && (seg[1].2 - 2.0).abs() < 1e-9, "{seg:?}");
+        // The ramped clip saves and loads unchanged.
+        let back = umbra_core::io::from_str(&umbra_core::io::to_string(
+            shell.current_project().ok_or("p")?,
+        )?)?;
+        assert_eq!(back.timelines[0].video_tracks[0].clips[0], c);
+        shell.apply_inspector(&A::ResetSpeed { clip })?;
+        assert_eq!(
+            get(&shell).ok_or("clip")?.speed,
+            Speed::Constant(umbra_core::time::Rational { num: 1, den: 1 })
+        );
+        Ok(())
+    }
+
     /// M3-13 acceptance: changing each Inspector field is exactly one undo step and the value
     /// (static, keyed, flags, modes) round-trips through `.umbra`.
     #[test]
@@ -5133,6 +5276,7 @@ mod tests {
                         "edit.cut",
                         "edit.copy",
                         "edit.paste_attributes",
+                        "clip.change_speed",
                         "clip.enable_toggle",
                         "edit.lift",
                         "edit.extract",
@@ -5268,6 +5412,8 @@ mod tests {
                         "edit.copy" => !shell.panel_content.timeline.clipboard.is_empty(),
                         "edit.paste_attributes" => status_starts(&shell, "Paste Attributes"),
                         "app.import_timeline" => status_starts(&shell, "Import Timeline"),
+                        "edit.retime_controls" => shell.panel_content.timeline.retime_controls,
+                        "clip.change_speed" => shell.change_speed.is_some(),
                         "app.export_timeline" => media_dir
                             .read_dir()?
                             .flatten()

@@ -135,13 +135,7 @@ pub fn set(c: &mut Clip, id: &str, v: f64) -> bool {
         "crop_bottom" => t.crop_ltrb[3] = f,
         "crop_softness" => t.crop_softness = f,
         "opacity" => c.opacity = (f / 100.0).clamp(0.0, 1.0),
-        "speed" => {
-            // Hundredths of a percent: 100 % = 1/1.
-            let num = (v * 100.0).round() as i64;
-            let r = Rational { num, den: 10_000 };
-            let g = gcd(num.abs(), 10_000).max(1);
-            c.speed = Speed::Constant(Rational { num: r.num / g, den: r.den / g });
-        }
+        "speed" => return crate::retime::change_speed(c, speed_ratio(v)).is_ok(),
         "volume" => c.gain_db = f,
         _ => {
             let Some((i, name)) = fx_param(id) else { return false };
@@ -157,6 +151,14 @@ pub fn set(c: &mut Clip, id: &str, v: f64) -> bool {
         }
     }
     true
+}
+
+/// A speed in percent as a rational in hundredths of a percent (100 % = 1/1).
+#[must_use]
+pub fn speed_ratio(percent: f64) -> Rational {
+    let num = (percent * 100.0).round() as i64;
+    let g = gcd(num.abs(), 10_000).max(1);
+    Rational { num: num / g, den: 10_000 / g }
 }
 
 const fn gcd(a: i64, b: i64) -> i64 {

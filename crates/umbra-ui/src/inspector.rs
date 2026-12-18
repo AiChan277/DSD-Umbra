@@ -8,6 +8,7 @@
 use dear_imgui_rs::{MouseButton, TreeNodeFlags, Ui};
 use umbra_core::ids::ClipId;
 use umbra_core::params::{self, Section};
+use umbra_core::retime;
 use umbra_core::timeline::{Clip, CompositeMode, RetimeInterpolation};
 
 use crate::theme::Theme;
@@ -47,6 +48,43 @@ pub enum InspectorAction {
         index: usize,
         on: bool,
     },
+    /// Retime controls (M3-15): a speed point at the playhead, a segment speed in percent, a
+    /// ramp at a point, back to 100 %.
+    SpeedPoint {
+        clip: ClipId,
+    },
+    SegmentSpeed {
+        clip: ClipId,
+        index: usize,
+        percent: f64,
+    },
+    Ramp {
+        clip: ClipId,
+        index: usize,
+        on: bool,
+    },
+    ResetSpeed {
+        clip: ClipId,
+    },
+}
+
+impl InspectorAction {
+    #[must_use]
+    pub const fn clip(&self) -> ClipId {
+        match self {
+            Self::Set { clip, .. }
+            | Self::Reset { clip, .. }
+            | Self::ToggleKey { clip, .. }
+            | Self::Flip { clip, .. }
+            | Self::Composite { clip, .. }
+            | Self::Retime { clip, .. }
+            | Self::EffectEnabled { clip, .. }
+            | Self::SpeedPoint { clip }
+            | Self::SegmentSpeed { clip, .. }
+            | Self::Ramp { clip, .. }
+            | Self::ResetSpeed { clip } => *clip,
+        }
+    }
 }
 
 /// Apply `action` to a clip at clip frame `t` (the shell wraps it in a `ClipEdit`).
@@ -77,6 +115,12 @@ pub fn apply(c: &mut Clip, action: &InspectorAction, t: f64) -> umbra_core::Core
             c.retime = *interp;
             Ok(())
         }
+        InspectorAction::SpeedPoint { .. } => retime::add_speed_point(c, t.round() as i64),
+        InspectorAction::SegmentSpeed { index, percent, .. } => {
+            retime::set_segment_speed(c, *index, percent / 100.0)
+        }
+        InspectorAction::Ramp { index, on, .. } => retime::set_ramp(c, *index, *on),
+        InspectorAction::ResetSpeed { .. } => retime::reset(c),
         InspectorAction::EffectEnabled { index, on, .. } => {
             let e = c
                 .effects
@@ -101,6 +145,10 @@ pub fn label(action: &InspectorAction) -> String {
         InspectorAction::Composite { .. } => "Composite Mode".to_owned(),
         InspectorAction::Retime { .. } => "Retime Process".to_owned(),
         InspectorAction::EffectEnabled { .. } => "Effect Enable".to_owned(),
+        InspectorAction::SpeedPoint { .. } => "Add Speed Point".to_owned(),
+        InspectorAction::SegmentSpeed { .. } => "Change Segment Speed".to_owned(),
+        InspectorAction::Ramp { .. } => "Speed Ramp".to_owned(),
+        InspectorAction::ResetSpeed { .. } => "Reset Speed".to_owned(),
     }
 }
 
@@ -147,7 +195,14 @@ fn field(ui: &Ui, theme: &Theme, c: &Clip, t: f64, id: &str, out: &mut Vec<Inspe
 }
 
 /// Draw the Inspector for `clip` at timeline frame `playhead`; user changes go to `out`.
-pub fn draw(ui: &Ui, theme: &Theme, clip: &Clip, playhead: i64, out: &mut Vec<InspectorAction>) {
+pub fn draw(
+    ui: &Ui,
+    theme: &Theme,
+    clip: &Clip,
+    playhead: i64,
+    retime_controls: bool,
+    out: &mut Vec<InspectorAction>,
+) {
     let t = (playhead - clip.range.start) as f64;
     ui.text(&clip.name);
     ui.separator();
@@ -199,6 +254,9 @@ pub fn draw(ui: &Ui, theme: &Theme, clip: &Clip, playhead: i64, out: &mut Vec<In
                 if ui.combo_simple_string("Retime Process", &mut i, &names) {
                     out.push(InspectorAction::Retime { clip: clip.id, interp: modes[i] });
                 }
+                if retime_controls || matches!(clip.speed, umbra_core::timeline::Speed::Remap(_)) {
+                    retime_controls_ui(ui, theme, clip, out);
+                }
             }
             _ => {}
         }
@@ -219,5 +277,40 @@ pub fn draw(ui: &Ui, theme: &Theme, clip: &Clip, playhead: i64, out: &mut Vec<In
                 }
             }
         }
+    }
+}
+
+/// Speed points of the clip (Retime controls, Ctrl+R): one speed field per segment, a ramp toggle
+/// per inner point. PAR-EDT-6: Resolve edits these on the timeline clip.
+fn retime_controls_ui(ui: &Ui, theme: &Theme, clip: &Clip, out: &mut Vec<InspectorAction>) {
+    let id = clip.id;
+    let _id = ui.push_id("retime_controls");
+    ui.text_colored(theme.colors.text_dim.to_rgba_f32(), "Speed points");
+    let remap = retime::segments(clip);
+    let keys = clip.keyframes.iter().find(|k| k.name == retime::REMAP);
+    for (i, (a, b, speed)) in remap.iter().enumerate() {
+        let _seg = ui.push_id(i as i32);
+        ui.text(format!("{a:.0} - {b:.0}"));
+        ui.same_line_with_pos(ui.window_size()[0] * 0.45);
+        let mut pct = (speed * 100.0) as f32;
+        if ui.drag_float_config("##speed").speed(1.0).build(&mut pct) {
+            out.push(InspectorAction::SegmentSpeed { clip: id, index: i, percent: f64::from(pct) });
+        }
+        if i > 0
+            && let Some(k) = keys
+        {
+            let mut on = k.keys[i].interp == umbra_core::keyframe::Interp::Bezier;
+            ui.same_line();
+            if ui.checkbox("Ramp", &mut on) {
+                out.push(InspectorAction::Ramp { clip: id, index: i, on });
+            }
+        }
+    }
+    if ui.button("Add Speed Point") {
+        out.push(InspectorAction::SpeedPoint { clip: id });
+    }
+    ui.same_line();
+    if ui.button("Reset to 100%") {
+        out.push(InspectorAction::ResetSpeed { clip: id });
     }
 }

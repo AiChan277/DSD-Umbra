@@ -30,6 +30,7 @@ pub mod library;
 pub mod media;
 pub mod params;
 pub mod project;
+pub mod retime;
 pub mod scene;
 pub mod sequence;
 pub mod time;

@@ -13,13 +13,13 @@ use umbra_app::media_color::{
     WorkingColorTarget, create_shared_hw_device, enqueue_gpu_frame_to_working_rgb,
     enqueue_planes_to_working_rgb, extract_decoded_planes,
 };
-use umbra_app::media_source::{LoadedMediaFrame, load_clip_media_frame_with_shared};
+use umbra_app::media_source::{LoadedMediaFrame, load_media_source_frame};
 use umbra_color::gamut::{self, DMat3, DVec3};
 use umbra_color::luma::BT709;
 use umbra_color::transfer::{acescct, bt1886, srgb, umbra_intermediate};
 use umbra_color::ycbcr::InputTransfer;
 use umbra_core::project::{ColorScience, Project};
-use umbra_core::timeline::{Clip, ClipSource, Generator};
+use umbra_core::timeline::{Clip, ClipSource, Generator, RetimeInterpolation};
 use umbra_core::transition::Layer;
 use umbra_ffi::{DxgiAdapterMemoryInfo, DxgiBudgetWatcher, SharedHwDevice};
 use umbra_gpu::budget::{AdapterMemoryBudgets, OsMemorySnapshot};
@@ -438,6 +438,49 @@ impl SceneCtx<'_, '_> {
         Ok(dst)
     }
 
+    /// Frame Blend retime (M3-15): `(1 - w) * a + w * b` at source size.
+    fn frame_blend(
+        &mut self,
+        a: VirtualImageId,
+        b: VirtualImageId,
+        w: f32,
+        (sw, sh): (u32, u32),
+        idx: usize,
+    ) -> Result<VirtualImageId, RenderError> {
+        let dst =
+            self.graph.create_image(ImageDesc::rgba32f(sw, sh, format!("frame_blend_{idx}")))?;
+        let params: [f32; 4] = [w, 0.0, 0.0, 0.0];
+        self.graph.add_compute_pass(ComputePassDesc {
+            name: format!("frame_blend_{idx}"),
+            shader_path: "compositing/frame_blend.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [sw.div_ceil(8), sh.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(a),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(dst),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&params).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::SampledTexture(b),
+                },
+            ],
+        })?;
+        Ok(dst)
+    }
+
     /// Composite `stack` bottom to top over a solid `background`; mirrors `render_ref::render_stack`.
     fn stack(
         &mut self,
@@ -601,25 +644,36 @@ impl SceneCtx<'_, '_> {
                 (self.text(&layer, idx, (w, h))?, w, h)
             }
             ClipSource::Media(media_id) => {
-                let loaded = load_clip_media_frame_with_shared(
-                    self.project,
-                    clip,
-                    *media_id,
-                    frame,
-                    self.base_dir,
-                    true,
-                    self.shared_hw,
-                )?;
-                let (sw, sh, img) = enqueue_media_working(
-                    self.gpu,
-                    self.pool,
-                    self.graph,
-                    self.project.settings.color_science,
-                    &loaded,
-                    idx,
-                    self.frames_copied_cpu,
-                )?;
-                (img, sw, sh)
+                let (a, b, wgt) = umbra_core::retime::blend_frames(clip, frame);
+                let blend = clip.retime == RetimeInterpolation::FrameBlend && wgt > 1e-6;
+                let load = |me: &mut Self, f: i64| -> Result<_, RenderError> {
+                    let loaded = load_media_source_frame(
+                        me.project,
+                        clip,
+                        *media_id,
+                        f,
+                        me.base_dir,
+                        true,
+                        me.shared_hw,
+                    )?;
+                    enqueue_media_working(
+                        me.gpu,
+                        me.pool,
+                        me.graph,
+                        me.project.settings.color_science,
+                        &loaded,
+                        idx,
+                        me.frames_copied_cpu,
+                    )
+                };
+                if blend {
+                    let (sw, sh, first) = load(self, a)?;
+                    let (_, _, second) = load(self, b)?;
+                    (self.frame_blend(first, second, wgt, (sw, sh), idx)?, sw, sh)
+                } else {
+                    let (sw, sh, img) = load(self, umbra_core::retime::source_frame(clip, frame))?;
+                    (img, sw, sh)
+                }
             }
             ClipSource::Compound(id) => {
                 let (nested, f) =
@@ -1492,6 +1546,41 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert_eq!(max_diff, 0, "recovered frame must equal solid_grey golden");
+        Ok(())
+    }
+
+    /// M3-15: the GPU Frame Blend pass equals the CPU reference (scene-linear).
+    #[test]
+    fn retime_frame_blend_gpu_matches_cpu() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("umbra_retime_gpu_{}", std::process::id()));
+        let project = crate::render_ref::retime_fixture(
+            &dir,
+            umbra_core::timeline::RetimeInterpolation::FrameBlend,
+        )?;
+        let shaders_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+        let mut r = GpuRenderer::new(&GpuConfig::from_env()?, shaders_root)?;
+        for t in [0, 1, 3] {
+            let (_, _, gpu) = r.render_frame_rgba32f(&project, t, Some(&dir))?;
+            // The readback is display-encoded: encode the CPU scene-linear frame the same way.
+            let plan = prepare_frame_plan(&project, t)?;
+            let encode: fn(f64) -> f64 = match plan.output_transfer {
+                OutputTransfer::Rec709Gamma24 => bt1886::encode,
+                OutputTransfer::Srgb => srgb::encode,
+            };
+            let cpu = crate::render_ref::render_linear(&project, t, Some(&dir))?;
+            for (g, c) in gpu.iter().zip(&cpu) {
+                let lin = DVec3::new(f64::from(c[0]), f64::from(c[1]), f64::from(c[2]));
+                let d = plan.to_display.map_or(lin, |m| m * lin);
+                for (k, v) in [d.x, d.y, d.z].into_iter().enumerate() {
+                    let want = encode(v.clamp(0.0, 1.0));
+                    assert!(
+                        (f64::from(g[k]) - want).abs() < 1e-4,
+                        "frame {t}: gpu {g:?} cpu {c:?}"
+                    );
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

@@ -268,7 +268,8 @@ pub(crate) fn render_panel_body(
             })
     {
         let playhead = content.record.position;
-        crate::inspector::draw(ui, theme, clip, playhead, &mut content.pending_inspector);
+        let retime = content.timeline.retime_controls;
+        crate::inspector::draw(ui, theme, clip, playhead, retime, &mut content.pending_inspector);
     } else if panel == Panel::Timeline
         && let Some(tl) = content
             .bench_timeline

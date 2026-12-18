@@ -376,6 +376,24 @@ Implementation rules (`umbra-core::trim`, M3-05):
 * Retime: constant speed (rational, reverse allowed), retime controls (Ctrl+R) with speed points and
   ramp curves (`Speed::Remap` is a time-remap curve output frame to source frame), interpolation
   Nearest, Frame Blend (M3-15), Optical Flow (M5-04, shares the tracker's image pyramid).
+  Rules (`umbra-core::retime`, M3-15):
+  * Constant speed reads `source_in + offset x speed`; reverse reads backwards from `source_in`, and
+    Change Clip Speed (R) keeps the same source frames when the direction flips (reverse starts on
+    the last frame used). The clip keeps its timeline length (PAR-EDT-7: Resolve's dialog can
+    ripple the timeline).
+  * Speed points turn the speed into `Speed::Remap`: a curve on the clip named `retime` from clip
+    frame to source frame offset, linear between points, so each segment has one speed. A segment
+    speed change moves the source frames after it. A ramp at a point makes both adjacent segments
+    Bezier with the mean speed at the point; the other ends keep their segment speed.
+  * Nearest shows the frame the position has reached, counted from `source_in` in the playing
+    direction (50 % shows each frame twice). Frame Blend mixes the two source frames around the
+    position, `(1 - w) a + w b`, on premultiplied working RGBA (`shaders/compositing/frame_blend.wgsl`,
+    CPU twin in `render_ref`). Optical Flow renders as Nearest until M5-04.
+  * Retime controls (Ctrl+R) show the speed points in the Inspector Retime section: a speed per
+    segment, Ramp per inner point, Add Speed Point at the playhead, Reset to 100 % (PAR-EDT-6:
+    Resolve shows and drags them on the timeline clip).
+  * Audio of speed-ramped clips is muted; constant-speed audio plays as before (no pitch
+    correction).
 * Transitions (M3-08): Cross Dissolve (default, Ctrl+T adds the standard transition [RM18 p.582]),
   Dip to Colour, Wipe (angle, softness), Push, Slide, Iris, Smooth Cut (post-v1). Default duration 1 s,
   centred on the cut, requiring handles (if handles are missing the user is asked to shorten or use

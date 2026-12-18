@@ -11,7 +11,7 @@ use umbra_color::ycbcr::{
 use umbra_core::ids::MediaId;
 use umbra_core::project::{ColorScience, MediaItem, MediaKind, Project};
 use umbra_core::sequence::{resolve_sequence_files, resolve_sequence_pattern};
-use umbra_core::timeline::{Clip, Speed};
+use umbra_core::timeline::Clip;
 use umbra_ffi::{
     DecodeOptions, DecodePreference, DecodedVideoFrame, FfiError, GpuDecodedVideoFrame,
     MediaReader, SharedHwDevice, Status,
@@ -107,15 +107,9 @@ fn media_target_exists(path: &Path) -> bool {
     resolve_sequence_files(path).ok().flatten().is_some_and(|v| !v.is_empty())
 }
 
-/// Map `timeline_frame` into `clip`'s media frame coordinate.
+/// Map `timeline_frame` into `clip`'s media frame coordinate (Nearest retime, M3-15).
 pub fn clip_source_frame(clip: &Clip, timeline_frame: i64) -> Result<i64, MediaLoadError> {
-    let offset = timeline_frame - clip.range.start;
-    match &clip.speed {
-        Speed::Constant(r) => Ok(clip.source_in + ((offset as f64) * r.as_f64()).round() as i64),
-        Speed::Remap(_) => {
-            Err(MediaLoadError::Unsupported("speed-remap curve evaluation (M3-10)".to_owned()))
-        }
-    }
+    Ok(umbra_core::retime::source_frame(clip, timeline_frame))
 }
 
 /// Decode one timeline clip frame (`Video`, `ImageSequence`, or still `.png`/`.exr`).
@@ -148,13 +142,34 @@ pub fn load_clip_media_frame_with_shared(
     prefer_hardware: bool,
     shared_hw: Option<&SharedHwDevice>,
 ) -> Result<LoadedMediaFrame, MediaLoadError> {
+    let src_frame = clip_source_frame(clip, timeline_frame)?;
+    load_media_source_frame(
+        project,
+        clip,
+        media_id,
+        src_frame,
+        base_dir,
+        prefer_hardware,
+        shared_hw,
+    )
+}
+
+/// Decode source frame `src_frame` of a clip's media (Frame Blend reads two of them).
+pub fn load_media_source_frame(
+    project: &Project,
+    clip: &Clip,
+    media_id: MediaId,
+    src_frame: i64,
+    base_dir: Option<&Path>,
+    prefer_hardware: bool,
+    shared_hw: Option<&SharedHwDevice>,
+) -> Result<LoadedMediaFrame, MediaLoadError> {
     let item = project.media_pool.item(media_id).ok_or_else(|| {
         MediaLoadError::Failed(format!(
             "clip '{}' references missing media item {}",
             clip.name, media_id
         ))
     })?;
-    let src_frame = clip_source_frame(clip, timeline_frame)?;
     let resolved = resolve_media_path(&item.path, base_dir);
 
     let ext = resolved

@@ -10,14 +10,12 @@
 use std::path::Path;
 
 use image::{ImageBuffer, Rgba};
-use umbra_app::media_source::{
-    MediaLoadError, load_clip_media_frame, loaded_frame_to_cpu_working_rgba32f,
-};
+use umbra_app::media_source::{MediaLoadError, loaded_frame_to_cpu_working_rgba32f};
 use umbra_color::gamut::{self, DMat3, DVec3};
 use umbra_color::luma::BT709;
 use umbra_color::transfer::{bt1886, srgb};
 use umbra_core::project::{ColorScience, OutputSpace, Project};
-use umbra_core::timeline::{Clip, ClipSource, Generator, Speed};
+use umbra_core::timeline::{Clip, ClipSource, Generator, RetimeInterpolation};
 use umbra_core::transition::{Layer, video_layers_at};
 
 #[derive(Debug)]
@@ -138,7 +136,7 @@ pub(crate) fn text_layer(
 pub(crate) const MAX_COMPOUND_DEPTH: usize = 8;
 
 /// Clips of the timeline nested in compound clip `c` at timeline frame `frame`, with the nested
-/// frame (source in plus the constant-speed offset).
+/// frame (the retimed source frame, M3-15).
 pub(crate) fn compound_stack<'a>(
     project: &'a Project,
     c: &Clip,
@@ -148,11 +146,7 @@ pub(crate) fn compound_stack<'a>(
     let nested = project.timeline(id).ok_or_else(|| {
         RenderError::Unsupported(format!("compound clip timeline {id:?} is missing"))
     })?;
-    let offset = frame - c.range.start;
-    let f = match &c.speed {
-        Speed::Constant(r) if r.den != 0 => c.source_in + offset * r.num / r.den,
-        _ => return Err(RenderError::Unsupported("speed-remap curve evaluation (M3-15)".into())),
-    };
+    let f = umbra_core::retime::source_frame(c, frame);
     Ok((video_layers_at(nested, f), f))
 }
 
@@ -190,13 +184,7 @@ fn validate_clip(project: &Project, c: &Clip, frame: i64, depth: usize) -> Resul
     {
         match &c.source {
             ClipSource::Generator(Generator::Solid { .. } | Generator::Gradient { .. }) => {}
-            ClipSource::Media(_) => {
-                if matches!(c.speed, Speed::Remap(_)) {
-                    return Err(RenderError::Unsupported(
-                        "speed-remap curve evaluation (M3-10)".into(),
-                    ));
-                }
-            }
+            ClipSource::Media(_) => {}
             ClipSource::Generator(Generator::Text { .. }) => {}
             ClipSource::Compound(id) => {
                 let (nested, f) = compound_stack(project, c, *id, frame)?;
@@ -334,8 +322,26 @@ fn clip_layer(
             (w, h, px)
         }
         ClipSource::Media(media_id) => {
-            let loaded = load_clip_media_frame(project, c, *media_id, frame, base_dir, false)?;
-            loaded_frame_to_cpu_working_rgba32f(&loaded, project.settings.color_science)?
+            let load = |f: i64| {
+                let l = umbra_app::media_source::load_media_source_frame(
+                    project, c, *media_id, f, base_dir, false, None,
+                )?;
+                loaded_frame_to_cpu_working_rgba32f(&l, project.settings.color_science)
+            };
+            let (a, b, wgt) = umbra_core::retime::blend_frames(c, frame);
+            if c.retime == RetimeInterpolation::FrameBlend && wgt > 1e-6 {
+                // Frame Blend (M3-15): the two source frames around the retimed position.
+                let (sw, sh, pa) = load(a)?;
+                let (_, _, pb) = load(b)?;
+                let mixed = pa
+                    .iter()
+                    .zip(&pb)
+                    .map(|(x, y)| [0, 1, 2, 3].map(|i| x[i] + (y[i] - x[i]) * wgt))
+                    .collect();
+                (sw, sh, mixed)
+            } else {
+                load(umbra_core::retime::source_frame(c, frame))?
+            }
         }
         ClipSource::Compound(id) => {
             let (nested, f) = compound_stack(project, c, *id, frame)?;
@@ -361,6 +367,77 @@ fn clip_layer(
         }
     }
     Ok(out)
+}
+
+/// M3-15 fixture: a 4-frame 16-bit PNG sequence (a different colour per frame) in `dir`, played
+/// by one 8-frame clip at 50 % with interpolation `retime`, in a 16x8 timeline.
+#[cfg(test)]
+pub(crate) fn retime_fixture(
+    dir: &Path,
+    retime: RetimeInterpolation,
+) -> Result<Project, Box<dyn std::error::Error>> {
+    use umbra_app::image_seq::{PngImage, PngPixels, write_png};
+    use umbra_core::project::{MediaItem, MediaKind, MediaMetadata};
+    use umbra_core::time::{FrameRange, Rational};
+    let (w, h) = (16u32, 8u32);
+    std::fs::create_dir_all(dir.join("seq"))?;
+    for (i, rgb) in [
+        [60_000u16, 9_000, 3_000],
+        [5_000, 50_000, 12_000],
+        [20_000, 20_000, 60_000],
+        [40_000, 30_000, 1_000],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let px = rgb.repeat((w * h) as usize);
+        write_png(
+            &dir.join(format!("seq/f_{:04}.png", i + 1)),
+            &PngImage { width: w, height: h, pixels: PngPixels::Rgb16(px) },
+        )?;
+    }
+    let mut p = Project::new("retime");
+    p.settings.timeline_width = w;
+    p.settings.timeline_height = h;
+    let id = umbra_core::ids::MediaId::from_u128(7);
+    p.media_pool.items.push(MediaItem {
+        id,
+        kind: MediaKind::ImageSequence,
+        path: "seq/f_%04d.png".to_owned(),
+        name: "seq".to_owned(),
+        metadata: MediaMetadata::default(),
+        proxy_path: None,
+        waveform_cache: None,
+        fingerprint: None,
+        bin: umbra_core::media::MASTER_BIN,
+        color: None,
+    });
+    let mut tl = umbra_core::timeline::Timeline::new("Main", Rational::FPS_24);
+    let mut c = Clip::new("seq", ClipSource::Media(id), FrameRange::new(0, 8));
+    umbra_core::retime::change_speed(&mut c, Rational { num: 1, den: 2 })?;
+    c.retime = retime;
+    tl.video_tracks[0].insert_clip(c)?;
+    p.active_timeline = Some(tl.id);
+    p.timelines.push(tl);
+    Ok(p)
+}
+
+/// Scene-linear frame of `project` on the CPU (tests).
+#[cfg(test)]
+pub(crate) fn render_linear(
+    project: &Project,
+    frame: i64,
+    base_dir: Option<&Path>,
+) -> Result<Vec<[f32; 4]>, RenderError> {
+    let plan = prepare_frame_plan(project, frame)?;
+    render_stack(
+        project,
+        &plan.stack,
+        frame,
+        base_dir,
+        (plan.width, plan.height),
+        [0.0, 0.0, 0.0, 1.0],
+    )
 }
 
 #[cfg(test)]
@@ -430,5 +507,38 @@ mod tests {
         p.active_timeline = Some(tl.id);
         p.timelines.push(tl);
         assert!(matches!(prepare_frame_plan(&p, 0), Err(RenderError::Unsupported(_))));
+    }
+
+    /// M3-15 acceptance: at 50 % Nearest shows each source frame twice; Frame Blend half way
+    /// between two source frames is their average within 1e-6.
+    #[test]
+    fn retime_nearest_repeats_and_frame_blend_averages() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("umbra_retime_cpu_{}", std::process::id()));
+        let nearest = retime_fixture(&dir, RetimeInterpolation::Nearest)?;
+        let f: Vec<[f32; 4]> = (0..8)
+            .map(|t| render_linear(&nearest, t, Some(&dir)).map(|px| px[0]))
+            .collect::<Result<_, _>>()?;
+        for pair in f.chunks(2) {
+            assert_eq!(pair[0], pair[1], "each source frame is shown twice: {f:?}");
+        }
+        let differ = |a: [f32; 4], b: [f32; 4]| (0..3).any(|c| (a[c] - b[c]).abs() > 1e-3);
+        assert!(differ(f[0], f[2]) && differ(f[2], f[4]) && differ(f[4], f[6]), "{f:?}");
+        let blend = retime_fixture(&dir, RetimeInterpolation::FrameBlend)?;
+        for t in [1, 3, 5] {
+            let mid = render_linear(&blend, t, Some(&dir))?;
+            let (a, b) = (f[(t - 1) as usize], f[(t + 1) as usize]);
+            for px in &mid {
+                for c in 0..4 {
+                    assert!(
+                        (px[c] - (a[c] + b[c]) / 2.0).abs() < 1e-6,
+                        "t {t}: {px:?} vs {a:?} {b:?}"
+                    );
+                }
+            }
+            // Whole positions are the source frame itself.
+            assert_eq!(render_linear(&blend, t - 1, Some(&dir))?[0], a);
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 }
