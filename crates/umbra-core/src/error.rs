@@ -20,6 +20,8 @@ pub enum CoreError {
     BadMagic,
     #[error("project format version {found} is newer than supported {supported}")]
     UnsupportedVersion { found: u32, supported: u32 },
+    #[error("cannot read the interchange file: {0}")]
+    Parse(String),
     #[error("serialization error: {0}")]
     Serialize(String),
     #[error("i/o error: {0}")]

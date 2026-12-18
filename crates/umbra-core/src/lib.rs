@@ -23,6 +23,7 @@ pub mod command;
 pub mod edit;
 pub mod error;
 pub mod ids;
+pub mod interchange;
 pub mod io;
 pub mod keyframe;
 pub mod library;

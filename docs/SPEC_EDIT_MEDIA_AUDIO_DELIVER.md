@@ -903,6 +903,36 @@ Gates:
 
 Import reports unsupported elements in a dialog and never fails silently.
 
+Implementation rules (`umbra-core::interchange`, M3-14):
+
+* File > Import Timeline reads the `.otio`, `.edl` or `.fcpxml` file selected in Media Storage as
+  a new active timeline in one undo step; media is matched to pool items by path, and missing
+  paths become offline pool items in the Master bin (listed). File > Export Timeline writes the
+  active timeline in all three formats into the selected folder. Both list what the format does
+  not carry in the interchange report dialog.
+* Not carried by any format: transforms, crops, opacity, composite modes, audio gain and fades,
+  effects, keyframes, A/V links, retime interpolation, subtitle tracks, transition kinds other
+  than Cross Dissolve (written as dissolves) and transition easing.
+* OTIO: every track, gaps, transitions (`in_offset` = frames before the cut), constant speed as
+  `LinearTimeWarp.1`, markers with colour, duration and note on the stack. Non-media sources travel
+  as `GeneratorReference.1` of kind `umbra` with the source in RON. Speed ramps are not written.
+* EDL CMX 3600: V1 and A1 to A4, cut and dissolve events with `* FROM CLIP NAME:` and
+  `* SOURCE FILE:`, the cut inside a dissolve as `* UMBRA CUT:` (centred when absent), markers as
+  `* LOC:` (red or blue, no duration or note). Source timecode is the media start timecode plus
+  the source in. EDLs carry no rate: drop frame reads as 29.97, otherwise the rate of the
+  project's first timeline (PAR-EDT-5: Resolve asks for the rate). The timeline starts at
+  01:00:00:00 when the first event does, else at 0. Generators and compound clips are not
+  written.
+* FCPXML 1.10: V1 is the primary spine (`asset-clip`, `gap`, `transition`); other tracks are
+  connected clips on the spine element under their start with `lane` V2 = 1, V3 = 2, A1 = -1, A2
+  = -2. Markers sit on the spine element under them, without colour. Transitions outside V1,
+  generators, titles, compound and multicam clips and secondary storylines are not read or
+  written (listed).
+* VG-EDT-004: the reference timelines `cuts`, `dissolves`, `multitrack` (29.97 drop frame, lanes,
+  a disabled clip, a transition from transparent) and `umbra_only` (speed, generator, long marker)
+  in `interchange::reference` round-trip unchanged through each format that carries them
+  (`interchange::reference::CARRIED`).
+
 ---
 
 ## 10. Playback and A/V sync

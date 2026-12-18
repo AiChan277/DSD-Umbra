@@ -348,6 +348,8 @@ pub struct UiShellState {
     /// Timeline audio playback and the dropped-frame counter (M3-10).
     audio: AudioPlayback,
     autosave: Autosave,
+    /// Title and lines of the interchange report dialog (M3-14).
+    interchange_report: Option<(String, Vec<String>)>,
 }
 
 impl UiShellState {
@@ -430,6 +432,7 @@ impl UiShellState {
             media_probe: None,
             audio: AudioPlayback::default(),
             autosave: Autosave::default(),
+            interchange_report: None,
             timeline_settings: None,
             memory_open: false,
             memory_snapshot: MemoryPanelSnapshot::default(),
@@ -1639,6 +1642,52 @@ impl UiShellState {
                     )
                 })
             }
+            "app.import_timeline" => {
+                use umbra_core::interchange::{Format, ImportTimeline};
+                let file = self.panel_content.storage_selected.clone().filter(|p| p.is_file());
+                let Some((file, format)) = file.and_then(|f| Format::for_path(&f).map(|k| (f, k)))
+                else {
+                    return Err("Select an .otio, .edl or .fcpxml file in Media Storage".to_owned());
+                };
+                let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+                let name = file.file_stem().map_or("Timeline".into(), |s| s.to_string_lossy());
+                let Some((_, project)) = self.current_project.as_mut() else {
+                    return Err("no project is open".to_owned());
+                };
+                let (cmd, report) = ImportTimeline::new(project, &text, format, &name)
+                    .map_err(|e| e.to_string())?;
+                let label = umbra_core::command::Command::label(&cmd);
+                self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+                if !report.unsupported.is_empty() {
+                    self.interchange_report = Some((label.clone(), report.unsupported));
+                }
+                Ok(label)
+            }
+            "app.export_timeline" => {
+                use umbra_core::interchange::{Format, export};
+                let dir = self.panel_content.storage_selected.clone().map(|p| {
+                    if p.is_dir() { p } else { p.parent().map(Path::to_path_buf).unwrap_or(p) }
+                });
+                let Some(dir) = dir else {
+                    return Err("Select the destination folder in Media Storage".to_owned());
+                };
+                let project =
+                    self.current_project.as_ref().map(|(_, p)| p).ok_or("no project is open")?;
+                let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+                let mut lost = Vec::new();
+                for format in Format::ALL {
+                    let (text, report) =
+                        export(project, tl.id, format).map_err(|e| e.to_string())?;
+                    let file = dir.join(format!("{}.{}", tl.name, format.extension()));
+                    std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+                    lost.extend(report.unsupported);
+                }
+                let label = format!("Exported {} as OTIO, EDL and FCPXML", tl.name);
+                if !lost.is_empty() {
+                    self.interchange_report = Some((label.clone(), lost));
+                }
+                Ok(label)
+            }
             "timeline.new_timeline" => {
                 let Some((_, project)) = self.current_project.as_mut() else {
                     return Err("no project is open".to_owned());
@@ -1840,6 +1889,26 @@ impl UiShellState {
             && let Err(e) = self.answer_recovery(a)
         {
             self.last_command_status = Some((format!("Recovery failed: {e}"), true));
+        }
+    }
+
+    /// What an import or export could not carry (EMAD 9: never silent).
+    fn draw_interchange_report(&mut self, ui: &Ui, metrics: &crate::theme::ScaledMetrics) {
+        let Some((title, lines)) = self.interchange_report.as_ref() else { return };
+        let mut close = false;
+        ui.window(format!("{title}###interchange_report"))
+            .size([520.0 * metrics.dpi_scale, 260.0 * metrics.dpi_scale], Condition::Appearing)
+            .flags(WindowFlags::NO_COLLAPSE | WindowFlags::NO_DOCKING)
+            .build(|| {
+                ui.text_wrapped("Not carried by the format:");
+                for l in lines {
+                    ui.bullet_text(l);
+                }
+                ui.spacing();
+                close = ui.button("OK");
+            });
+        if close {
+            self.interchange_report = None;
         }
     }
 
@@ -2210,6 +2279,8 @@ impl UiShellState {
                 self.run_transport_command(id);
             }
             "app.import_media"
+            | "app.import_timeline"
+            | "app.export_timeline"
             | "media.new_bin"
             | "clip.color"
             | "media.relink"
@@ -2639,6 +2710,9 @@ impl UiShellState {
         }
         if self.autosave.offer.is_some() {
             self.draw_recovery_prompt(ui, &metrics);
+        }
+        if self.interchange_report.is_some() {
+            self.draw_interchange_report(ui, &metrics);
         }
         if self.project_settings_open {
             self.draw_project_settings_dialog(ui, &metrics);
@@ -5032,6 +5106,18 @@ mod tests {
                     if spec.id == "edit.blade" {
                         shell.panel_content.record.position = 3;
                     }
+                    // Interchange (M3-14): import an export of the active timeline.
+                    shell.panel_content.storage_selected = Some(media_dir.clone());
+                    if spec.id == "app.import_timeline"
+                        && let Some(p) = shell.current_project()
+                        && let Ok(tl) = umbra_core::edit::active_timeline(p)
+                    {
+                        let otio = umbra_core::interchange::Format::Otio;
+                        let (text, _) = umbra_core::interchange::export(p, tl.id, otio)?;
+                        std::fs::write(media_dir.join("roundtrip.otio"), text)?;
+                        shell.panel_content.storage_selected =
+                            Some(media_dir.join("roundtrip.otio"));
+                    }
                     // The earlier deletes may have emptied the timeline: give cut and copy a clip.
                     if (spec.id == "edit.cut"
                         || spec.id == "edit.copy"
@@ -5181,6 +5267,11 @@ mod tests {
                         }
                         "edit.copy" => !shell.panel_content.timeline.clipboard.is_empty(),
                         "edit.paste_attributes" => status_starts(&shell, "Paste Attributes"),
+                        "app.import_timeline" => status_starts(&shell, "Import Timeline"),
+                        "app.export_timeline" => media_dir
+                            .read_dir()?
+                            .flatten()
+                            .any(|e| e.path().extension().is_some_and(|x| x == "fcpxml")),
                         "edit.add_transition" => timeline(&shell).is_some_and(|t| {
                             t.video_tracks.iter().any(|tr| !tr.transitions.is_empty())
                         }),

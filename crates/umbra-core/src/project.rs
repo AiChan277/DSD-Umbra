@@ -211,10 +211,8 @@ impl ProjectSettings {
     }
 }
 
-/// `HH:MM:SS:FF` or drop-frame `HH:MM:SS;FF`, hours < 24, minutes and seconds < 60.
-/// Frame number of an `HH:MM:SS:FF` timecode at the nominal integer rate of `rate`.
-/// shortcut: drop-frame (`;`) timecodes are counted non-drop; exact drop-frame parsing comes with
-/// the 29.97 interchange work of M3-14.
+/// Frame number of an `HH:MM:SS:FF` timecode at the nominal integer rate of `rate`; a drop-frame
+/// `;` timecode at 29.97 or 59.94 is counted drop-frame (inverse of [`crate::time::timecode`]).
 #[must_use]
 pub fn parse_smpte_frames(tc: &str, rate: crate::time::Rational) -> Option<i64> {
     if !is_smpte_timecode(tc) {
@@ -222,9 +220,17 @@ pub fn parse_smpte_frames(tc: &str, rate: crate::time::Rational) -> Option<i64> 
     }
     let n = |r: std::ops::Range<usize>| tc.get(r).and_then(|v| v.parse::<i64>().ok());
     let fps = (rate.num + rate.den - 1) / rate.den.max(1);
-    Some(((n(0..2)? * 60 + n(3..5)?) * 60 + n(6..8)?) * fps + n(9..11)?)
+    let (h, m, s, f) = (n(0..2)?, n(3..5)?, n(6..8)?, n(9..11)?);
+    let mut frames = ((h * 60 + m) * 60 + s) * fps + f;
+    if tc.as_bytes()[8] == b';' && rate.den == 1001 && (fps == 30 || fps == 60) {
+        let drop = fps / 15;
+        let minutes = h * 60 + m;
+        frames -= drop * (minutes - minutes / 10);
+    }
+    Some(frames)
 }
 
+/// `HH:MM:SS:FF` or drop-frame `HH:MM:SS;FF`, hours < 24, minutes and seconds < 60.
 fn is_smpte_timecode(tc: &str) -> bool {
     let b = tc.as_bytes();
     if b.len() != 11 || b[2] != b':' || b[5] != b':' || !(b[8] == b':' || b[8] == b';') {
