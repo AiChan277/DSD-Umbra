@@ -47,11 +47,17 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-12` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-13` done).
+  - M3-13: Inspector (Transform, Cropping, Composite, Retime, Audio, Effects) on the selected clip;
+    drag-scrub, Ctrl fine, label double-click reset, keyframe diamond with linear per-parameter
+    curves evaluated in both renderers and the mixer; one undo step per change, `.umbra` round-trip
+    tested; Paste Attributes copies every attribute. PAR-EDT-4: no Zoom link toggle and no
+    attribute picker in Paste Attributes; text generator fields are not in the Inspector yet (text
+    is edited in the `.umbra` file); Bezier keys and curve editing come with the Graph Editor.
   - M3-12: text generator on CPU and GPU (rustybuzz shaping, swash glyphs, SDF atlas, alignment,
     line spacing, tracking, kerning toggle, stroke, shadow, background box, display-referred
     colour); golden `text_title` (GPU vs CPU max 1). No right-to-left or vertical layout, no
-    font fallback between families, no text editing UI (the Inspector comes with M3-13).
+    font fallback between families, no text editing UI.
   - M3-11: gesture undo groups (press to release is one step), autosave on a T6 thread every
     Preferences interval with rotating copies, cleared by a save, and the recovery prompt at open.
     Kill-and-recover test (child process aborted after two autosaves) restores the newest

@@ -27,6 +27,7 @@ pub mod io;
 pub mod keyframe;
 pub mod library;
 pub mod media;
+pub mod params;
 pub mod project;
 pub mod scene;
 pub mod sequence;

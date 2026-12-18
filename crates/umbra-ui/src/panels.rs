@@ -256,6 +256,19 @@ pub(crate) fn render_panel_body(
         crate::panel_content::draw_media_pool(ui, theme, metrics, content, pool);
     } else if panel == Panel::Metadata {
         crate::panel_content::draw_metadata(ui, theme, metrics, content, pool);
+    } else if panel == Panel::Inspector
+        && let Some(clip) =
+            project.and_then(|p| umbra_core::edit::active_timeline(p).ok()).and_then(|tl| {
+                let sel = content.timeline.selected.first()?;
+                tl.video_tracks
+                    .iter()
+                    .chain(&tl.audio_tracks)
+                    .flat_map(|t| &t.clips)
+                    .find(|c| c.id == *sel)
+            })
+    {
+        let playhead = content.record.position;
+        crate::inspector::draw(ui, theme, clip, playhead, &mut content.pending_inspector);
     } else if panel == Panel::Timeline
         && let Some(tl) = content
             .bench_timeline

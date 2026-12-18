@@ -365,12 +365,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     spec("edit.cut", "Cut", "Edit", ACTIVE),
     spec("edit.copy", "Copy", "Edit", ACTIVE),
     spec("edit.paste", "Paste", "Edit", ACTIVE),
-    spec(
-        "edit.paste_attributes",
-        "Paste Attributes",
-        "Edit",
-        until("M3-13", "Attribute paste with the Inspector in M3-13"),
-    ),
+    spec("edit.paste_attributes", "Paste Attributes", "Edit", ACTIVE),
     spec("edit.select_all", "Select All", "Edit", ACTIVE),
     spec("edit.deselect_all", "Deselect All", "Edit", ACTIVE),
     spec("edit.fit_to_fill", "Fit to Fill", "Edit", ACTIVE),

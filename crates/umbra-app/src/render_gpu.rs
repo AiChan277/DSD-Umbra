@@ -453,11 +453,15 @@ impl SceneCtx<'_, '_> {
         for layer in stack {
             let (img, opacity, mode) = match *layer {
                 Layer::Clip(c) => {
+                    let c = &*umbra_core::params::animated(c, frame);
                     (self.clip_layer(c, frame, (w, h), acc)?, c.opacity, c.composite as u32)
                 }
                 Layer::Transition { from, to, kind, progress } => {
                     let side = |me: &mut Self, c: Option<&Clip>| match c {
-                        Some(c) => Ok((me.clip_layer(c, frame, (w, h), acc)?, c.opacity)),
+                        Some(c) => {
+                            let c = &*umbra_core::params::animated(c, frame);
+                            Ok((me.clip_layer(c, frame, (w, h), acc)?, c.opacity))
+                        }
                         None => {
                             let n = format!("clear_{}", me.next);
                             me.next += 1;

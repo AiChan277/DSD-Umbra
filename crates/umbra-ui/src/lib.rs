@@ -15,6 +15,7 @@ pub mod deliver;
 pub mod hardware;
 pub mod i18n;
 pub mod icons;
+pub mod inspector;
 pub mod menus;
 pub mod pages;
 pub mod panel_content;

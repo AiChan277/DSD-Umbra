@@ -50,6 +50,41 @@ pub enum CompositeMode {
     AlphaMatte,
 }
 
+impl CompositeMode {
+    /// Every mode in Inspector menu order.
+    pub const ALL: [Self; 29] = [
+        Self::Normal,
+        Self::Add,
+        Self::Subtract,
+        Self::Difference,
+        Self::Multiply,
+        Self::Screen,
+        Self::Overlay,
+        Self::SoftLight,
+        Self::HardLight,
+        Self::VividLight,
+        Self::LinearLight,
+        Self::PinLight,
+        Self::HardMix,
+        Self::Darken,
+        Self::Lighten,
+        Self::DarkerColor,
+        Self::LighterColor,
+        Self::ColorDodge,
+        Self::ColorBurn,
+        Self::LinearDodge,
+        Self::LinearBurn,
+        Self::Exclusion,
+        Self::Divide,
+        Self::Hue,
+        Self::Saturation,
+        Self::Color,
+        Self::Luminosity,
+        Self::LumaMatte,
+        Self::AlphaMatte,
+    ];
+}
+
 /// Retime specification (constant speed or a speed-ramp curve).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Speed {
@@ -254,6 +289,10 @@ pub struct Clip {
     pub has_grade: bool,
     /// Ordered list of OFX-like effect instances by name (Edit/Stage FX library).
     pub effects: Vec<EffectInstance>,
+    /// Inspector keyframes (M3-13): one curve per animated parameter, named by its
+    /// `params` id, keys in frames from the clip start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyframes: Vec<crate::keyframe::Curve>,
 }
 
 impl Clip {
@@ -277,6 +316,7 @@ impl Clip {
             link_group: None,
             has_grade: false,
             effects: Vec::new(),
+            keyframes: Vec::new(),
         }
     }
 }

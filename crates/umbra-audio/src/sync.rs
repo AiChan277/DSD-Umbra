@@ -62,6 +62,7 @@ pub fn beep_plan(seconds: u32, fps: Rational) -> MixPlan {
         gain: 1.0,
         fade_in: Fade::default(),
         fade_out: Fade::default(),
+        volume: None,
     };
     MixPlan { tracks: vec![vec![clip]] }
 }

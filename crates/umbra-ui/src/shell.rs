@@ -228,6 +228,7 @@ const CUT_COMMANDS: &[&str] = &[
     "edit.cut",
     "edit.copy",
     "edit.paste",
+    "edit.paste_attributes",
     "edit.select_clips_forward",
     "edit.link_toggle",
     "clip.enable_toggle",
@@ -1130,6 +1131,44 @@ impl UiShellState {
         Ok(label)
     }
 
+    /// Apply one Inspector change (M3-13) to its clip in the active timeline at the record
+    /// playhead: one undoable `ClipEdit` (a drag is one step through the M3-11 gesture group).
+    pub fn apply_inspector(
+        &mut self,
+        action: &crate::inspector::InspectorAction,
+    ) -> Result<String, String> {
+        use crate::inspector::InspectorAction as A;
+        let clip = match action {
+            A::Set { clip, .. }
+            | A::Reset { clip, .. }
+            | A::ToggleKey { clip, .. }
+            | A::Flip { clip, .. }
+            | A::Composite { clip, .. }
+            | A::Retime { clip, .. }
+            | A::EffectEnabled { clip, .. } => *clip,
+        };
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+        let start = tl
+            .video_tracks
+            .iter()
+            .chain(&tl.audio_tracks)
+            .flat_map(|t| &t.clips)
+            .find(|c| c.id == clip)
+            .map(|c| c.range.start)
+            .ok_or("the clip is not in the active timeline")?;
+        let t = (self.panel_content.record.position - start) as f64;
+        let label = crate::inspector::label(action);
+        let cmd = umbra_core::params::ClipEdit::new(label.clone(), project, tl.id, clip, |c| {
+            crate::inspector::apply(c, action, t)
+        })
+        .map_err(|e| e.to_string())?;
+        self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+        Ok(label)
+    }
+
     /// Blade tool click or `edit.blade`: cut `clip` and its linked clips at `frame`.
     fn apply_blade(&mut self, clip: umbra_core::ids::ClipId, frame: i64) -> Result<String, String> {
         let Some((_, project)) = self.current_project.as_mut() else {
@@ -1310,6 +1349,38 @@ impl UiShellState {
                     "Paste",
                     e::TimelineEdit::on_active("Paste", project, |t| {
                         e::paste_clips(t, &clips, playhead)
+                    }),
+                )
+            }
+            "edit.paste_attributes" => {
+                // Simplified Paste Attributes (EMAD 4.5): every Inspector attribute of the first
+                // copied clip; the attribute-picker dialog is PAR-EDT-4.
+                let Some((_, _, src)) = view.clipboard.first().cloned() else {
+                    return Err("copy a clip first".to_owned());
+                };
+                if ids.is_empty() {
+                    return Err("select a clip first".to_owned());
+                }
+                (
+                    "Paste Attributes",
+                    e::TimelineEdit::on_active("Paste Attributes", project, |t| {
+                        for c in t
+                            .video_tracks
+                            .iter_mut()
+                            .chain(t.audio_tracks.iter_mut())
+                            .flat_map(|t| t.clips.iter_mut())
+                            .filter(|c| ids.contains(&c.id))
+                        {
+                            c.transform = src.transform;
+                            c.opacity = src.opacity;
+                            c.composite = src.composite;
+                            c.retime = src.retime;
+                            c.speed = src.speed.clone();
+                            c.gain_db = src.gain_db;
+                            c.effects = src.effects.clone();
+                            c.keyframes = src.keyframes.clone();
+                        }
+                        Ok(())
                     }),
                 )
             }
@@ -2176,6 +2247,7 @@ impl UiShellState {
             | "edit.cut"
             | "edit.copy"
             | "edit.paste"
+            | "edit.paste_attributes"
             | "edit.select_clips_forward"
             | "edit.link_toggle"
             | "edit.add_transition"
@@ -2525,6 +2597,12 @@ impl UiShellState {
                 Ok(label) => (label, false),
                 Err(e) => (e, true),
             });
+        }
+        for action in std::mem::take(&mut self.panel_content.pending_inspector) {
+            let status = self.apply_inspector(&action);
+            if let Err(e) = status {
+                self.last_command_status = Some((e, true));
+            }
         }
         for action in std::mem::take(&mut self.panel_content.pending_pool) {
             let status = self.apply_pool_action(action);
@@ -4655,6 +4733,101 @@ mod tests {
         assert_eq!(rec.position, 3);
     }
 
+    /// M3-13 acceptance: changing each Inspector field is exactly one undo step and the value
+    /// (static, keyed, flags, modes) round-trips through `.umbra`.
+    #[test]
+    fn inspector_each_field_one_undo_step_and_roundtrip() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::inspector::InspectorAction as A;
+        use umbra_core::timeline::{
+            ClipSource, CompositeMode, EffectInstance, Generator, ParamValue, RetimeInterpolation,
+        };
+        let preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell =
+            UiShellState::new(preset, Theme::builtin("umbra-dark")?, LocaleStrings::builtin_en()?)?;
+        let mut p = umbra_core::project::Project::new("Insp");
+        let mut tl = umbra_core::timeline::Timeline::new("T", umbra_core::time::Rational::FPS_24);
+        let mut c = umbra_core::timeline::Clip::new(
+            "c",
+            ClipSource::Generator(Generator::Solid { rgba: [1.0; 4] }),
+            umbra_core::time::FrameRange::new(10, 48),
+        );
+        c.effects.push(EffectInstance {
+            effect: "Gaussian Blur".into(),
+            enabled: true,
+            params: vec![("radius".into(), ParamValue::Float(1.0))],
+        });
+        let clip = c.id;
+        tl.video_tracks[0].insert_clip(c)?;
+        p.active_timeline = Some(tl.id);
+        p.timelines.push(tl);
+        shell.current_project = Some(("k".into(), p));
+        shell.panel_content.record.position = 20;
+
+        let mut actions: Vec<A> = umbra_core::params::CLIP_PARAMS
+            .iter()
+            .map(|s| A::Set { clip, id: s.id.into(), value: (s.default + 3.0).min(s.max) })
+            .collect();
+        actions.extend([
+            A::Set { clip, id: "fx.0.radius".into(), value: 4.5 },
+            A::ToggleKey { clip, id: "position_x".into() },
+            A::Flip { clip, vertical: true, on: true },
+            A::Composite { clip, mode: CompositeMode::Screen },
+            A::Retime { clip, interp: RetimeInterpolation::FrameBlend },
+            A::EffectEnabled { clip, index: 0, on: false },
+        ]);
+        for (n, a) in actions.iter().enumerate() {
+            shell.apply_inspector(a)?;
+            assert_eq!(shell.project_undo.history().len(), n + 1, "{a:?} is one undo step");
+        }
+        // A second key 10 frames later animates Position X.
+        shell.panel_content.record.position = 30;
+        shell.apply_inspector(&A::Set { clip, id: "position_x".into(), value: 13.0 })?;
+        let project = shell.current_project().ok_or("project")?;
+        let back = umbra_core::io::from_str(&umbra_core::io::to_string(project)?)?;
+        let find = |p: &umbra_core::project::Project| {
+            p.timelines[0].video_tracks[0].clips.iter().find(|c| c.id == clip).cloned()
+        };
+        let (a, b) = (find(project).ok_or("clip")?, find(&back).ok_or("clip back")?);
+        assert_eq!(a, b, "clip round-trips through .umbra");
+        for s in umbra_core::params::CLIP_PARAMS.iter().filter(|s| s.id != "position_x") {
+            let want = (s.default + 3.0).min(s.max);
+            let got = umbra_core::params::get(&b, s.id).ok_or("value")?;
+            assert!((got - want).abs() < 1e-3, "{}: {got} vs {want}", s.id);
+        }
+        assert!(
+            (umbra_core::params::value_at(&b, "position_x", 15.0).ok_or("x")? - 8.0).abs() < 1e-9
+        );
+        assert!(
+            b.transform.flip_v && b.composite == CompositeMode::Screen && !b.effects[0].enabled
+        );
+        // Undo walks back one field at a time.
+        shell.dispatch_command("app.undo");
+        assert_eq!(shell.project_undo.history().len(), actions.len());
+        // Paste Attributes copies the Inspector attributes onto another clip in one step.
+        let mut other = umbra_core::timeline::Clip::new(
+            "d",
+            ClipSource::Generator(Generator::Solid { rgba: [1.0; 4] }),
+            umbra_core::time::FrameRange::new(60, 80),
+        );
+        other.speed = a.speed.clone();
+        let other_id = other.id;
+        if let Some((_, p)) = shell.current_project.as_mut() {
+            p.timelines[0].video_tracks[0].insert_clip(other)?;
+        }
+        shell.panel_content.timeline.selected = vec![clip];
+        shell.dispatch_command("edit.copy");
+        shell.panel_content.timeline.selected = vec![other_id];
+        shell.dispatch_command("edit.paste_attributes");
+        let p = shell.current_project().ok_or("project")?;
+        let d =
+            p.timelines[0].video_tracks[0].clips.iter().find(|c| c.id == other_id).ok_or("d")?;
+        assert!(
+            d.transform.flip_v && d.composite == CompositeMode::Screen && !d.keyframes.is_empty()
+        );
+        Ok(())
+    }
+
     /// M3-11 acceptance: a session that autosaved an edit and was then killed (abort, no save)
     /// is recovered at the next open from the newest autosave.
     #[test]
@@ -4873,6 +5046,7 @@ mod tests {
                         "edit.ripple_delete",
                         "edit.cut",
                         "edit.copy",
+                        "edit.paste_attributes",
                         "clip.enable_toggle",
                         "edit.lift",
                         "edit.extract",
@@ -5006,6 +5180,7 @@ mod tests {
                             timeline(&shell) != tl_before
                         }
                         "edit.copy" => !shell.panel_content.timeline.clipboard.is_empty(),
+                        "edit.paste_attributes" => status_starts(&shell, "Paste Attributes"),
                         "edit.add_transition" => timeline(&shell).is_some_and(|t| {
                             t.video_tracks.iter().any(|tr| !tr.transitions.is_empty())
                         }),

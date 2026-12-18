@@ -50,6 +50,8 @@ pub struct PanelContentState {
     pub timeline: crate::timeline_view::TimelineView,
     /// Finished timeline gestures (trim drags, blade clicks) applied by the shell after drawing.
     pub pending_timeline: Vec<crate::timeline_view::TimelineEvents>,
+    /// Inspector changes of this frame (M3-13), applied by the shell.
+    pub pending_inspector: Vec<crate::inspector::InspectorAction>,
     /// Timeline (record) transport: playhead, JKL and the timeline In/Out (M3-04).
     pub record: umbra_core::transport::Transport,
     /// Synthetic timeline drawn instead of the project's (`--bench-timeline`).

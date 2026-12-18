@@ -441,6 +441,26 @@ share one inverse homography):
 * An adjustment clip without effects re-composites the layers below it, so its transform and
   opacity apply to them (effects and grades on adjustment clips come with M5-01 and M6-09).
 
+Inspector rules (`umbra-core::params`, `umbra-ui::inspector`, M3-13):
+
+* Sections Transform, Cropping, Composite, Retime, Audio and Effects show the selected clip of the
+  active timeline. Units: Zoom as a factor (1.0 = 100 %), Position, Anchor and Crop in pixels,
+  Rotation in degrees, Opacity and Speed in percent, Volume in dB; the ids, defaults and ranges are
+  `umbra_core::params::CLIP_PARAMS`. Zoom X and Y are edited separately (the link toggle is
+  PAR-EDT-4).
+* Drag scrubs a field at its step per pixel, Ctrl-drag at a tenth; double-click on the field types a
+  value; double-click on its label resets it to the default and removes its keyframes.
+* The diamond before a field adds a key at the playhead with the current value, or removes the key
+  there. Keys live on the clip as one curve per parameter (`Clip::keyframes`), in frames from the
+  clip start, with linear segments; while a parameter has keys an edit sets (or adds) the key at the
+  playhead. Removing the last key keeps its value as the static value. Speed is not keyframeable
+  (speed ramps are M3-15). Renderers and the audio mixer evaluate the curves per frame (volume per
+  512-sample block, linear in between).
+* Every change is one `ClipEdit` undo step; a drag is one step through the M3-11 gesture group.
+* Paste Attributes (`edit.paste_attributes`) copies every Inspector attribute (transform, opacity,
+  composite, speed, retime, volume, effects, keyframes) of the first copied clip onto the selected
+  clips as one step (PAR-EDT-4: Resolve's dialog picks which attributes).
+
 ### 4.6 Composite modes
 
 29 modes in the order of `umbra_core::timeline::CompositeMode`, which is also the integer id used by

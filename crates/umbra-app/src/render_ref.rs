@@ -271,14 +271,19 @@ fn render_stack(
     let mut acc = vec![background; (w * h) as usize];
     for layer in stack {
         let (pixels, opacity, mode) = match *layer {
-            Layer::Clip(c) => (
-                clip_layer(project, c, frame, base_dir, (w, h), &acc)?,
-                c.opacity,
-                c.composite as u32,
-            ),
+            Layer::Clip(c) => {
+                // Inspector keyframes evaluated at this frame (M3-13).
+                let c = &*umbra_core::params::animated(c, frame);
+                (
+                    clip_layer(project, c, frame, base_dir, (w, h), &acc)?,
+                    c.opacity,
+                    c.composite as u32,
+                )
+            }
             Layer::Transition { from, to, kind, progress } => {
                 let side = |c: Option<&Clip>| match c {
                     Some(c) => {
+                        let c = &*umbra_core::params::animated(c, frame);
                         Ok((clip_layer(project, c, frame, base_dir, (w, h), &acc)?, c.opacity))
                     }
                     None => Ok::<_, RenderError>((vec![[0.0; 4]; (w * h) as usize], 0.0)),

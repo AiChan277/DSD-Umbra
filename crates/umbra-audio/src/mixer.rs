@@ -45,6 +45,9 @@ pub struct MixClip {
     pub gain: f32,
     pub fade_in: Fade,
     pub fade_out: Fade,
+    /// Volume keyframes (dB over clip frames, M3-13) and timeline samples per frame; the
+    /// curve replaces `gain` when present.
+    pub volume: Option<(Arc<umbra_core::keyframe::Curve>, f64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -90,6 +93,11 @@ impl MixPlan {
                     gain: 10f32.powf(c.gain_db / 20.0),
                     fade_in: Fade { len: s(c.fade_in), equal_power: false },
                     fade_out: Fade { len: s(c.fade_out), equal_power: false },
+                    volume: c
+                        .keyframes
+                        .iter()
+                        .find(|k| k.name == "volume" && !k.keys.is_empty())
+                        .map(|k| (Arc::new(k.clone()), frame_to_sample(1, fps).max(1) as f64)),
                 };
                 // Transitions on this track replace the clip fade at their edit with an
                 // equal-power crossfade over the transition span.
@@ -122,12 +130,20 @@ impl MixPlan {
             for c in track {
                 let (a, b) = (pos.max(c.start), (pos + n).min(c.end));
                 let frames = (c.source.len() / 2) as i64;
+                // Volume keyframes: evaluated at the block ends, linear in between.
+                let db = |t: i64| match &c.volume {
+                    Some((k, spf)) => 10f32.powf(k.eval((t - c.start) as f64 / spf) as f32 / 20.0),
+                    None => c.gain,
+                };
+                let (g0, g1) = (db(a), db(b));
+                let span = (b - a).max(1) as f32;
                 for t in a..b {
                     let src = c.src_start + (t - c.start) * c.speed.0 / c.speed.1;
                     if src < 0 || src >= frames {
                         continue;
                     }
-                    let g = c.gain * c.fade_in.gain(t - c.start) * c.fade_out.gain(c.end - 1 - t);
+                    let gain = g0 + (g1 - g0) * (t - a) as f32 / span;
+                    let g = gain * c.fade_in.gain(t - c.start) * c.fade_out.gain(c.end - 1 - t);
                     let o = ((t - pos) * 2) as usize;
                     let si = (src * 2) as usize;
                     out[o] += c.source[si] * g;
