@@ -103,11 +103,11 @@ fn main(
     @builtin(local_invocation_id) local_id: vec3<u32>,
 ) {
     let local_blk = wg_id.y * params.grid_stride + wg_id.x;
-    if (local_blk >= params.block_count) {
-        return;
-    }
+    // Workgroups past the last block run through the barriers and skip only the store: an early
+    // return before workgroupBarrier() faults the WARP JIT of Windows 11 build 26300.
+    let in_range = local_blk < params.block_count;
 
-    let global_blk = params.block_offset + local_blk;
+    let global_blk = params.block_offset + min(local_blk, params.block_count - 1u);
     let binfo = block_metas[global_blk];
     let plane = binfo.plane_and_flags & 0xffu;
     let pw = plane_dim(params.plane_w, plane);
@@ -160,5 +160,7 @@ fn main(
         v_sum = v_sum + wg_tmp[iy * 8u + u] * dct_basis(v, iy);
     }
 
-    coeffs_out[local_blk * 64u + v * 8u + u] = v_sum;
+    if (in_range) {
+        coeffs_out[local_blk * 64u + v * 8u + u] = v_sum;
+    }
 }

@@ -106,13 +106,14 @@ fn main(
     @builtin(local_invocation_id) local_id: vec3<u32>,
 ) {
     let local_blk = wg_id.y * params.grid_stride + wg_id.x;
-    if (local_blk >= params.block_count) {
-        return;
-    }
+    // Workgroups past the last block run through the barriers and skip only the store: an early
+    // return before workgroupBarrier() faults the WARP JIT of Windows 11 build 26300.
+    let in_range = local_blk < params.block_count;
+    let blk = min(local_blk, params.block_count - 1u);
 
     let x = local_id.x;
     let r = local_id.y;
-    let c_base = local_blk * 64u + r * 8u;
+    let c_base = blk * 64u + r * 8u;
 
     // 1-D Horizontal IDCT: t[r][x] = sum_u F[r][u] * B[u][x]
     var h_sum = 0.0;
@@ -143,7 +144,7 @@ fn main(
     wg_samples[y * 8u + x] = q & 0xffffu;
     workgroupBarrier();
 
-    if ((x & 1u) == 0u) {
+    if (in_range && (x & 1u) == 0u) {
         let global_blk = params.block_offset + local_blk;
         let binfo = block_metas[global_blk];
         let plane = binfo.plane_and_il & 0xffu;
