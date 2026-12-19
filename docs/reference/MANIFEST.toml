@@ -38,6 +38,15 @@ sha256 = "8b36695e3463ae93d17ac11d073e5f1880cedba66b231ad26be99a6f27f79948"
 used_by = ["SPEC_COLOR_PAGE", "SPEC_EDIT_MEDIA_AUDIO_DELIVER"]
 
 [[doc]]
+id = "NF21"
+title = "DaVinci Resolve 21 New Features Guide"
+publisher = "Blackmagic Design"
+url = "https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_21_New_Features_Guide.pdf"
+file = "DaVinci_Resolve_21_New_Features_Guide.pdf"
+sha256 = "26cbc24b775e4b91a939e4626d826505950c21c4697bc83994514bee1348f2ee"
+used_by = ["SPEC_EDIT_MEDIA_AUDIO_DELIVER 1.2, 3.5"]
+
+[[doc]]
 id = "BG20"
 title = "The Beginner's Guide to DaVinci Resolve 20"
 publisher = "Blackmagic Design"

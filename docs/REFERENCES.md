@@ -27,6 +27,7 @@ equals the PDF page index in these files). Quotations in the repository are limi
 | BG20 | The Beginner's Guide to DaVinci Resolve 20 | page layouts and workflows of the current version |
 | EG20 | The Editor's Guide to DaVinci Resolve 20 | Edit page workflows, trimming, keyboard |
 | NF20 | DaVinci Resolve 20 New Features Guide | deltas between 18 and 20 to check during PAR tasks |
+| NF21 | DaVinci Resolve 21 New Features Guide | Photo page (p.8 to 37: album, Inspector, shortcuts p.35, native RAW stills p.35), other Resolve 21 deltas |
 
 RM18 is used as the primary reference because it is the most recent complete reference manual with a
 stable public URL; NF20 lists the Resolve 19/20 changes that PAR tasks must check.

@@ -67,7 +67,7 @@ make every claim of "done" checkable by a command.
 | R-12 | **No secrets, no personal data** in the repository. Copyrighted reference documents stay in the gitignored `_external` folders. |
 | R-13 | **Do not weaken a gate** (lower tolerances, skip a test, remove a shader from validation, mark a lint `allow`) to get green. If a gate is wrong, fix the gate in its own commit with a reason. |
 | R-14 | **Report each milestone**: `docs/phases/M<n>-report.md` with the gate output summary, performance numbers measured against ARCHITECTURE section 12, open PAR items, and STATUS changes. Update `docs/STATUS.md` in the same commit. |
-| R-15 | **Three GPU vendors**: every GPU test and gate runs on NVIDIA, AMD and Intel (DX12 and Vulkan) and on WARP in CI; follow GV-1 to GV-10 (ARCHITECTURE 6.1.1, ADR-0006). No vendor `if` in shaders or the graph. A milestone with an AMD row "pending hardware" is not closed; record it in STATUS and ask the Licensor. |
+| R-15 | **Three GPU vendors**: every GPU test and gate runs on NVIDIA, AMD and Intel (DX12 and Vulkan) and on WARP in CI; follow GV-1 to GV-10 (ARCHITECTURE 6.1.1, ADR-0006). No vendor `if` in shaders or the graph. A milestone with an AMD row "pending hardware" is not closed; record it in STATUS and ask the Licensor. While no AMD unit exists, ADR-0010 applies: the milestone closes as "not certified for AMD hardware, no test unit". |
 | R-16 | **Hardware first, with a software twin**: HR-13 and ADR-0007; the codec matrix is EMAD 7.6. Fallbacks are visible, never a silent codec change. `unsafe` only in `umbra-gpu/src/interop/` with `SAFETY:` comments. |
 | R-17 | **Memory budgets**: HR-14 with ARCHITECTURE 9.3 to 9.5 (pools, ME-1 to ME-11, targets). Out-of-memory degrades (tile, lower playback resolution), never crashes. |
 | R-18 | **Studio scope and licences**: every Studio feature of UMBRA-SPEC-STUDIO is implemented or listed as licence-gated in STATUS; never imitate a proprietary technology (Dolby, Auro, EasyDCP, Blackmagic RAW) without the Licensor's licence. Neural models are admitted only when code and weights allow commercial redistribution (ADR-0008); weights are never committed. |
@@ -101,7 +101,7 @@ milestone.
 ## 6. Commands
 
 ```powershell
-.\tools\ci.ps1                     # all gates (R-03)
+.\tools\ci.ps1                     # all gates (R-03); run `cargo clean` first (Licensor 2026-12-18)
 .\tools\ci.ps1 -Quick              # iterate: Rust, shaders, golden only
 .\tools\ci.ps1 -Full               # with FFmpeg/OCIO/Assimp/ozz from vcpkg (VCPKG_ROOT required)
 python tools/check_gates.py           # G0 only

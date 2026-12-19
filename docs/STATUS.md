@@ -178,8 +178,9 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
 Test hardware (R-15): NVIDIA GeForce RTX 5060 Laptop GPU and Intel integrated graphics are available
 on the developer laptop. **No AMD GPU is available yet**: AMD rows of every vendor-matrix gate are
 "pending hardware" until the Licensor provides an RDNA 2 or newer GPU (discrete or Radeon 680M/780M).
-M2 is closed without AMD rows by the Licensor's decision ("not certified for AMD hardware, no test
-unit"); the AMD rows stay open and are run when a unit is available.
+M2 was closed without AMD rows by the Licensor's decision ("not certified for AMD hardware, no test
+unit"), and ADR-0010 (2026-12-18) applies the same flag to every later milestone; the AMD rows stay
+open and are run when a unit is available.
 
 Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 
@@ -244,6 +245,6 @@ ADR or PAR task that resolves it.
 
 | Spec | Deviation | Reason | Resolution |
 |---|---|---|---|
-| R-15 | M2 closed without AMD verification | No AMD test unit | Licensor decision 2026-12-11: "not certified for AMD hardware, no test unit" |
+| R-15 | Milestones close without AMD verification (M2 onward) | No AMD test unit, no budget for one | ADR-0010 (2026-12-18): "not certified for AMD hardware, no test unit"; AMD rows run when a unit exists |
 | EMAD 1.2, UI_TOKENS UI-P1 | The GUI shell has seven pages (Cut since M3-16); Photo and Composite pages are missing, Stage still sits in the Shift+5 slot and `--gui-smoke` walks seven pages | ADR-0009 (2026-12-12) added the full Resolve 21 page set after the M1 shell was built | M3-17 (Photo), M6-10 (Composite, moves Shift+5 from Stage), M3-PAR (shortcuts) |
 | UI_TOKENS UI-P6 | Density at 3840x2160 with 200 % scaling not captured | No 200 % display on the build machine; `HiDpiMode::Locked` crashes in dear-imgui-winit 0.24 with viewports | M3-PAR on a 200 % display |

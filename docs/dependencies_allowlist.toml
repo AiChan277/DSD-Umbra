@@ -14,7 +14,7 @@ glam             = { version = "0.34.3",  license = "MIT OR Apache-2.0", status 
 ulid             = { version = "3.0.0",   license = "MIT",               status = "active",   purpose = "stable ids" }
 clap             = { version = "4.6.10",  license = "MIT OR Apache-2.0", status = "active",   purpose = "CLI" }
 anyhow           = { version = "1.0.105", license = "MIT OR Apache-2.0", status = "active",   purpose = "app-level errors only" }
-image            = { version = "0.25.10", license = "MIT OR Apache-2.0", status = "active",   purpose = "PNG I/O for render-test" }
+image            = { version = "0.25.10", license = "MIT OR Apache-2.0", status = "active",   purpose = "PNG I/O for render-test; JPEG and TIFF for Photo Quick Export (Licensor 2026-12-18)" }
 naga             = { version = "30",      license = "MIT OR Apache-2.0", status = "active",   purpose = "WGSL validation, SPIR-V out" }
 cxx              = { version = "1.0.206", license = "MIT OR Apache-2.0", status = "active",   purpose = "Rust/C++ bridge (ADR-0003)" }
 cxx-build        = { version = "1.0.206", license = "MIT OR Apache-2.0", status = "active",   purpose = "bridge codegen" }
@@ -41,7 +41,7 @@ ebur128          = { version = "0.1.11",  license = "MIT",               status 
 biquad           = { version = "0.6.0",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-11", note = "cross-check only" }
 rubato           = { version = "5.1.0",   license = "MIT",               status = "active",   first_use = "M2-05" }
 mlua             = { version = "0.12.3",  license = "MIT",               status = "reserved", first_use = "M7-17" }
-rhai             = { version = "1.27.0",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-17" }
+rhai             = { version = "1.27.0",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M3-gate", note = "pulled forward from M7-17 by the Licensor (2026-12-18) for the M3 gate 5 `--gui-smoke --script`" }
 notify           = { version = "9.0.0",   license = "CC0-1.0 OR Artistic-2.0", status = "reserved", first_use = "M7-16" }
 insta            = { version = "1.49.0",  license = "Apache-2.0",        status = "active",   first_use = "M3-01" }
 criterion        = { version = "0.8.2",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M4-09" }
