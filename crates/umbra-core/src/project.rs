@@ -280,6 +280,9 @@ pub struct MediaMetadata {
     pub reel: String,
     /// User metadata (scene, shot, take, keywords, comments...).
     pub user: Vec<(String, String)>,
+    /// Camera format that needs a licensed SDK to decode (EMAD 3.6); such clips never render.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub licence_required: Option<crate::licence_gate::GatedFormat>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

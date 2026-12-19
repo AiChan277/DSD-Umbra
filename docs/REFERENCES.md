@@ -297,6 +297,7 @@ public document.
 | Colour | Adobe Cube LUT 1.0, ASC CDL | LUT files, colour decision lists | SPEC_COLOR 9, EMAD 9 |
 | Colour | Umbra Wide Gamut / Intermediate (own, published constants) | working space | ADR-0004, SPEC_COLOR 3 |
 | Time | SMPTE ST 12-1 | timecode including drop-frame | EMAD 2 |
+| Media | SMPTE RDD 54:2022 (ARRIRAW in MXF), RDD 61:2025 (ARRICORE in MXF); MANIFEST `RDD54`, `RDD61` | essence container labels for licence-gate detection | EMAD 3.6 |
 | Audio | ITU-R BS.1770-5, EBU R 128, EBU Tech 3341 / 3342 | loudness and true-peak metering | EMAD 5 |
 | Audio | ITU-R BS.775 | 5.1 and surround channel layouts | EMAD 5 |
 | Audio | ITU-R BS.2076 (ADM) in BWF | immersive audio metadata export (renderers of Dolby and Auro are licence-gated) | SPEC_STUDIO 1.4, M8-19 |

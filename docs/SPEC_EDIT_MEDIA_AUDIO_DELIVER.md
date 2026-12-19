@@ -309,6 +309,47 @@ Rec.709 Gamma 2.4 code values (sign-preserving power) instead of Umbra Intermedi
 Resolve 21 with M4-PAR. Neutral settings render the still unchanged. Goldens:
 `tests/golden/expected/photo/<adjustment>_<0..2>.png`, CPU exact, GPU within 1 code value.
 
+### 3.6 Licence-gated camera formats (M3-18)
+
+Some camera formats can only be decoded with the camera maker's SDK under a licence the Licensor
+accepts (R-18, STUDIO 2). Umbra recognises them from public container information only, never by
+decoding their essence, and tells the user instead of failing silently (R-16).
+
+Detection (`umbra_core::licence_gate::detect`, run by import before the FFmpeg probe):
+
+| Format | Owner and SDK | Signature | Source |
+|---|---|---|---|
+| Blackmagic RAW | Blackmagic Design, Blackmagic RAW SDK | extension `.braw`; or a QuickTime file whose video sample entry (`stsd`) has the FourCC `brvo`, `brlt` or `brpx` (one per compression setting; others are caught by the extension) | five Blackmagic sample clips (2026-12-19) |
+| ARRIRAW | ARRI, ARRI Image SDK | MXF header partition lists an essence container label `06.0E.2B.34.04.01.01.xx.0D.01.03.01.02.22.xx.xx`; extension `.ari` | SMPTE RDD 54:2022 Table 2; ALEXA 35 sample (2026-12-19) |
+| ARRICORE | ARRI, ARRI Image SDK | MXF essence container label `06.0E.2B.34.04.01.01.xx.0D.01.03.01.02.27.xx.xx` | SMPTE RDD 61:2025 Table 2 |
+| REDCODE RAW | RED Digital Cinema, R3D SDK | extension `.r3d` | extension only, no sample |
+| Nikon N-RAW | Nikon, N-RAW SDK | extension `.nev` | extension only, no sample |
+| Canon Cinema RAW Light | Canon, Cinema RAW Development SDK | extension `.crm` | extension only, no sample |
+
+Byte 8 of a label (the registry version) is not compared. Sony X-OCN and Sony RAW (MXF) and Z CAM
+ZRAW are not detected until a sample or a public label is available; such files fall through to
+the FFmpeg probe and its error (STATUS).
+
+Behaviour of a gated clip:
+
+* Import keeps it in the Media Pool (`MediaMetadata::licence_required`, saved in `.umbra` and
+  omitted when empty), so bins, names, colours and user metadata work and the clip relinks as usual.
+  Container fields the FFmpeg probe can read are kept; a probe failure is not an import error.
+  The pool shows "Licence required" in place of the media kind.
+* Rendering a frame that uses the clip fails with `RenderError::LicenceRequired`; the viewer shows
+  the message below as its notice, and every render (viewer, GPU, Deliver from M7-15) stops on it
+  instead of drawing black or substituting a frame.
+* The message, for a file `A001_C003.braw`:
+
+  > Cannot open "A001_C003.braw". This clip is Blackmagic RAW. Decoding it needs the Blackmagic
+  > RAW SDK, licensed from Blackmagic Design, and this copy of DSD Umbra has no licensed SDK
+  > installed. Support the creator of DSD Umbra to help license this format for a future version.
+  > Until then, convert the clip to ProRes or DNxHR with the camera maker's own software and relink
+  > it.
+
+  The wording says "licensed", never "paid" (several SDKs are free downloads). No link is shown
+  until the Licensor names a support page.
+
 ---
 
 ## 4. Edit page

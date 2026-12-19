@@ -111,6 +111,7 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
                     start_timecode_frame: 86_400,
                     reel: String::new(),
                     user: Vec::new(),
+                    licence_required: None,
                 },
                 proxy_path: None,
                 waveform_cache: None,

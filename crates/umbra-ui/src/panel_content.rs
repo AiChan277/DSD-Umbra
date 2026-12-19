@@ -633,7 +633,11 @@ fn draw_items(
 fn tile_for(m: &MediaItem, selected: bool) -> Tile {
     Tile {
         name: m.name.clone(),
-        kind: kind_label(m.kind),
+        kind: if m.metadata.licence_required.is_some() {
+            "Licence required"
+        } else {
+            kind_label(m.kind)
+        },
         color: m.color,
         duration: m.metadata.duration_frames,
         selected,

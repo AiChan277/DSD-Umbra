@@ -47,7 +47,13 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-17` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-18` done).
+  - M3-18: licence-gated camera formats (EMAD 3.6). `umbra_core::licence_gate` recognises
+    Blackmagic RAW (`.braw`, QuickTime FourCC `brvo`/`brlt`/`brpx`), ARRIRAW and ARRICORE (MXF
+    essence container labels of SMPTE RDD 54 / RDD 61) and, by extension only, REDCODE RAW, Nikon
+    N-RAW and Canon Cinema RAW Light. Such clips import marked "Licence required" and every render of
+    them stops with `RenderError::LicenceRequired` and the user message. Confirmed on four BRAW
+    compression variants and an ALEXA 35 ARRIRAW file (`UMBRA_GATED_SAMPLES`). No decoding.
   - M3-17: Photo page (EMAD 3.5): album with flag, rating and colour filters, viewer with Quick
     Export (PNG 8-bit, OpenEXR half), Inspector with RAW, Photo (histogram, rotate, flips, crop,
     Temp, Tint, Lift, Gamma, Gain, Contrast, Pivot, Midtone Detail, Shadows, Highlights,
@@ -245,7 +251,7 @@ Not implemented until the Licensor holds the licence; the UI states that the fea
 | Auro-3D renderer | Auro Technologies |
 | Encrypted DCP (KDM) | certified DCP tooling vendor |
 | MainConcept codecs | MainConcept |
-| Blackmagic RAW, RED R3D, ARRIRAW SDK decoding | Blackmagic Design, RED, ARRI (SDK terms to be reviewed) |
+| Blackmagic RAW, RED R3D, ARRIRAW and ARRICORE, Nikon N-RAW, Canon Cinema RAW Light SDK decoding | Blackmagic Design, RED, ARRI, Nikon, Canon (SDK terms to be reviewed); from M3-18 these clips import marked "Licence required" and the viewer states why (EMAD 3.6). Sony X-OCN / Sony RAW and Z CAM ZRAW are not yet detected (no sample or public label) |
 
 ## Deviations from the specs
 

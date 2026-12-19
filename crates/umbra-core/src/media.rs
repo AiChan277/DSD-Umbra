@@ -21,7 +21,9 @@ pub fn media_kind_for_path(path: &Path) -> Option<MediaKind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
         "mov" | "mp4" | "m4v" | "mkv" | "mxf" | "avi" | "webm" => MediaKind::Video,
-        "png" | "exr" | "dpx" | "tif" | "tiff" | "jpg" | "jpeg" => MediaKind::Image,
+        // Licence-gated camera formats are listed so the pool can say why they do not play.
+        "braw" | "r3d" | "nev" | "crm" => MediaKind::Video,
+        "png" | "exr" | "dpx" | "tif" | "tiff" | "jpg" | "jpeg" | "ari" => MediaKind::Image,
         "wav" | "aif" | "aiff" | "flac" | "mp3" | "m4a" => MediaKind::Audio,
         "glb" | "gltf" | "fbx" | "vrm" => MediaKind::Model3d,
         "svg" => MediaKind::Vector,
@@ -91,16 +93,20 @@ pub fn plan_import(
             }
             _ => path.clone(),
         };
+        let gated = crate::licence_gate::detect(&probe_path);
         let mut metadata = match kind {
             MediaKind::Model3d | MediaKind::Vector => MediaMetadata::default(),
             _ => match probe(&probe_path) {
                 Ok(m) => m,
+                // A gated clip is imported even when FFmpeg cannot read its container (EMAD 3.6).
+                Err(_) if gated.is_some() => MediaMetadata::default(),
                 Err(e) => {
                     plan.skipped.push((path, e));
                     continue;
                 }
             },
         };
+        metadata.licence_required = gated;
         if let Some((_, _, n)) = frames {
             metadata.duration_frames = n as i64;
             metadata.frame_rate.get_or_insert(Rational { num: 24, den: 1 });
@@ -395,6 +401,42 @@ mod tests {
             );
         }
         s
+    }
+
+    #[test]
+    fn gated_clips_import_marked_and_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::licence_gate::{GatedFormat, tests as fx};
+        let dir = temp_dir("gated")?;
+        std::fs::write(dir.join("A001_C003.braw"), b"x")?;
+        std::fs::write(dir.join("renamed.mov"), fx::quicktime(b"brvo"))?;
+        std::fs::write(dir.join("alexa.mxf"), fx::mxf(&[0x7F, 0x22, 0x26]))?;
+        std::fs::write(dir.join("dnx.mxf"), fx::mxf(&[0x1E]))?;
+        let mut project = Project::new("gated");
+        // fake_probe fails on every one of these names, like FFmpeg on an unknown codec.
+        let (edit, plan) = import_command(
+            &project.media_pool,
+            std::slice::from_ref(&dir),
+            MASTER_BIN,
+            &fake_probe,
+        )?;
+        UndoStack::new(10).execute(&mut project, Box::new(edit))?;
+        let gate = |n: &str| {
+            project
+                .media_pool
+                .items
+                .iter()
+                .find(|m| m.name == n)
+                .map(|m| m.metadata.licence_required)
+        };
+        assert_eq!(gate("A001_C003.braw"), Some(Some(GatedFormat::BlackmagicRaw)));
+        assert_eq!(gate("renamed.mov"), Some(Some(GatedFormat::BlackmagicRaw)));
+        assert_eq!(gate("alexa.mxf"), Some(Some(GatedFormat::Arriraw)));
+        assert_eq!(gate("dnx.mxf"), None, "an ordinary unreadable MXF stays a skipped import");
+        assert_eq!(plan.skipped.len(), 1);
+        let back = crate::io::from_str(&crate::io::to_string(&project)?)?;
+        assert_eq!(back.media_pool, project.media_pool);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

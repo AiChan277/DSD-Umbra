@@ -25,6 +25,8 @@ pub enum RenderError {
     InvalidDimensions(u32, u32),
     Media(String),
     Gpu(umbra_gpu::error::GpuError),
+    /// A clip in a camera format that needs a licensed SDK (EMAD 3.6); holds the user message.
+    LicenceRequired(String),
 }
 
 impl std::fmt::Display for RenderError {
@@ -35,6 +37,7 @@ impl std::fmt::Display for RenderError {
             Self::InvalidDimensions(w, h) => write!(f, "invalid timeline dimensions {w}x{h}"),
             Self::Media(s) => write!(f, "media render error: {s}"),
             Self::Gpu(e) => write!(f, "gpu render error: {e}"),
+            Self::LicenceRequired(s) => f.write_str(s),
         }
     }
 }
@@ -184,7 +187,13 @@ fn validate_clip(project: &Project, c: &Clip, frame: i64, depth: usize) -> Resul
     {
         match &c.source {
             ClipSource::Generator(Generator::Solid { .. } | Generator::Gradient { .. }) => {}
-            ClipSource::Media(_) => {}
+            ClipSource::Media(id) => {
+                if let Some(m) = project.media_pool.item(*id)
+                    && let Some(g) = m.metadata.licence_required
+                {
+                    return Err(RenderError::LicenceRequired(g.message(&m.name)));
+                }
+            }
             ClipSource::Generator(Generator::Text { .. }) => {}
             ClipSource::Compound(id) => {
                 let (nested, f) = compound_stack(project, c, *id, frame)?;
@@ -557,6 +566,34 @@ mod tests {
             CompositeMode::Normal,
         );
         assert!(matches!(prepare_frame_plan(&compound_proj, 0), Err(RenderError::Unsupported(_))));
+    }
+
+    #[test]
+    fn licence_gated_clip_never_renders() {
+        use umbra_core::licence_gate::GatedFormat;
+        use umbra_core::project::{MediaItem, MediaKind, MediaMetadata};
+        let id = umbra_core::ids::MediaId::from_u128(7);
+        let mut p = sample_project(ClipSource::Media(id), CompositeMode::Normal);
+        p.media_pool.items.push(MediaItem {
+            id,
+            kind: MediaKind::Video,
+            path: "A001_C003.braw".to_owned(),
+            name: "A001_C003.braw".to_owned(),
+            metadata: MediaMetadata {
+                licence_required: Some(GatedFormat::BlackmagicRaw),
+                ..MediaMetadata::default()
+            },
+            proxy_path: None,
+            waveform_cache: None,
+            fingerprint: None,
+            bin: umbra_core::media::MASTER_BIN,
+            color: None,
+        });
+        let want = GatedFormat::BlackmagicRaw.message("A001_C003.braw");
+        let got = prepare_frame_plan(&p, 0).err();
+        assert!(matches!(&got, Some(RenderError::LicenceRequired(m)) if *m == want), "{got:?}");
+        let err = render_frame(&p, 0, None).err().map(|e| e.to_string());
+        assert_eq!(err.as_deref(), Some(want.as_str()), "CPU render stops with the message");
     }
 
     #[test]

@@ -47,6 +47,24 @@ sha256 = "26cbc24b775e4b91a939e4626d826505950c21c4697bc83994514bee1348f2ee"
 used_by = ["SPEC_EDIT_MEDIA_AUDIO_DELIVER 1.2, 3.5"]
 
 [[doc]]
+id = "RDD54"
+title = "SMPTE RDD 54:2022 Mapping ARRIRAW Bitstreams into the MXF Generic Container"
+publisher = "SMPTE"
+url = "https://pub.smpte.org/pub/rdd54/rdd54-2022.pdf"
+file = "rdd54-2022.pdf"
+sha256 = "0efd1717e5d63233013528cb036a4551b64928ac5a1468fe776012f765d425d0"
+used_by = ["SPEC_EDIT_MEDIA_AUDIO_DELIVER 3.6 (ARRIRAW essence container label)"]
+
+[[doc]]
+id = "RDD61"
+title = "SMPTE RDD 61:2025 Mapping ARRICORE Bitstreams into the MXF Generic Container"
+publisher = "SMPTE"
+url = "https://pub.smpte.org/pub/rdd61/rdd61-2025.pdf"
+file = "rdd61-2025.pdf"
+sha256 = "e07fa0c01dd6a21f8d296b94fec8b52440ee4dd1624612144f16c98ec86235ba"
+used_by = ["SPEC_EDIT_MEDIA_AUDIO_DELIVER 3.6 (ARRICORE essence container label)"]
+
+[[doc]]
 id = "BG20"
 title = "The Beginner's Guide to DaVinci Resolve 20"
 publisher = "Blackmagic Design"
