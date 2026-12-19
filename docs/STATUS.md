@@ -48,6 +48,11 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
 - **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-19` done).
+  - M3 gate 5 tooling: `--gui-smoke --script <FILE>` runs the Rhai smoke-test subset of EMAD 12.5
+    (`umbra_ui::script`); `tests/ui/edit_basic.rhai` covers import, insert, ripple trim, blade,
+    transition and undo on two committed golden PNGs. Stills probe natively when FFmpeg is absent.
+    Lua, events, macros and the console stay M7-17. Deselect All also clears the selected edit
+    (PAR-EDT-9).
   - M3-19: Cineon (`.cin`) frames and sequences import and play through a native reader
     (`image_seq::read_cineon`, Kodak Cineon 4.5): RGB 10-bit, packing 5, either byte order; other
     layouts report the unsupported header field. Log code values take the 16-bit display-referred

@@ -61,6 +61,8 @@ pub struct GuiOptions {
     pub lose_device_after: Option<u32>,
     /// Draw a 10 000-clip timeline on the Edit page during `--gui-smoke` (M3-03).
     pub bench_timeline: bool,
+    /// Rhai script run at the end of `--gui-smoke` (EMAD 12.5, M3 gate 5).
+    pub script: Option<PathBuf>,
 }
 
 impl Default for GuiOptions {
@@ -80,6 +82,7 @@ impl Default for GuiOptions {
             physical_size: false,
             lose_device_after: None,
             bench_timeline: false,
+            script: None,
         }
     }
 }
@@ -108,6 +111,8 @@ pub struct GuiSmokeReport {
     pub idle_target_ms: Option<f64>,
     /// Slowest timeline draw on the Edit page with `--bench-timeline`, in CPU milliseconds.
     pub timeline_bench_max_ms: Option<f64>,
+    /// Lines printed by the `--script` run.
+    pub script_output: Option<Vec<String>>,
 }
 
 /// Idle UI frame-time p95 budget in milliseconds (`ARCHITECTURE.md` §6.1.1, §12).
@@ -163,6 +168,7 @@ enum SmokePhase {
     WaitRedock(u32),
     WaitShortcutShift6(u32),
     VerifyPostLossRecovery(u32),
+    RunScript,
     Finished,
 }
 
@@ -186,6 +192,8 @@ struct SmokeDriver {
     report: Option<GuiSmokeReport>,
     failure: Option<String>,
     timeline_ms: Vec<f64>,
+    script: Option<umbra_ui::script::ScriptRun>,
+    script_output: Option<Vec<String>>,
 }
 
 impl SmokeDriver {
@@ -213,7 +221,14 @@ impl SmokeDriver {
             report: None,
             failure: None,
             timeline_ms: Vec::new(),
+            script: None,
+            script_output: None,
         }
+    }
+
+    /// The last verification passed: run the `--script` next if one was given, else finish.
+    fn after_checks(&self) -> SmokePhase {
+        if self.script.is_some() { SmokePhase::RunScript } else { SmokePhase::Finished }
     }
 
     fn pre_frame(&mut self, shell: &mut UiShellState, imgui: &mut Context) {
@@ -288,6 +303,7 @@ impl SmokeDriver {
                 shell.set_page(Page::Color);
                 shell.viewer_mut().pick_center();
             }
+            SmokePhase::RunScript => shell.set_page(Page::Edit),
             SmokePhase::Finished => {}
         }
     }
@@ -435,7 +451,7 @@ impl SmokeDriver {
                     if self.expect_device_loss_recovery {
                         self.phase = SmokePhase::VerifyPostLossRecovery(0);
                     } else {
-                        self.phase = SmokePhase::Finished;
+                        self.phase = self.after_checks();
                     }
                 } else if *f >= 15 {
                     self.failure = Some(format!(
@@ -464,7 +480,7 @@ impl SmokeDriver {
                         && (picked.scene_linear[3] - 1.0).abs() < 1e-4;
                     if lin_ok && picked.display_u8 == golden_px {
                         self.post_loss_golden_ok = Some(true);
-                        self.phase = SmokePhase::Finished;
+                        self.phase = self.after_checks();
                     } else if *f >= 30 {
                         self.post_loss_golden_ok = Some(false);
                         self.failure = Some(format!(
@@ -480,6 +496,21 @@ impl SmokeDriver {
                         shell.viewer().notice
                     ));
                     self.phase = SmokePhase::Finished;
+                }
+            }
+            SmokePhase::RunScript => {
+                // One script request per frame, so the GUI draws between commands.
+                let result = self.script.as_mut().and_then(|s| s.pump(shell));
+                match result {
+                    Some(Ok(lines)) => {
+                        self.script_output = Some(lines);
+                        self.phase = SmokePhase::Finished;
+                    }
+                    Some(Err(e)) => {
+                        self.failure = Some(format!("--script failed: {e}"));
+                        self.phase = SmokePhase::Finished;
+                    }
+                    None => {}
                 }
             }
             SmokePhase::Finished => {}
@@ -576,6 +607,8 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         shell.panel_content_mut().bench_timeline =
             Some(umbra_ui::timeline_view::bench_timeline(BENCH_TIMELINE_CLIPS));
     }
+    // The probe only reads the file being imported, so `--gui-smoke --script` imports too.
+    shell.set_media_probe(umbra_ui::shell::MediaProbe(Arc::new(probe_metadata)));
     // Preferences (`EMAD 2.6`) and the Project Manager at boot (`EMAD 2.5`). `--gui-smoke`
     // never touches the user's preferences or library.
     if !options.smoke {
@@ -587,7 +620,6 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
                 false
             }
         };
-        shell.set_media_probe(umbra_ui::shell::MediaProbe(Arc::new(probe_metadata)));
         shell.set_audio_output(crate::audio_out::output());
         shell.set_photo_backend(photo_backend());
         if options.project_path.is_none() {
@@ -632,6 +664,14 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
             app.options.screenshot_dir.clone(),
             app.options.lose_device_after.is_some(),
         ));
+        if let (Some(path), Some(driver)) = (app.options.script.clone(), app.smoke_driver.as_mut())
+        {
+            let source = std::fs::read_to_string(&path)
+                .with_context(|| format!("--script {}", path.display()))?;
+            let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            driver.script =
+                Some(umbra_ui::script::ScriptRun::start(source, base).map_err(anyhow::Error::msg)?);
+        }
     }
 
     event_loop.run_app(&mut app).context("winit event loop failed")?;
@@ -1456,6 +1496,7 @@ impl GuiRunner {
                                 .options
                                 .bench_timeline
                                 .then(|| driver.timeline_ms.iter().copied().fold(0.0, f64::max)),
+                            script_output: driver.script_output.clone(),
                         });
                     }
                 }
@@ -1665,7 +1706,24 @@ fn probe_metadata(path: &Path) -> Result<umbra_core::project::MediaMetadata, Str
             ..umbra_core::project::MediaMetadata::default()
         });
     }
-    let p = umbra_ffi::probe_media(&path.to_string_lossy()).map_err(|e| e.to_string())?;
+    let p = match umbra_ffi::probe_media(&path.to_string_lossy()) {
+        Ok(p) => p,
+        // PNG and EXR stills have native readers, so they import without FFmpeg.
+        Err(e) => {
+            let ext = path.extension().and_then(|s| s.to_str()).map(str::to_ascii_lowercase);
+            if !matches!(ext.as_deref(), Some("png" | "exr")) {
+                return Err(e.to_string());
+            }
+            let img =
+                umbra_app::image_seq::read_image_frame(path).map_err(|n| format!("{e}; {n}"))?;
+            return Ok(umbra_core::project::MediaMetadata {
+                width: img.width() as u32,
+                height: img.height() as u32,
+                codec: ext.unwrap_or_default(),
+                ..umbra_core::project::MediaMetadata::default()
+            });
+        }
+    };
     Ok(umbra_core::project::MediaMetadata {
         width: p.width,
         height: p.height,

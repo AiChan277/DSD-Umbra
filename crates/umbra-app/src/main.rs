@@ -126,6 +126,10 @@ struct Cli {
     /// Draw a 10 000-clip timeline during `--gui-smoke` and check the 2 ms CPU budget (M3-03).
     #[arg(long)]
     bench_timeline: bool,
+    /// Run a Rhai script through the GUI command dispatcher at the end of `--gui-smoke`
+    /// (EMAD 12.5, M3 gate 5).
+    #[arg(long, value_name = "FILE", requires = "gui_smoke")]
+    script: Option<PathBuf>,
     /// Save PNG captures of each visited page during `--gui-smoke` (layout PAR).
     #[arg(long, value_name = "DIR")]
     screenshot_dir: Option<PathBuf>,
@@ -338,6 +342,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         offscreen: cli.offscreen,
         screenshot_dir: cli.screenshot_dir,
         bench_timeline: cli.bench_timeline,
+        script: cli.script,
         window_size,
         physical_size,
         lose_device_after: cli.debug_lose_device_after,
@@ -378,6 +383,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             report.idle_max_ms,
             target_str
         );
+        if let Some(lines) = &report.script_output {
+            for line in lines {
+                println!("script: {line}");
+            }
+        }
         if let Some(ms) = report.timeline_bench_max_ms {
             println!(
                 "timeline-bench: clips={} max_ms={ms:.3} target_ms={:.1}",

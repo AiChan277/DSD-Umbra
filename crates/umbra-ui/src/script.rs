@@ -1,0 +1,315 @@
+//! Rhai scripts that drive the GUI shell through its command dispatcher (EMAD 12.5).
+//!
+//! The script runs on its own thread; every API call is a request that the GUI thread serves
+//! between frames ([`ScriptRun::pump`]), so a script exercises the same code path as menus and
+//! shortcuts and the window keeps drawing. Sandbox: no module loading, operation and size limits.
+//! The full scripting API of EMAD 12.5 (Lua, events, macros, console) remains M7-17.
+
+use crate::shell::{CommandOutcome, UiShellState};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, Map};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::thread::JoinHandle;
+
+/// Operations one script may run (EMAD 12.5 operation limit).
+pub const MAX_OPERATIONS: u64 = 1_000_000;
+/// Longest string, array and map a script may build (EMAD 12.5 memory limit).
+pub const MAX_ITEMS: usize = 65_536;
+
+#[derive(Debug)]
+enum Request {
+    NewProject(String),
+    Import(PathBuf),
+    Source(String, i64, i64),
+    Playhead(i64),
+    SelectEdit(usize, usize, bool),
+    Command(String),
+    Clips,
+    History,
+}
+
+#[derive(Debug)]
+enum Reply {
+    Text(String),
+    Clips(Vec<ClipRow>),
+    Lines(Vec<String>),
+}
+
+/// One timeline clip as a script sees it.
+#[derive(Debug)]
+struct ClipRow {
+    track: String,
+    name: String,
+    start: i64,
+    duration: i64,
+    transitions: i64,
+}
+
+type Response = Result<Reply, String>;
+
+/// A script started by [`ScriptRun::start`]; drive it with [`ScriptRun::pump`] once per frame.
+#[derive(Debug)]
+pub struct ScriptRun {
+    requests: Receiver<Request>,
+    replies: Sender<Response>,
+    thread: Option<JoinHandle<Result<Vec<String>, String>>>,
+}
+
+impl ScriptRun {
+    /// Start `source` on a script thread; relative paths in the script resolve against `base`.
+    pub fn start(source: String, base: PathBuf) -> Result<Self, String> {
+        let (req_tx, requests) = channel();
+        let (replies, reply_rx) = channel();
+        let thread = std::thread::Builder::new()
+            .name("umbra-script".into())
+            .spawn(move || run(&source, &base, req_tx, reply_rx))
+            .map_err(|e| format!("script thread: {e}"))?;
+        Ok(Self { requests, replies, thread: Some(thread) })
+    }
+
+    /// Serve at most one pending request against `shell`. Returns the printed lines when the
+    /// script ends, or its error.
+    pub fn pump(&mut self, shell: &mut UiShellState) -> Option<Result<Vec<String>, String>> {
+        match self.requests.try_recv() {
+            Ok(req) => {
+                // A send error means the script thread already ended; `join` below reports it.
+                let _ = self.replies.send(serve(shell, req));
+                None
+            }
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => {
+                let done = self.thread.as_ref().is_some_and(JoinHandle::is_finished);
+                let thread = if done { self.thread.take() } else { None }?;
+                Some(thread.join().unwrap_or_else(|_| Err("script thread panicked".to_owned())))
+            }
+        }
+    }
+}
+
+fn serve(shell: &mut UiShellState, req: Request) -> Response {
+    let text = |s: &str| Ok(Reply::Text(s.to_owned()));
+    match req {
+        Request::NewProject(name) => {
+            shell.open_unsaved_project(&name);
+            text(&name)
+        }
+        Request::Import(path) => shell
+            .apply_pool_action(crate::panel_content::PoolAction::Import(vec![path]))
+            .map(Reply::Text),
+        Request::Source(name, mark_in, mark_out) => {
+            let pool = shell.current_project().map(|p| p.media_pool.clone()).ok_or("no project")?;
+            let item = pool.items.iter().find(|m| m.name == name);
+            let id = item.ok_or_else(|| format!("no clip named {name} in the media pool"))?.id;
+            let c = shell.panel_content_mut();
+            c.pool_selected = vec![id];
+            c.sync_source_clip(Some(&pool));
+            c.source.mark_in = Some(mark_in);
+            c.source.mark_out = Some(mark_out);
+            text(&name)
+        }
+        Request::Playhead(frame) => {
+            // Not `seek`: that clamps to the transport length, which the frame loop syncs.
+            shell.panel_content_mut().record.position = frame;
+            text("")
+        }
+        Request::SelectEdit(track, clip, head) => {
+            let project = shell.current_project().ok_or("no project is open")?;
+            let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+            let c = tl.video_tracks.get(track).and_then(|t| t.clips.get(clip));
+            let id = c.ok_or_else(|| format!("no clip {clip} on video track {track}"))?.id;
+            let side = if head {
+                umbra_core::trim::TrimSide::Head
+            } else {
+                umbra_core::trim::TrimSide::Tail
+            };
+            shell.panel_content_mut().timeline.edit_sel =
+                Some(crate::timeline_view::EditPoint { clip: id, side, roll: false });
+            text("")
+        }
+        Request::Command(id) => match shell.dispatch_command(&id) {
+            CommandOutcome::Executed(_) => text(shell.last_command_status().unwrap_or(&id)),
+            other => Err(format!("{id}: {other:?}")),
+        },
+        Request::Clips => {
+            let project = shell.current_project().ok_or("no project is open")?;
+            let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
+            let rows = tl.video_tracks.iter().chain(&tl.audio_tracks).flat_map(|t| {
+                t.clips.iter().map(|c| ClipRow {
+                    track: t.name.clone(),
+                    name: c.name.clone(),
+                    start: c.range.start,
+                    duration: c.range.duration,
+                    transitions: t
+                        .transitions
+                        .iter()
+                        .filter(|x| x.from == Some(c.id) || x.to == Some(c.id))
+                        .count() as i64,
+                })
+            });
+            Ok(Reply::Clips(rows.collect()))
+        }
+        Request::History => Ok(Reply::Lines(shell.project_history())),
+    }
+}
+
+/// The GUI end of the script thread: one request, one reply.
+struct Bridge {
+    requests: Sender<Request>,
+    replies: Receiver<Response>,
+}
+
+impl Bridge {
+    fn call(&self, req: Request) -> Result<Reply, Box<EvalAltResult>> {
+        self.requests.send(req).map_err(|_| "the GUI closed")?;
+        Ok(self.replies.recv().map_err(|_| "the GUI closed")??)
+    }
+
+    fn text(&self, req: Request) -> Result<String, Box<EvalAltResult>> {
+        match self.call(req)? {
+            Reply::Text(s) => Ok(s),
+            other => Err(format!("unexpected reply {other:?}").into()),
+        }
+    }
+}
+
+fn run(
+    source: &str,
+    base: &Path,
+    requests: Sender<Request>,
+    replies: Receiver<Response>,
+) -> Result<Vec<String>, String> {
+    let mut engine = Engine::new();
+    engine.set_module_resolver(rhai::module_resolvers::DummyModuleResolver::new());
+    engine.set_max_operations(MAX_OPERATIONS);
+    engine.set_max_string_size(MAX_ITEMS);
+    engine.set_max_array_size(MAX_ITEMS);
+    engine.set_max_map_size(MAX_ITEMS);
+    engine.set_max_call_levels(64);
+
+    let log = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let sink = Rc::clone(&log);
+    engine.on_print(move |s| sink.borrow_mut().push(s.to_owned()));
+
+    let bridge = Rc::new(Bridge { requests, replies });
+    let b = Rc::clone(&bridge);
+    engine.register_fn("new_project", move |name: &str| b.text(Request::NewProject(name.into())));
+    let (b, base) = (Rc::clone(&bridge), base.to_path_buf());
+    // `import` is a Rhai keyword, hence `import_media`.
+    engine.register_fn("import_media", move |path: &str| b.text(Request::Import(base.join(path))));
+    let b = Rc::clone(&bridge);
+    engine.register_fn("source", move |name: &str, mark_in: i64, mark_out: i64| {
+        b.text(Request::Source(name.into(), mark_in, mark_out))
+    });
+    let b = Rc::clone(&bridge);
+    engine.register_fn("playhead", move |frame: i64| b.text(Request::Playhead(frame)).map(|_| ()));
+    let b = Rc::clone(&bridge);
+    engine.register_fn("select_edit", move |track: i64, clip: i64, side: &str| {
+        let head = match side {
+            "head" => true,
+            "tail" => false,
+            _ => return Err(format!("side is \"head\" or \"tail\", got {side}").into()),
+        };
+        let index = |v: i64| usize::try_from(v).map_err(|_| format!("negative index {v}"));
+        b.text(Request::SelectEdit(index(track)?, index(clip)?, head)).map(|_| ())
+    });
+    let b = Rc::clone(&bridge);
+    engine.register_fn("command", move |id: &str| b.text(Request::Command(id.into())));
+    let b = Rc::clone(&bridge);
+    engine.register_fn("clips", move || -> Result<Array, Box<EvalAltResult>> {
+        let Reply::Clips(rows) = b.call(Request::Clips)? else {
+            return Err("unexpected reply".into());
+        };
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let mut m = Map::new();
+                m.insert("track".into(), r.track.into());
+                m.insert("name".into(), r.name.into());
+                m.insert("start".into(), r.start.into());
+                m.insert("duration".into(), r.duration.into());
+                m.insert("transitions".into(), r.transitions.into());
+                Dynamic::from_map(m)
+            })
+            .collect())
+    });
+    let b = Rc::clone(&bridge);
+    engine.register_fn("history", move || -> Result<Array, Box<EvalAltResult>> {
+        let Reply::Lines(lines) = b.call(Request::History)? else {
+            return Err("unexpected reply".into());
+        };
+        Ok(lines.into_iter().map(Dynamic::from).collect())
+    });
+    engine.register_fn("check", |ok: bool, what: &str| -> Result<(), Box<EvalAltResult>> {
+        if ok { Ok(()) } else { Err(format!("check failed: {what}").into()) }
+    });
+
+    engine.run(source).map_err(|e| e.to_string())?;
+    let lines = log.borrow().clone();
+    Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finish(script: &str, shell: &mut UiShellState) -> Result<Vec<String>, String> {
+        let mut run = ScriptRun::start(script.to_owned(), PathBuf::new())?;
+        for _ in 0..100_000 {
+            if let Some(r) = run.pump(shell) {
+                return r;
+            }
+            std::thread::yield_now();
+        }
+        Err("script did not finish".to_owned())
+    }
+
+    fn shell() -> Result<UiShellState, Box<dyn std::error::Error>> {
+        let preset = crate::workspace::builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        Ok(UiShellState::new(
+            preset,
+            crate::theme::Theme::builtin("umbra-dark")?,
+            crate::i18n::LocaleStrings::builtin_en()?,
+        )?)
+    }
+
+    #[test]
+    fn sandbox_limits_and_errors() -> Result<(), Box<dyn std::error::Error>> {
+        let mut s = shell()?;
+        let r = finish("loop {}", &mut s);
+        assert!(r.as_ref().is_err_and(|e| e.contains("operations")), "{r:?}");
+        let r = finish(r#"import "x" as y;"#, &mut s);
+        assert!(r.is_err(), "module loading is disabled");
+        let r = finish(r#"command("no.such.command")"#, &mut s);
+        assert!(r.as_ref().is_err_and(|e| e.contains("Unknown")), "{r:?}");
+        let r = finish(r#"check(1 == 2, "maths")"#, &mut s);
+        assert!(r.as_ref().is_err_and(|e| e.contains("check failed: maths")), "{r:?}");
+        assert_eq!(finish(r#"print("hi");"#, &mut s)?, vec!["hi".to_owned()]);
+        Ok(())
+    }
+
+    /// The M3 gate 5 script (`tests/ui/edit_basic.rhai`) passes against the shell with a stub
+    /// probe; the GUI run adds the real probe, frames and pages.
+    #[test]
+    fn edit_basic_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
+        let mut s = shell()?;
+        s.set_media_probe(crate::shell::MediaProbe(std::sync::Arc::new(|_| {
+            Ok(umbra_core::project::MediaMetadata {
+                width: 64,
+                height: 64,
+                ..umbra_core::project::MediaMetadata::default()
+            })
+        })));
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
+        let source = std::fs::read_to_string(dir.join("edit_basic.rhai"))?;
+        let mut run = ScriptRun::start(source, dir)?;
+        let result = loop {
+            if let Some(r) = run.pump(&mut s) {
+                break r;
+            }
+            std::thread::yield_now();
+        };
+        let lines = result?;
+        assert!(lines.iter().any(|l| l == "edit_basic: ok"), "{lines:?}");
+        Ok(())
+    }
+}

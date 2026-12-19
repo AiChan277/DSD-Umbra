@@ -1784,6 +1784,7 @@ impl UiShellState {
             }
             _ if id == "edit.deselect_all" => {
                 view.selected.clear();
+                view.edit_sel = None;
                 return Ok("Deselect All".to_owned());
             }
             // shortcut: toggles the patched destination tracks only; per-track header buttons
@@ -1963,6 +1964,28 @@ impl UiShellState {
                 })
             })
             .map_or(umbra_core::media::MASTER_BIN, |b| b.id)
+    }
+
+    /// Open a new unsaved project outside the project library (scripts, `EMAD 12.5`).
+    pub fn open_unsaved_project(&mut self, name: &str) {
+        self.project_title = name.to_owned();
+        self.current_project = Some((String::new(), umbra_core::project::Project::new(name)));
+        self.project_undo = umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT);
+        self.audio.epoch += 1;
+        self.autosave = Autosave::default();
+        self.panel_content.pool_selected.clear();
+    }
+
+    /// Undo history labels of the open project, oldest first.
+    #[must_use]
+    pub fn project_history(&self) -> Vec<String> {
+        self.project_undo.history().into_iter().map(str::to_owned).collect()
+    }
+
+    /// Text of the last command status line (a result label or an error).
+    #[must_use]
+    pub fn last_command_status(&self) -> Option<&str> {
+        self.last_command_status.as_ref().map(|(s, _)| s.as_str())
     }
 
     /// Apply one Project Manager gesture (also the scripting entry point, `EMAD 2.5`).

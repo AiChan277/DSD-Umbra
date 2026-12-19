@@ -24,6 +24,7 @@ pub mod panels;
 pub mod photo_page;
 pub mod preferences;
 pub mod project_manager;
+pub mod script;
 pub mod shell;
 pub mod theme;
 pub mod timeline_view;

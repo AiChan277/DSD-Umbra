@@ -58,7 +58,8 @@ CLI entry modes (`umbra-app`):
   `Scopes` off into a standalone OS viewport and re-docking it cleanly; `--offscreen` runs without
   showing the main OS window (for headless/CI automation), `--screenshot-dir <DIR>` captures each
   visited page to PNG, `--window-size WxH` sets window dimensions, `--workspace <ID>` selects a
-  workspace preset, and `--theme <ID>` selects a theme.
+  workspace preset, and `--theme <ID>` selects a theme. `--script <FILE>` then runs a Rhai script
+  through the command dispatcher (section 12.5) and fails the smoke test on any script error.
 
 ### 1.2 Page switcher
 
@@ -459,7 +460,9 @@ Implementation rules (`umbra-core::trim`, M3-05):
   "Option-Y (Timeline > Select Clips Forward > On All Tracks)" in [RM18 p.706]; the shortcut table on
   [RM18 p.694] lists Option-Y as "Select clips backward", so M3-PAR settles the direction against
   Resolve 20) and on the current track (Ctrl+Alt+Y). The Color page also binds Alt+Y (Add
-  Splitter/Combiner); bindings resolve by page context, section 12.4.
+  Splitter/Combiner); bindings resolve by page context, section 12.4. Deselect All
+  (`edit.deselect_all`) clears both the clip selection and the selected edit point, as a click on
+  empty timeline space does (PAR-EDT-9, M3-PAR confirms against Resolve 20).
 * Linked selection (`edit.link_toggle`, Ctrl+Shift+L), snapping (`edit.snapping_toggle`, N).
 * Compound clips (nested timelines), adjustment clips (grades and effects apply to all tracks below).
 * Markers: timeline and clip markers with colour, name, note, duration; marker index panel.
@@ -1277,6 +1280,14 @@ base theme named by `extends`).
   undo group.
 * Macros: record a sequence of commands with their arguments into a Rhai script; assign macros to
   shortcuts or toolbar buttons. Script console panel (`Panel::ScriptConsole`).
+* Smoke-test subset (M3 gate 5, ahead of M7-17): `--gui-smoke --script <FILE>` runs Rhai on a script
+  thread. Each call is one request that the GUI thread serves between frames, through the same
+  dispatcher as menus and shortcuts: `new_project(name)` (unsaved, outside the library),
+  `import_media(path)` (relative to the script file; `import` is a Rhai keyword), `source(name, in,
+  out)`, `playhead(frame)`, `select_edit(video_track, clip, "head"|"tail")`, `command(id)` (an error
+  unless the command executes), `clips()` (maps of track, name, start, duration, transitions),
+  `history()`, `check(cond, message)` and `print`. Sandbox: module loading disabled, at most
+  1 000 000 operations, 65 536 items per string, array or map, 64 call levels.
 
 ### 12.6 Hardware preferences, vendor matrix and device-loss recovery
 
