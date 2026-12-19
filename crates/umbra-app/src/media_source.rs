@@ -179,7 +179,8 @@ pub fn load_media_source_frame(
         .unwrap_or_default();
     let is_image_seq_pattern =
         item.kind == MediaKind::ImageSequence || item.path.contains('%') || item.path.contains('#');
-    let is_still_raster = item.kind == MediaKind::Image && matches!(ext.as_str(), "png" | "exr");
+    let is_still_raster =
+        item.kind == MediaKind::Image && matches!(ext.as_str(), "png" | "exr" | "cin");
 
     if is_image_seq_pattern {
         return load_sequence_frame(&resolved, item, src_frame);

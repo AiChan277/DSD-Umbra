@@ -12,9 +12,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use half::f16;
 use umbra_app::image_seq::{
-    ExrChromaticities, ExrCompression, ExrPixelFormat, ExrPixels, PngImage, PngPixels,
-    SequenceFrameImage, inspect_image_sequence, read_exr_rgba, read_image_frame, read_png,
-    write_exr_rgba, write_png,
+    ExrChromaticities, ExrCompression, ExrPixelFormat, ExrPixels, ImageSeqError, PngImage,
+    PngPixels, SequenceFrameImage, decode_cineon, inspect_image_sequence, read_cineon_header,
+    read_exr_rgba, read_image_frame, read_png, write_exr_rgba, write_png,
 };
 
 fn test_temp_dir(tag: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -242,5 +242,90 @@ fn sequence_detection_gap_reporting_and_frame_read() -> Result<(), Box<dyn Error
     assert!((px[0] - 1.009).abs() < 1e-6);
 
     let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// A Cineon frame of `codes` (RGB 10-bit, packing 5) with the generic header fields Umbra reads.
+fn synthetic_cineon(w: u32, h: u32, codes: &[[u16; 3]], big_endian: bool, packing: u8) -> Vec<u8> {
+    let put = |b: &mut Vec<u8>, o: usize, v: u32| {
+        let bytes = if big_endian { v.to_be_bytes() } else { v.to_le_bytes() };
+        b[o..o + 4].copy_from_slice(&bytes);
+    };
+    let mut b = vec![0u8; 1024];
+    put(&mut b, 0, 0x802A_5FD7);
+    put(&mut b, 4, 1024);
+    b[193] = 3;
+    for ch in 0..3 {
+        let o = 196 + ch * 28;
+        b[o + 1] = ch as u8 + 1;
+        b[o + 2] = 10;
+        put(&mut b, o + 4, w);
+        put(&mut b, o + 8, h);
+    }
+    b[681] = packing;
+    for c in codes {
+        let v = (u32::from(c[0]) << 22) | (u32::from(c[1]) << 12) | (u32::from(c[2]) << 2);
+        b.extend(if big_endian { v.to_be_bytes() } else { v.to_le_bytes() });
+    }
+    b
+}
+
+#[test]
+fn cineon_decodes_exact_code_values_in_both_byte_orders() -> Result<(), Box<dyn Error>> {
+    let codes = [
+        [0, 95, 685],
+        [1023, 512, 1],
+        [445, 0, 1023],
+        [7, 8, 9],
+        [100, 200, 300],
+        [1022, 1021, 1020],
+    ];
+    let want: Vec<u16> = codes.iter().flatten().map(|&c| (c << 6) | (c >> 4)).collect();
+    let dir = test_temp_dir("cineon")?;
+    for big in [true, false] {
+        let bytes = synthetic_cineon(3, 2, &codes, big, 5);
+        let img = decode_cineon(&bytes)?;
+        assert_eq!((img.width, img.height), (3, 2));
+        assert_eq!(img.pixels, PngPixels::Rgb16(want.clone()), "big endian {big}");
+        let path = dir.join(format!("frame_{}.cin", u8::from(big)));
+        fs::write(&path, &bytes)?;
+        assert_eq!(read_cineon_header(&path)?.width, 3);
+        let SequenceFrameImage::Png(p) = read_image_frame(&path)? else {
+            return Err("Cineon must decode to the 16-bit display-referred path".into());
+        };
+        assert_eq!(p, img);
+    }
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn cineon_rejects_unsupported_layouts() {
+    let tight = synthetic_cineon(1, 1, &[[1, 2, 3]], true, 0);
+    let err = decode_cineon(&tight).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(err.contains("packing 0 (Umbra reads 5)"), "{err}");
+    let mut short = synthetic_cineon(4, 4, &[[1, 2, 3]], true, 5);
+    short.truncate(1030);
+    assert!(matches!(decode_cineon(&short), Err(ImageSeqError::BufferLengthMismatch { .. })));
+    assert!(decode_cineon(b"not a cineon file").is_err());
+}
+
+/// The real sample sequence when `UMBRA_CINEON_SAMPLES` names its folder (unset on CI).
+#[test]
+fn cineon_sample_sequence_when_available() -> Result<(), Box<dyn Error>> {
+    let Some(dir) = std::env::var_os("UMBRA_CINEON_SAMPLES") else { return Ok(()) };
+    let mut frames: Vec<PathBuf> = fs::read_dir(PathBuf::from(dir))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("cin")))
+        .collect();
+    frames.sort();
+    let first = frames.first().ok_or("no .cin files")?;
+    let spec = inspect_image_sequence(first)?;
+    assert_eq!(spec.frames.len(), frames.len(), "one clip covering every frame");
+    let h = read_cineon_header(first)?;
+    let img = read_image_frame(first)?;
+    assert_eq!((img.width(), img.height()), (h.width as usize, h.height as usize));
+    eprintln!("[M3-19] {} frames, {}x{} 10-bit", frames.len(), h.width, h.height);
     Ok(())
 }

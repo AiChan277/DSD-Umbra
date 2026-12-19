@@ -47,7 +47,12 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-18` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-19` done).
+  - M3-19: Cineon (`.cin`) frames and sequences import and play through a native reader
+    (`image_seq::read_cineon`, Kodak Cineon 4.5): RGB 10-bit, packing 5, either byte order; other
+    layouts report the unsupported header field. Log code values take the 16-bit display-referred
+    path; PAR-CIN-1: "Cineon Film Log" input colour space with M4-01. Verified on a 542-frame
+    4096x1716 sequence written by Resolve (`UMBRA_CINEON_SAMPLES`).
   - M3-18: licence-gated camera formats (EMAD 3.6). `umbra_core::licence_gate` recognises
     Blackmagic RAW (`.braw`, QuickTime FourCC `brvo`/`brlt`/`brpx`), ARRIRAW and ARRICORE (MXF
     essence container labels of SMPTE RDD 54 / RDD 61) and, by extension only, REDCODE RAW, Nikon

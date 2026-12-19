@@ -1,4 +1,5 @@
-//! PNG 8/16-bit and OpenEXR half/float RGBA image sequence I/O (`EMAD §2.3`, `§6.3`, `M2-08`).
+//! PNG 8/16-bit and OpenEXR half/float RGBA image sequence I/O (`EMAD §2.3`, `§6.3`, `M2-08`),
+//! and the Cineon reader (`EMAD 7.3`, `M3-19`).
 //!
 //! Pure-Rust encoders/decoders using the `png` (`0.18`) and `exr` (`1.74`) crates so
 //! frame sequences work uniformly across platforms with atomic temp writes, full 16-bit PNG
@@ -639,6 +640,100 @@ pub fn read_png(path: &Path) -> Result<PngImage, ImageSeqError> {
     Ok(PngImage { width: info.width, height: info.height, pixels })
 }
 
+/// Header fields of a Cineon frame that Umbra reads (Kodak Cineon 4.5 draft [CIN45], EMAD 7.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CineonHeader {
+    pub width: u32,
+    pub height: u32,
+    /// Bits per sample (always 10: the only depth Umbra reads).
+    pub bit_depth: u8,
+    data_offset: usize,
+    line_padding: usize,
+    big_endian: bool,
+}
+
+/// Size of the Cineon generic header section, which holds every field [`CineonHeader`] reads.
+const CINEON_GENERIC: usize = 1024;
+
+/// Parse the generic header of a Cineon file; only RGB, 10-bit, packing 5, pixel interleave and
+/// orientation 0 are accepted, anything else is `UnsupportedFormat` naming the field.
+pub fn parse_cineon_header(b: &[u8]) -> Result<CineonHeader, ImageSeqError> {
+    let bad = |what: String| ImageSeqError::UnsupportedFormat(format!("Cineon: {what}"));
+    let Some(head) = b.get(..CINEON_GENERIC) else {
+        return Err(bad(format!("file shorter than the {CINEON_GENERIC}-byte header")));
+    };
+    let big_endian = match head[..4] {
+        [0x80, 0x2A, 0x5F, 0xD7] => true,
+        [0xD7, 0x5F, 0x2A, 0x80] => false,
+        _ => return Err(bad("missing magic number 802A5FD7".to_owned())),
+    };
+    let u32_at = |o: usize| {
+        let w = [head[o], head[o + 1], head[o + 2], head[o + 3]];
+        if big_endian { u32::from_be_bytes(w) } else { u32::from_le_bytes(w) }
+    };
+    let field = |name: &str, got: u32, want: u32| {
+        if got == want { Ok(()) } else { Err(bad(format!("{name} {got} (Umbra reads {want})"))) }
+    };
+    field("orientation", u32::from(head[192]), 0)?;
+    field("channel count", u32::from(head[193]), 3)?;
+    let (width, height) = (u32_at(200), u32_at(204));
+    for ch in 0..3 {
+        let o = 196 + ch * 28;
+        field("bits per pixel", u32::from(head[o + 2]), 10)?;
+        if (u32_at(o + 4), u32_at(o + 8)) != (width, height) {
+            return Err(bad("channels of different sizes".to_owned()));
+        }
+    }
+    field("interleave", u32::from(head[680]), 0)?;
+    field("packing", u32::from(head[681]), 5)?;
+    validate_dimensions(width as usize, height as usize)?;
+    Ok(CineonHeader {
+        width,
+        height,
+        bit_depth: 10,
+        data_offset: u32_at(4) as usize,
+        line_padding: u32_at(684) as usize,
+        big_endian,
+    })
+}
+
+/// Read the header of the Cineon file at `path` (import probe; FFmpeg has no Cineon decoder).
+pub fn read_cineon_header(path: &Path) -> Result<CineonHeader, ImageSeqError> {
+    use std::io::Read;
+    let mut head = vec![0u8; CINEON_GENERIC];
+    File::open(path)?.read_exact(&mut head)?;
+    parse_cineon_header(&head)
+}
+
+/// Decode a Cineon frame to 16-bit RGB code values (`v << 6 | v >> 4`): printing-density log data
+/// takes the same display-referred path as a 16-bit PNG (EMAD 7.3, PAR-CIN-1).
+pub fn decode_cineon(b: &[u8]) -> Result<PngImage, ImageSeqError> {
+    let h = parse_cineon_header(b)?;
+    let (w, rows) = (h.width as usize, h.height as usize);
+    let stride = w * 4 + h.line_padding;
+    let end = h.data_offset + stride * (rows - 1) + w * 4;
+    let data = b
+        .get(h.data_offset..end)
+        .ok_or(ImageSeqError::BufferLengthMismatch { expected: end, actual: b.len() })?;
+    let mut rgb = Vec::with_capacity(w * rows * 3);
+    for row in 0..rows {
+        for word in data[row * stride..row * stride + w * 4].as_chunks::<4>().0 {
+            let v =
+                if h.big_endian { u32::from_be_bytes(*word) } else { u32::from_le_bytes(*word) };
+            for shift in [22, 12, 2] {
+                let c = ((v >> shift) & 0x3FF) as u16;
+                rgb.push((c << 6) | (c >> 4));
+            }
+        }
+    }
+    Ok(PngImage { width: h.width, height: h.height, pixels: PngPixels::Rgb16(rgb) })
+}
+
+/// Read and decode the Cineon frame at `path`.
+pub fn read_cineon(path: &Path) -> Result<PngImage, ImageSeqError> {
+    decode_cineon(&fs::read(path)?)
+}
+
 /// Unified decoded frame across PNG and OpenEXR image sequences (`RGBA32F` view available).
 #[derive(Debug, Clone, PartialEq)]
 pub enum SequenceFrameImage {
@@ -691,13 +786,14 @@ pub fn inspect_image_sequence(path: &Path) -> Result<ImageSequenceSpec, ImageSeq
     })
 }
 
-/// Read an image frame by format extension (`.png` or `.exr`).
+/// Read an image frame by format extension (`.png`, `.exr` or `.cin`).
 pub fn read_image_frame(path: &Path) -> Result<SequenceFrameImage, ImageSeqError> {
     let ext =
         path.extension().and_then(|s| s.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     match ext.as_str() {
         "png" => Ok(SequenceFrameImage::Png(read_png(path)?)),
         "exr" => Ok(SequenceFrameImage::Exr(read_exr_rgba(path)?)),
+        "cin" => Ok(SequenceFrameImage::Png(read_cineon(path)?)),
         other => Err(ImageSeqError::UnsupportedFormat(format!(
             "image-sequence reader does not support `.{other}` yet"
         ))),

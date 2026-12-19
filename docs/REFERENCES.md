@@ -297,6 +297,7 @@ public document.
 | Colour | Adobe Cube LUT 1.0, ASC CDL | LUT files, colour decision lists | SPEC_COLOR 9, EMAD 9 |
 | Colour | Umbra Wide Gamut / Intermediate (own, published constants) | working space | ADR-0004, SPEC_COLOR 3 |
 | Time | SMPTE ST 12-1 | timecode including drop-frame | EMAD 2 |
+| Media | Kodak Cineon Image File Format 4.5 draft (1990); MANIFEST `CIN45` | Cineon header fields and packing | EMAD 7.3 |
 | Media | SMPTE RDD 54:2022 (ARRIRAW in MXF), RDD 61:2025 (ARRICORE in MXF); MANIFEST `RDD54`, `RDD61` | essence container labels for licence-gate detection | EMAD 3.6 |
 | Audio | ITU-R BS.1770-5, EBU R 128, EBU Tech 3341 / 3342 | loudness and true-peak metering | EMAD 5 |
 | Audio | ITU-R BS.775 | 5.1 and surround channel layouts | EMAD 5 |

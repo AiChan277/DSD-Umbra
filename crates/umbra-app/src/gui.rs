@@ -1654,6 +1654,17 @@ fn capture_offscreen_page_png(
 
 /// FFmpeg probe mapped to the pool's metadata (`app.import_media`, EMAD 3.1).
 fn probe_metadata(path: &Path) -> Result<umbra_core::project::MediaMetadata, String> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cin")) {
+        let h = umbra_app::image_seq::read_cineon_header(path).map_err(|e| e.to_string())?;
+        return Ok(umbra_core::project::MediaMetadata {
+            width: h.width,
+            height: h.height,
+            codec: "cineon".to_owned(),
+            pixel_format: "rgb10".to_owned(),
+            bit_depth: h.bit_depth,
+            ..umbra_core::project::MediaMetadata::default()
+        });
+    }
     let p = umbra_ffi::probe_media(&path.to_string_lossy()).map_err(|e| e.to_string())?;
     Ok(umbra_core::project::MediaMetadata {
         width: p.width,
@@ -1725,6 +1736,43 @@ fn photo_backend() -> PhotoBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Import the real Cineon sequence through the app's probe and render one frame on the CPU
+    /// reference (M3-19) when `UMBRA_CINEON_SAMPLES` names its folder; unset on CI.
+    #[test]
+    fn cineon_sample_imports_and_renders() -> Result<(), Box<dyn std::error::Error>> {
+        use umbra_core::project::MediaKind;
+        use umbra_core::time::{FrameRange, Rational};
+        use umbra_core::timeline::{Clip, ClipSource, Timeline};
+        let Some(dir) = std::env::var_os("UMBRA_CINEON_SAMPLES") else { return Ok(()) };
+        let mut p = Project::new("cineon");
+        let plan = umbra_core::media::plan_import(
+            &p.media_pool,
+            &[std::path::PathBuf::from(dir)],
+            umbra_core::media::MASTER_BIN,
+            &probe_metadata,
+        );
+        assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
+        let [item] = plan.items.as_slice() else { return Err("expected one clip".into()) };
+        assert_eq!(item.kind, MediaKind::ImageSequence);
+        assert_eq!((item.metadata.width, item.metadata.height), (4096, 1716));
+        let id = item.id;
+        p.media_pool.items = plan.items;
+        p.settings.timeline_width = 1024;
+        p.settings.timeline_height = 429;
+        let mut tl = Timeline::new("Main", Rational::FPS_24);
+        tl.video_tracks[0].insert_clip(Clip::new(
+            "c",
+            ClipSource::Media(id),
+            FrameRange::new(0, 4),
+        ))?;
+        p.active_timeline = Some(tl.id);
+        p.timelines.push(tl);
+        let img = crate::render_ref::render_frame(&p, 2, None)?;
+        let lit = img.pixels().filter(|q| q.0[..3].iter().any(|&c| c > 8)).count();
+        assert!(lit > img.pixels().len() / 2, "rendered frame is mostly black ({lit} lit)");
+        Ok(())
+    }
 
     #[test]
     fn idle_p95_targets_match_adapter_classes() {

@@ -914,6 +914,17 @@ display-referred passthrough):
   `MediaKind::ImageSequence` (`%0Nd`, `####`), and still PNG/EXR frames with `clip.source_in`,
   constant `Speed`, and `clip.opacity`, converting decoded planes/pixels into working space before
   compositing and falling back to `Unsupported` only when FFmpeg is disabled (`UMBRA_WITH_FFMPEG=OFF`).
+* **Cineon (`.cin`, M3-19)**: native reader `umbra_app::image_seq::read_cineon` after the Kodak
+  Cineon 4.5 draft [CIN45]: magic `802A5FD7` (either byte order), image data offset (field 1.2),
+  orientation (1.12), channels (1.13), bits per pixel, pixels per line and lines (1.14), interleave
+  (1.28) and packing (1.29). Supported: orientation 0, pixel interleave, 10-bit samples with packing
+  5 (three samples per 32-bit word, left justified), 3 channels (RGB); anything else returns
+  `UnsupportedFormat` naming the field. Samples are 10-bit printing-density code values, widened to
+  16 bits (`v << 6 | v >> 4`) and decoded through the same display-referred path as a 16-bit PNG,
+  so an unmanaged project shows the log image as Resolve does without a LUT. Import reads the
+  header natively (FFmpeg has no Cineon decoder). PAR-CIN-1: the "Cineon Film Log" input colour
+  space arrives with the OCIO input spaces of M4-01; until then the clip input colour space
+  override applies.
 
 ### 7.4 Audio (M2-05)
 
@@ -979,7 +990,7 @@ GPU Support Matrix, AMD AMF/VCN documentation, Intel media capability tables).
 | ProRes 422 Proxy to 4444 XQ | GPU compute (IDCT on GPU, entropy on T4); FFmpeg Vulkan compute decoder skipped under FFmpeg 9.1 due to upstream teardown deadlock on Windows Vulkan drivers | GPU compute (DCT and quantisation on GPU, entropy on T4) | FFmpeg `prores`, `prores_ks` |
 | DNxHR LB to 444, DNxHD | GPU compute (same split) | GPU compute (same split) | FFmpeg `dnxhd` |
 | JPEG 2000 (DCP/IMF, M8-21) | CPU (OpenJPEG) with GPU colour conversion | CPU (OpenJPEG) with GPU DWT as an optimisation task | same |
-| PNG, EXR, DPX, TIFF | CPU decode/encode, GPU colour | same | same |
+| PNG, EXR, DPX, TIFF, Cineon (decode) | CPU decode/encode, GPU colour | same | same |
 | AAC, PCM, FLAC, Opus | CPU (no GPU benefit for audio) | CPU | same |
 
 Gates:

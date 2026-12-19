@@ -47,6 +47,15 @@ sha256 = "26cbc24b775e4b91a939e4626d826505950c21c4697bc83994514bee1348f2ee"
 used_by = ["SPEC_EDIT_MEDIA_AUDIO_DELIVER 1.2, 3.5"]
 
 [[doc]]
+id = "CIN45"
+title = "Kodak Cineon Image File Format 4.5 (draft, 1990)"
+publisher = "Eastman Kodak"
+url = "https://125px.com/docs/unsorted/kodak/cineonfileformat4.5.pdf"
+file = "cineonfileformat4.5.pdf"
+sha256 = "6a03a4d6860f8d143421e7043d3604eb52e21e840b110da91965beb5bec16521"
+used_by = ["SPEC_EDIT_MEDIA_AUDIO_DELIVER 7.3 (Cineon reader)"]
+
+[[doc]]
 id = "RDD54"
 title = "SMPTE RDD 54:2022 Mapping ARRIRAW Bitstreams into the MXF Generic Container"
 publisher = "SMPTE"

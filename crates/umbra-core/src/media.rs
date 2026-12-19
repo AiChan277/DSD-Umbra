@@ -23,7 +23,7 @@ pub fn media_kind_for_path(path: &Path) -> Option<MediaKind> {
         "mov" | "mp4" | "m4v" | "mkv" | "mxf" | "avi" | "webm" => MediaKind::Video,
         // Licence-gated camera formats are listed so the pool can say why they do not play.
         "braw" | "r3d" | "nev" | "crm" => MediaKind::Video,
-        "png" | "exr" | "dpx" | "tif" | "tiff" | "jpg" | "jpeg" | "ari" => MediaKind::Image,
+        "png" | "exr" | "dpx" | "tif" | "tiff" | "jpg" | "jpeg" | "cin" | "ari" => MediaKind::Image,
         "wav" | "aif" | "aiff" | "flac" | "mp3" | "m4a" => MediaKind::Audio,
         "glb" | "gltf" | "fbx" | "vrm" => MediaKind::Model3d,
         "svg" => MediaKind::Vector,
