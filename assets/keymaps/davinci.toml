@@ -45,14 +45,15 @@ name = "davinci"
 "edit.place_on_top" = ["F12"]
 "edit.append" = ["Shift+F12"]
 "edit.blade" = ["Ctrl+\\"]
-"edit.ripple_delete" = ["Shift+Backspace", "Shift+Delete"]
-"edit.delete" = ["Backspace", "Delete"]
+# RM21 p.889: Delete lifts, Forward Delete (Delete on Windows) ripple-deletes.
+"edit.ripple_delete" = ["Delete", "Shift+Backspace", "Shift+Delete"]
+"edit.delete" = ["Backspace"]
 "edit.select_mode" = ["A"]
 "edit.trim_mode" = ["T"]
 "edit.blade_mode" = ["B"]
-"edit.roll" = ["U"]                      # PAR: Resolve toggles trim side with U
-"edit.ripple_trim_start" = ["Shift+["]   # PAR
-"edit.ripple_trim_end" = ["Shift+]"]     # PAR
+"edit.roll" = ["U"]                      # RM21 p.902: outgoing, incoming, whole edit
+"edit.ripple_trim_start" = ["Shift+["]   # RM21 p.945 Trim Start
+"edit.ripple_trim_end" = ["Shift+]"]     # RM21 p.945 Trim End
 "edit.link_toggle" = ["Ctrl+Shift+L"]
 "edit.snapping_toggle" = ["N"]
 "edit.add_transition" = ["Ctrl+T"]
@@ -109,11 +110,37 @@ name = "davinci"
 "mark.clear_in" = ["Alt+I"]
 "mark.clear_out" = ["Alt+O"]
 
-# M3-03 timeline zoom (EMAD 4.8, PAR with M3-PAR)
+# M3-03 timeline zoom (EMAD 4.8; RM21 p.852, checked with M3-PAR)
 "timeline.zoom_in" = ["Ctrl+="]
 "timeline.zoom_out" = ["Ctrl+-"]
 "timeline.zoom_fit" = ["Shift+Z"]
 
-# M3-06 lift and extract of the marked range (EMAD 4.4, PAR with M3-PAR)
+# M3-06 lift and extract of the marked range (EMAD 4.4). PAR-EDT-10: the Resolve 21.1 manual
+# documents no default key for these; ; and ' follow the Avid convention.
 "edit.lift" = [";"]
 "edit.extract" = ["'"]
+
+# M3-PAR: Select Clips Forward [RM21 p.900] and Dynamic Trim
+"edit.select_clips_forward" = ["Alt+Y"]
+"edit.select_clips_forward_track" = ["Y"]
+"edit.dynamic_trim" = ["W"]
+
+# M3-PAR: Photo page [RM21 p.580]
+"photo.rating_0" = ["0"]
+"photo.rating_1" = ["1"]
+"photo.rating_2" = ["2"]
+"photo.rating_3" = ["3"]
+"photo.rating_4" = ["4"]
+"photo.rating_5" = ["5"]
+"photo.good" = ["S"]
+"photo.reject" = ["X"]
+"photo.rotate_left" = ["Ctrl+["]
+"photo.rotate_right" = ["Ctrl+]"]
+"photo.flip_h" = ["Shift+["]
+"photo.flip_v" = ["Shift+]"]
+"photo.reset" = ["Ctrl+R"]
+"photo.remove_effects" = ["Shift+R"]
+"photo.reset_all" = ["Ctrl+Shift+R"]
+"photo.next" = ["Up", "Left"]
+"photo.prev" = ["Down", "Right"]
+"photo.effects_search" = ["Shift+Space"]

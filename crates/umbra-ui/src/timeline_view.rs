@@ -84,6 +84,8 @@ pub struct TimelineView {
     pub retime_controls: bool,
     /// CPU time of the last draw in milliseconds (`--bench-timeline`).
     pub last_draw_ms: f64,
+    /// Zoom and scroll before Zoom to Fit, restored by the next Shift+Z.
+    pub pre_fit: Option<(f32, f64)>,
 }
 
 impl Default for TimelineView {
@@ -106,6 +108,7 @@ impl Default for TimelineView {
             clipboard: Vec::new(),
             retime_controls: false,
             last_draw_ms: 0.0,
+            pre_fit: None,
         }
     }
 }
@@ -114,17 +117,32 @@ impl TimelineView {
     /// Lane width the last draw used, for Zoom to Fit.
     const FIT_WIDTH_PX: f32 = 1400.0;
 
-    /// `timeline.zoom_in` / `zoom_out` (x1.25 per step) and `zoom_fit` (whole timeline).
-    pub fn zoom(&mut self, id: &str, duration: i64) {
-        self.px_per_frame = match id {
-            "timeline.zoom_in" => self.px_per_frame * 1.25,
-            "timeline.zoom_out" => self.px_per_frame / 1.25,
+    /// `timeline.zoom_in` / `zoom_out` (x1.25 per step) keep the playhead where it is on screen;
+    /// `zoom_fit` frames the whole timeline and a second press restores the previous zoom
+    /// [RM21 p.852].
+    pub fn zoom(&mut self, id: &str, duration: i64, playhead: i64) {
+        let old = self.px_per_frame;
+        let new = match id {
+            "timeline.zoom_in" => old * 1.25,
+            "timeline.zoom_out" => old / 1.25,
             _ => {
-                self.scroll = 0.0;
-                Self::FIT_WIDTH_PX / duration.max(1) as f32
+                if let Some((px, scroll)) = self.pre_fit.take() {
+                    self.px_per_frame = px;
+                    self.scroll = scroll;
+                } else {
+                    self.pre_fit = Some((old, self.scroll));
+                    self.scroll = 0.0;
+                    self.px_per_frame = (Self::FIT_WIDTH_PX / duration.max(1) as f32)
+                        .clamp(MIN_PX_PER_FRAME, MAX_PX_PER_FRAME);
+                }
+                return;
             }
         }
         .clamp(MIN_PX_PER_FRAME, MAX_PX_PER_FRAME);
+        let at = playhead as f64;
+        self.scroll = (at - (at - self.scroll) * f64::from(old / new)).max(0.0);
+        self.px_per_frame = new;
+        self.pre_fit = None;
     }
 }
 
@@ -516,6 +534,23 @@ pub fn bench_timeline(n: usize) -> Timeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RM21 p.852: zoom keys keep the playhead in place; Shift+Z toggles fit and back.
+    #[test]
+    fn zoom_keeps_playhead_and_fit_toggles() {
+        let mut v = TimelineView { px_per_frame: 4.0, scroll: 100.0, ..TimelineView::default() };
+        let x = |v: &TimelineView| (500.0 - v.scroll) * f64::from(v.px_per_frame);
+        let before = x(&v);
+        v.zoom("timeline.zoom_in", 10_000, 500);
+        assert!((x(&v) - before).abs() < 1e-3, "playhead stays on screen position");
+        v.zoom("timeline.zoom_out", 10_000, 500);
+        assert!((x(&v) - before).abs() < 1e-3);
+        let (px, scroll) = (v.px_per_frame, v.scroll);
+        v.zoom("timeline.zoom_fit", 10_000, 500);
+        assert!(v.scroll.abs() < 1e-9 && (v.px_per_frame - px).abs() > 1e-6);
+        v.zoom("timeline.zoom_fit", 10_000, 500);
+        assert!((v.px_per_frame - px).abs() < 1e-6 && (v.scroll - scroll).abs() < 1e-9);
+    }
 
     #[test]
     fn visible_clips_is_a_binary_search_window() {

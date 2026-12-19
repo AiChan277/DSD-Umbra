@@ -81,7 +81,9 @@ accent colour (`accent` token, `docs/UI_TOKENS.md`). Pages and default shortcuts
 
 All Resolve 21 pages are reproduced and Stage is an additional Umbra page placed after Composite
 (ADR-0009). Stage never takes a shortcut that a Resolve page uses; in the Umbra keymap preset it may
-have one. The page shortcuts are PAR (M3-PAR).
+have one. Page shortcuts checked with M3-PAR against [RM21 p.21] and [ED20]: Shift+1 Project
+Manager, Shift+2 to Shift+8 the pages above, Shift+9 Project Settings; Resolve 21 gives the Photo
+page no shortcut.
 Umbra extension: the switcher can be hidden (`View > Show Page Navigation`), and pages can be
 reordered or hidden per workspace preset; shortcuts follow the command, not the position.
 
@@ -248,7 +250,7 @@ autocomplete. Metadata presets are TOML. Changes are commands (undoable).
 
 ### 3.4 Source viewer
 
-JKL shuttle (J reverse, K stop, L forward; repeated presses double the speed up to 32x; K+J / K+L
+JKL shuttle (J reverse, K stop, L forward; repeated presses double the speed up to 64x [ED20 p.53]; K+J / K+L
 step one frame; K held + L slow forward at 1/4 speed), I/O marks, markers (M), audio waveform overlay
 for audio-only clips, source timecode display. Dual viewer mode on the Edit page (source + timeline).
 
@@ -295,9 +297,14 @@ Photo page shortcuts ([NF21 p.35], Command on macOS is Ctrl on Windows; implemen
 | Remove all photo effects | Shift+R | Inspector focused |
 | Reset and remove all | Ctrl+Shift+R | Inspector focused |
 | Effects search | Shift+Space | |
+| Select next / previous photo | Up or Left / Down or Right | [RM21 p.580] |
 | Image capture | C | capture panel active (tethering is not in scope) |
 
-Settings live in `MediaPool::photos` (`PhotoSettings`: rating, flag, keywords, rotate, flips, crop
+The shortcuts are commands `photo.*` (Remove all photo effects and Effects search wait for M6-09;
+until then Reset and Remove All resets like Reset photo). Good and Rejected exclude each other.
+PAR-PHO-3: the manual gives no menu for these commands; Umbra lists them under Clip > Photo.
+
+Settings live in `MediaPool::photos` (`PhotoSettings`: rating, good and rejected tags, keywords, rotate, flips, crop
 and a `Primaries` grade), saved in `.umbra` and omitted while empty. Every change is one undoable
 pool edit; a slider drag is one step (gesture group, M3-11).
 
@@ -410,7 +417,7 @@ Trim mode depending on where the clip is grabbed.
 | Operation | Pointer | Effect |
 |---|---|---|
 | Ripple trim | Trim tool on an edit side | changes one clip's duration and moves everything after it on the auto-selected tracks |
-| Roll | Trim tool on the edit point centre (or `edit.roll`, U toggles the side PAR) | moves the edit point; total duration unchanged |
+| Roll | Trim tool on the edit point centre (or `edit.roll`, U cycles the side, RM21 p.902) | moves the edit point; total duration unchanged |
 | Slip | Trim tool in the clip's lower half | changes source in/out, timeline position unchanged |
 | Slide | Trim tool on the clip's name bar | moves the clip, adjusting neighbours' durations |
 | Dynamic trim | JKL while an edit is selected in dynamic mode | trims by playback |
@@ -432,8 +439,9 @@ Implementation rules (`umbra-core::trim`, M3-05):
 * Ripple head keeps the clip start and moves its first frame; everything after the clip's end on
   the auto-selected, unlocked tracks moves by the duration change.
 * `,` / `.` nudge the selected edit by one frame (roll when the edit is a roll, else ripple), or the
-  selected clips (move, or slip / slide after `edit.slip` / `edit.slide`). U toggles roll on the
-  selected edit (or the cut nearest the playhead). Extend Edit (E) moves the selected edit to the
+  selected clips (move, or slip / slide after `edit.slip` / `edit.slide`). U cycles the selected
+  edit (or the cut nearest the playhead) from the outgoing half to the incoming half to the whole
+  edit (roll) and back [RM21 p.902]; an edge with no adjacent clip stays put. Extend Edit (E) moves the selected edit to the
   playhead. Shift+[ / Shift+] ripple-trim the clip under the playhead on the patched track so it
   starts / ends at the playhead.
 * Dynamic trim (W): while it is on and an edit is selected, the distance played between a JKL start
@@ -445,8 +453,11 @@ Implementation rules (`umbra-core::trim`, M3-05):
 
 * Blade at playhead (`edit.blade`, Ctrl+\\, matches Resolve Split Clip "Command-Backslash"
   [RM18 p.558]); Blade tool (B) cuts at the click.
-* Delete (lift, leaves a gap) and Ripple Delete (Shift+Backspace / Shift+Delete).
-* Lift / Extract of a marked range (; and ' PAR).
+* Delete (Backspace; lift, leaves a gap) and Ripple Delete (Delete, the Windows key of Resolve's
+  Forward Delete, plus Shift+Backspace / Shift+Delete) [RM21 p.889].
+* Lift / Extract of a marked range (; and '). PAR-EDT-10: the Resolve 21.1 manual documents no
+  default key for Lift or Extract; Umbra keeps ; and ' (the Avid convention) until a Resolve
+  keyboard customization export shows otherwise.
 * Implementation rules (`umbra-core::edit`, M3-06): Blade cuts the selected clips under the
   playhead, or every auto-selected unlocked track when nothing is selected. Delete and Ripple
   Delete act on the selection (with linked clips when linked selection is on) and fall back to Lift
@@ -456,13 +467,14 @@ Implementation rules (`umbra-core::trim`, M3-05):
   the original tracks (created if missing) with new clip ids. Clip Enable (D) toggles the selected
   clips. Clips created by any edit (split parts, pasted clips) get new link groups, so the right
   half of a cut linked clip links to the right half of its partner.
-* Selection: click, Shift-range, Ctrl-toggle, Select Clips Forward on all tracks (Alt+Y, described as
-  "Option-Y (Timeline > Select Clips Forward > On All Tracks)" in [RM18 p.706]; the shortcut table on
-  [RM18 p.694] lists Option-Y as "Select clips backward", so M3-PAR settles the direction against
-  Resolve 20) and on the current track (Ctrl+Alt+Y). The Color page also binds Alt+Y (Add
+* Selection: click, Shift-range, Ctrl-toggle, Select Clips Forward on all tracks (Alt+Y) and on the
+  patched track (Y; the patched audio track when no video track is patched): the clip under the
+  playhead and every clip to its right [RM21 p.889, p.900]. RM21 settles the RM18 p.694 conflict:
+  forward is Option-Y, backward is Command-Option-Y (backward is not implemented). The Color page also binds Alt+Y (Add
   Splitter/Combiner); bindings resolve by page context, section 12.4. Deselect All
   (`edit.deselect_all`) clears both the clip selection and the selected edit point, as a click on
-  empty timeline space does (PAR-EDT-9, M3-PAR confirms against Resolve 20).
+  empty timeline space does; Shift+Command-A deselects all edit points [RM21 p.902] (PAR-EDT-9
+  closed by M3-PAR).
 * Linked selection (`edit.link_toggle`, Ctrl+Shift+L), snapping (`edit.snapping_toggle`, N).
 * Compound clips (nested timelines), adjustment clips (grades and effects apply to all tracks below).
 * Markers: timeline and clip markers with colour, name, note, duration; marker index panel.
@@ -622,7 +634,8 @@ Inspector. Each effect instance stores its parameter values or curves.
 ### 4.8 Timeline view
 
 Track headers (name, lock, enable, auto-select, mute/solo, height), timecode ruler with zoom (Ctrl+=
-/ Ctrl+- PAR; Shift+Z fit PAR), clip appearance (thumbnails: none, filmstrip, head and tail; audio
+/ Ctrl+- keep the playhead in place on screen; Shift+Z fits the timeline and a second press returns
+to the previous zoom [RM21 p.852]), clip appearance (thumbnails: none, filmstrip, head and tail; audio
 waveforms), playhead in the `playhead` colour token, In/Out range overlay, snapping indicators,
 linked clip indicators, retime and composite badges.
 

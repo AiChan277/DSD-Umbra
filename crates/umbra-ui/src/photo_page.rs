@@ -191,7 +191,11 @@ pub fn draw_album(ui: &Ui, theme: &Theme, state: &mut PhotoState, pool: &MediaPo
         }
         let p = pool.photo(m.id);
         let stars = "*".repeat(usize::from(p.rating.min(5)));
-        let flag = if p.flagged { " F" } else { "" };
+        let flag = match (p.flagged, p.rejected) {
+            (true, _) => " F",
+            (_, true) => " X",
+            _ => "",
+        };
         let label = format!("{}\n{stars}{flag}##still{i}", m.name);
         let selected = state.selected == Some(m.id);
         let _c = selected.then(|| {

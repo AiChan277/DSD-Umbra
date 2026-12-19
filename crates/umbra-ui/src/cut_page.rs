@@ -163,7 +163,7 @@ pub fn draw_cut_timeline(
     let mut events = TimelineEvents::default();
     let playhead = state.record.position;
     let ov = &mut state.cut.overview;
-    ov.zoom("timeline.zoom_fit", tl.duration().max(1));
+    ov.scroll = 0.0;
     ov.px_per_frame = (avail[0] - 120.0 * metrics.dpi_scale).max(1.0) / tl.duration().max(1) as f32;
     ov.playhead = playhead;
     ui.child_window("##cut_overview").size([0.0, upper_h]).build(|| {

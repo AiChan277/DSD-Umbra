@@ -140,7 +140,11 @@ pub const MENU_BAR: &[MenuDef] = &[
         title: "Timeline",
         entries: &[
             C("edit.blade"),
-            C("edit.select_clips_forward"),
+            // Timeline > Select Clips Forward > On This Track / On All Tracks [RM21 p.900].
+            Sub(
+                "Select Clips Forward",
+                &[C("edit.select_clips_forward_track"), C("edit.select_clips_forward")],
+            ),
             C("edit.add_transition"),
             C("edit.add_title"),
             C("edit.add_solid"),
@@ -163,6 +167,35 @@ pub const MENU_BAR: &[MenuDef] = &[
             C("clip.change_speed"),
             S,
             C("clip.color"),
+            S,
+            // Photo page shortcuts [RM21 p.580]; their menu location in Resolve is PAR-PHO-3.
+            Sub(
+                "Photo",
+                &[
+                    C("photo.rating_0"),
+                    C("photo.rating_1"),
+                    C("photo.rating_2"),
+                    C("photo.rating_3"),
+                    C("photo.rating_4"),
+                    C("photo.rating_5"),
+                    S,
+                    C("photo.good"),
+                    C("photo.reject"),
+                    S,
+                    C("photo.rotate_left"),
+                    C("photo.rotate_right"),
+                    C("photo.flip_h"),
+                    C("photo.flip_v"),
+                    S,
+                    C("photo.reset"),
+                    C("photo.remove_effects"),
+                    C("photo.reset_all"),
+                    S,
+                    C("photo.next"),
+                    C("photo.prev"),
+                    C("photo.effects_search"),
+                ],
+            ),
         ],
     },
     MenuDef {

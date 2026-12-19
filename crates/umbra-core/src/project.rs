@@ -387,7 +387,11 @@ pub struct PhotoSettings {
     pub media: MediaId,
     /// Star rating 0..=5.
     pub rating: u8,
+    /// Good take (S on the Photo page); exclusive with `rejected`.
     pub flagged: bool,
+    /// Rejected take (X on the Photo page, RM21 p.580).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rejected: bool,
     pub keywords: Vec<String>,
     /// Source transform: quarter turns clockwise (0..=3), then mirror.
     pub rotate: u8,
@@ -406,6 +410,7 @@ impl Default for PhotoSettings {
             media: MediaId::from_u128(0),
             rating: 0,
             flagged: false,
+            rejected: false,
             keywords: Vec::new(),
             rotate: 0,
             flip_h: false,

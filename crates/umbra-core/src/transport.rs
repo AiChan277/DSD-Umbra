@@ -13,7 +13,7 @@ pub enum ShuttleKey {
 }
 
 /// Fastest shuttle speed (EMAD 3.4).
-pub const MAX_SHUTTLE: f64 = 32.0;
+pub const MAX_SHUTTLE: f64 = 64.0;
 /// Speed while K is held and J or L is held (EMAD 3.4).
 pub const SLOW_SPEED: f64 = 0.25;
 /// How long J or L must stay down with K held before slow play starts (a tap only steps).
@@ -67,7 +67,7 @@ impl Transport {
         }
     }
 
-    /// Repeated presses in the playing direction double the speed up to 32x; the other direction
+    /// Repeated presses in the playing direction double the speed up to 64x [ED20 p.53]; the other direction
     /// starts at 1x.
     fn shuttle(&mut self, dir: f64) {
         self.frac = 0.0;
@@ -197,27 +197,27 @@ mod tests {
     }
 
     #[test]
-    fn l_presses_double_forward_up_to_32x() {
+    fn l_presses_double_forward_up_to_64x() {
         let mut t = t();
         let mut speeds = Vec::new();
-        for _ in 0..7 {
+        for _ in 0..8 {
             t.press(L);
             t.release(L);
             speeds.push(t.speed);
         }
-        assert_eq!(speeds, [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 32.0]);
+        assert_eq!(speeds, [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 64.0]);
     }
 
     #[test]
-    fn j_presses_double_reverse_up_to_32x() {
+    fn j_presses_double_reverse_up_to_64x() {
         let mut t = t();
         let mut speeds = Vec::new();
-        for _ in 0..7 {
+        for _ in 0..8 {
             t.press(J);
             t.release(J);
             speeds.push(t.speed);
         }
-        assert_eq!(speeds, [-1.0, -2.0, -4.0, -8.0, -16.0, -32.0, -32.0]);
+        assert_eq!(speeds, [-1.0, -2.0, -4.0, -8.0, -16.0, -32.0, -64.0, -64.0]);
     }
 
     #[test]

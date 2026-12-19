@@ -429,6 +429,42 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         "Workspace",
         until("M7-17", "Lua/Rhai script console wired in M7-17"),
     ),
+    // M3-PAR: Select Clips Forward on this track [RM21 p.900] and the Photo page shortcuts
+    // [RM21 p.580].
+    spec(
+        "edit.select_clips_forward_track",
+        "Select clips forward on this track",
+        "Timeline",
+        ACTIVE,
+    ),
+    spec("photo.rating_0", "Clear rating", "Photo", ACTIVE),
+    spec("photo.rating_1", "Rate 1 star", "Photo", ACTIVE),
+    spec("photo.rating_2", "Rate 2 stars", "Photo", ACTIVE),
+    spec("photo.rating_3", "Rate 3 stars", "Photo", ACTIVE),
+    spec("photo.rating_4", "Rate 4 stars", "Photo", ACTIVE),
+    spec("photo.rating_5", "Rate 5 stars", "Photo", ACTIVE),
+    spec("photo.good", "Tag good take", "Photo", ACTIVE),
+    spec("photo.reject", "Tag rejected take", "Photo", ACTIVE),
+    spec("photo.rotate_left", "Rotate left", "Photo", ACTIVE),
+    spec("photo.rotate_right", "Rotate right", "Photo", ACTIVE),
+    spec("photo.flip_h", "Flip horizontal", "Photo", ACTIVE),
+    spec("photo.flip_v", "Flip vertical", "Photo", ACTIVE),
+    spec("photo.reset", "Reset photo", "Photo", ACTIVE),
+    spec(
+        "photo.remove_effects",
+        "Remove all photo effects",
+        "Photo",
+        until("M6-09", "Photo page effects arrive in M6-09"),
+    ),
+    spec("photo.reset_all", "Remove and reset all", "Photo", ACTIVE),
+    spec("photo.next", "Select next photo", "Photo", ACTIVE),
+    spec("photo.prev", "Select previous photo", "Photo", ACTIVE),
+    spec(
+        "photo.effects_search",
+        "Effects search",
+        "Photo",
+        until("M6-09", "Photo page effects arrive in M6-09"),
+    ),
 ];
 
 /// Legacy `(id, title)` command slice retained for compatibility (`EMAD 12.4`).
@@ -580,6 +616,25 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("help.memory", "Memory"),
     ("help.about", "About DSD Umbra"),
     ("script.console", "Toggle script console"),
+    ("edit.select_clips_forward_track", "Select clips forward on this track"),
+    ("photo.rating_0", "Clear rating"),
+    ("photo.rating_1", "Rate 1 star"),
+    ("photo.rating_2", "Rate 2 stars"),
+    ("photo.rating_3", "Rate 3 stars"),
+    ("photo.rating_4", "Rate 4 stars"),
+    ("photo.rating_5", "Rate 5 stars"),
+    ("photo.good", "Tag good take"),
+    ("photo.reject", "Tag rejected take"),
+    ("photo.rotate_left", "Rotate left"),
+    ("photo.rotate_right", "Rotate right"),
+    ("photo.flip_h", "Flip horizontal"),
+    ("photo.flip_v", "Flip vertical"),
+    ("photo.reset", "Reset photo"),
+    ("photo.remove_effects", "Remove all photo effects"),
+    ("photo.reset_all", "Remove and reset all"),
+    ("photo.next", "Select next photo"),
+    ("photo.prev", "Select previous photo"),
+    ("photo.effects_search", "Effects search"),
 ];
 
 /// Look up the static spec for `id`.

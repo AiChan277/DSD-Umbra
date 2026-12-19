@@ -47,7 +47,13 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-19` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-19` and `M3-PAR` done; the
+  Verification Gate is next).
+  - M3-PAR: shortcuts and playback checked against RM21 and ED20; checklist in
+    `docs/phases/M3-report.md` section 7. Fixed: Photo page keys (`photo.*`, rejected tag), U cycle,
+    Y / Alt+Y Select Clips Forward, Delete ripple-deletes, W dynamic trim, zoom around the playhead
+    with Shift+Z toggle, 64x shuttle. Open: PAR-EDT-10 (Lift/Extract keys), PAR-PHO-3 (Photo menu),
+    PAR-EDT-2 and the M3-09 mode comparison need a running Resolve.
   - M3 gate 5 tooling: `--gui-smoke --script <FILE>` runs the Rhai smoke-test subset of EMAD 12.5
     (`umbra_ui::script`); `tests/ui/edit_basic.rhai` covers import, insert, ripple trim, blade,
     transition and undo on two committed golden PNGs. Stills probe natively when FFmpeg is absent.
@@ -72,7 +78,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     CPU exact, GPU within 1; metadata round-trips through `.umbra`; Photo layout within 5 % of
     Resolve. PAR-PHO-1: Photo grades in Gamma 2.4 code values; PAR-PHO-2: no camera raw controls.
     The histogram and Quick Export grade on the CPU (slow for stills above about 24 MP). Effects
-    tab renders from M6-09. No Photo page shortcut until M3-PAR.
+    tab renders from M6-09. Resolve 21 has no Photo page shortcut.
   - M3-16: Cut page (Shift+3) with dual timeline, Smart Insert, Append, Ripple Overwrite, Close
     Up, Place On Top and Source Overwrite (core `edit::EditKind`), insert mode menu, Source Tape,
     Sync Bin angle grid and multiview, Transitions / Titles / Generators library (EMAD 4.9). The
@@ -115,7 +121,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     played while shuttling or scrubbing.
   - M3-09: all 29 composite modes on GPU and in the CPU twin (`umbra-app::blend`) with the excess
     pass-through rule; VG-EDT-002 passes (29 x 1 000 random pairs, 1e-5). Resolve comparison of
-    the modes on 0..1 inputs is part of M3-PAR.
+    the modes on 0..1 inputs needs a running Resolve (open after M3-PAR).
   - M3-08: transitions (Cross Dissolve, Dip to Colour, Wipe, Push, Slide, Iris) on CPU and GPU,
     Ctrl+T standard transition with handle check, timeline band; golden `transitions` (18 frames,
     progress 0, 0.5, 1 of each, GPU vs CPU max 1); equal-power audio crossfade gains (-3 dB at
@@ -171,7 +177,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     M7-11) and three active (`view.safe_area`, `help.memory`, `help.about`); DaVinci keymap gains the
     Resolve defaults for cut/copy/paste, paste attributes, select/deselect all, Fit to Fill, Ripple
     Overwrite, nudge, extend edit, clip enable, change speed, cinema viewer, loop, marker navigation
-    and clear In/Out (PAR-checked with M3-PAR).
+    and clear In/Out (checked with M3-PAR).
   - M3-00b: Preferences (EMAD 2.6) in `<data>/preferences.toml` (`umbra-ui::preferences`): System
     (Memory and GPU with the live adapter list, Media Storage, Decode Options, Audio I/O) and User
     (UI Settings, Project Save and Load, Playback, Keyboard) categories; Project Settings dialog
@@ -272,4 +278,4 @@ ADR or PAR task that resolves it.
 |---|---|---|---|
 | R-15 | Milestones close without AMD verification (M2 onward) | No AMD test unit, no budget for one | ADR-0010 (2026-12-18): "not certified for AMD hardware, no test unit"; AMD rows run when a unit exists |
 | EMAD 1.2, UI_TOKENS UI-P1 | The GUI shell has eight pages (Cut since M3-16, Photo since M3-17); the Composite page is missing, Stage still sits in the Shift+5 slot and `--gui-smoke` walks eight pages | ADR-0009 (2026-12-12) added the full Resolve 21 page set after the M1 shell was built | M6-10 (Composite, moves Shift+5 from Stage), M3-PAR (shortcuts) |
-| UI_TOKENS UI-P6 | Density at 3840x2160 with 200 % scaling not captured | No 200 % display on the build machine; `HiDpiMode::Locked` crashes in dear-imgui-winit 0.24 with viewports | M3-PAR on a 200 % display |
+| UI_TOKENS UI-P6 | Density at 3840x2160 with 200 % scaling not captured | No 200 % display on the build machine; `HiDpiMode::Locked` crashes in dear-imgui-winit 0.24 with viewports | Open: needs a 200 % display (not part of M3-PAR) |

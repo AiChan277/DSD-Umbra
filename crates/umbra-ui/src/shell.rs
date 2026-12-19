@@ -231,6 +231,7 @@ const CUT_COMMANDS: &[&str] = &[
     "edit.paste",
     "edit.paste_attributes",
     "edit.select_clips_forward",
+    "edit.select_clips_forward_track",
     "edit.link_toggle",
     "clip.enable_toggle",
     "edit.add_transition",
@@ -1170,7 +1171,8 @@ impl UiShellState {
                     .as_ref()
                     .and_then(|(_, p)| umbra_core::edit::active_timeline(p).ok())
                     .map_or(0, umbra_core::timeline::Timeline::duration);
-                self.panel_content.timeline.zoom(id, duration);
+                let playhead = self.panel_content.record.position;
+                self.panel_content.timeline.zoom(id, duration, playhead);
             }
             "mark.next_marker" => {
                 t.goto_marker(true);
@@ -1277,6 +1279,88 @@ impl UiShellState {
             .then_some(e)
     }
 
+    /// U on a selected edit [RM21 p.902]: outgoing half, then incoming half, then the whole edit
+    /// (roll, kept on the outgoing clip's tail). An edge with no clip on the other side stays.
+    fn cycle_edit_side(
+        &self,
+        e: crate::timeline_view::EditPoint,
+    ) -> crate::timeline_view::EditPoint {
+        use crate::timeline_view::EditPoint;
+        use umbra_core::trim::TrimSide::{Head, Tail};
+        let tl = self
+            .current_project
+            .as_ref()
+            .and_then(|(_, p)| umbra_core::edit::active_timeline(p).ok());
+        let Some((t, i)) = tl.and_then(|tl| {
+            tl.video_tracks
+                .iter()
+                .chain(&tl.audio_tracks)
+                .find_map(|t| t.clips.iter().position(|c| c.id == e.clip).map(|i| (t, i)))
+        }) else {
+            return e;
+        };
+        let c = &t.clips[i];
+        let next = t.clips.get(i + 1).filter(|n| n.range.start == c.range.end());
+        let prev = i.checked_sub(1).map(|j| &t.clips[j]).filter(|p| p.range.end() == c.range.start);
+        match (e.roll, e.side) {
+            (true, _) => EditPoint { side: Tail, roll: false, ..e },
+            (false, Tail) => next.map_or(e, |n| EditPoint { clip: n.id, side: Head, roll: false }),
+            (false, Head) => prev.map_or(e, |p| EditPoint { clip: p.id, side: Tail, roll: true }),
+        }
+    }
+
+    /// Photo page shortcuts [RM21 p.580]: each tag, rating, transform or reset is one undoable
+    /// Photo edit of the selected still; next and previous move through the filtered album.
+    fn run_photo_command(&mut self, id: &str) -> Result<String, String> {
+        use crate::photo_page::PhotoAction;
+        let pool =
+            self.current_project().map(|p| p.media_pool.clone()).ok_or("no project is open")?;
+        let photo = &mut self.panel_content.photo;
+        if matches!(id, "photo.next" | "photo.prev") {
+            let album: Vec<_> =
+                crate::photo_page::stills(&pool, &photo.filter).iter().map(|m| m.id).collect();
+            let at = photo.selected.and_then(|s| album.iter().position(|x| *x == s));
+            let to = match at {
+                None => album.first(),
+                Some(i) if id == "photo.next" => album.get(i + 1).or(album.get(i)),
+                Some(i) => album.get(i.saturating_sub(1)),
+            };
+            photo.selected = to.copied();
+            let item = to.and_then(|m| pool.item(*m)).ok_or("the album is empty")?;
+            return Ok(item.name.clone());
+        }
+        let selected = photo.selected.ok_or("select a photo first")?;
+        let mut s = pool.photo(selected);
+        if let Some(n) = id.strip_prefix("photo.rating_").and_then(|d| d.parse::<u8>().ok()) {
+            s.rating = n.min(5);
+        }
+        match id {
+            "photo.good" => {
+                s.flagged = !s.flagged;
+                s.rejected &= !s.flagged;
+            }
+            "photo.reject" => {
+                s.rejected = !s.rejected;
+                s.flagged &= !s.rejected;
+            }
+            "photo.rotate_left" => s.rotate = (s.rotate + 3) % 4,
+            "photo.rotate_right" => s.rotate = (s.rotate + 1) % 4,
+            "photo.flip_h" => s.flip_h = !s.flip_h,
+            "photo.flip_v" => s.flip_v = !s.flip_v,
+            // Photo effects arrive in M6-09, so Remove and Reset All resets the same settings.
+            "photo.reset" | "photo.reset_all" => {
+                let neutral = umbra_core::project::PhotoSettings::default();
+                s.rotate = neutral.rotate;
+                s.flip_h = neutral.flip_h;
+                s.flip_v = neutral.flip_v;
+                s.crop = neutral.crop;
+                s.grade = neutral.grade;
+            }
+            _ => {}
+        }
+        self.apply_photo_action(PhotoAction::Settings(s))
+    }
+
     /// The selected edit, or the cut nearest the playhead on the patched video (else audio) track.
     fn current_edit(&self) -> Option<crate::timeline_view::EditPoint> {
         if let Some(e) = self.selected_edit() {
@@ -1344,15 +1428,26 @@ impl UiShellState {
                 view.linked = !view.linked;
                 return Ok(format!("Linked selection {}", if view.linked { "on" } else { "off" }));
             }
-            "edit.select_clips_forward" => {
-                view.selected = tl
-                    .video_tracks
+            // The clip under the playhead and every clip to its right, on all tracks (Alt+Y) or on
+            // the patched track (Y) [RM21 p.900].
+            "edit.select_clips_forward" | "edit.select_clips_forward_track" => {
+                let all = id == "edit.select_clips_forward";
+                let (pv, pa) = (view.patch_video, view.patch_audio);
+                let fwd = |t: &umbra_core::timeline::Track| {
+                    t.clips
+                        .iter()
+                        .filter(|c| c.range.end() > playhead)
+                        .map(|c| c.id)
+                        .collect::<Vec<_>>()
+                };
+                let video =
+                    tl.video_tracks.iter().enumerate().filter(|(i, _)| all || pv == Some(*i));
+                let audio = tl
+                    .audio_tracks
                     .iter()
-                    .chain(&tl.audio_tracks)
-                    .flat_map(|t| {
-                        t.clips.iter().filter(|c| c.range.start >= playhead).map(|c| c.id)
-                    })
-                    .collect();
+                    .enumerate()
+                    .filter(|(i, _)| all || (pv.is_none() && pa == Some(*i)));
+                view.selected = video.chain(audio).flat_map(|(_, t)| fwd(t)).collect();
                 return Ok(format!("{} clips selected", view.selected.len()));
             }
             // Standard transition at the selected edit (its clip and linked clips), else at the
@@ -1537,9 +1632,8 @@ impl UiShellState {
                 view.dynamic_from = None;
             }
             "edit.roll" => {
-                let mut e = self.current_edit().ok_or("no edit to select")?;
-                e.roll = !e.roll;
-                self.panel_content.timeline.edit_sel = Some(e);
+                let e = self.current_edit().ok_or("no edit to select")?;
+                self.panel_content.timeline.edit_sel = Some(self.cycle_edit_side(e));
             }
             "edit.nudge_left" | "edit.nudge_right" => {
                 let delta = if id == "edit.nudge_left" { -1 } else { 1 };
@@ -2578,6 +2672,7 @@ impl UiShellState {
             | "edit.paste"
             | "edit.paste_attributes"
             | "edit.select_clips_forward"
+            | "edit.select_clips_forward_track"
             | "edit.link_toggle"
             | "edit.add_transition"
             | "clip.enable_toggle"
@@ -2621,6 +2716,16 @@ impl UiShellState {
                     }
                 }
             }
+            id if id.starts_with("photo.") => match self.run_photo_command(id) {
+                Ok(label) => {
+                    self.last_command_status = Some((label, false));
+                    return CommandOutcome::Executed(spec.id);
+                }
+                Err(message) => {
+                    self.last_command_status = Some((message.clone(), true));
+                    return CommandOutcome::Failed { id: spec.id, message };
+                }
+            },
             "app.save" => {
                 if let Err(e) = self.save_current_project() {
                     let message = format!("Save failed: {e}");
@@ -5238,6 +5343,42 @@ mod tests {
             .collect()
     }
 
+    /// M3-PAR [RM21 p.900, p.902]: Select Clips Forward includes the clip under the playhead (Y on
+    /// the patched track, Alt+Y on all tracks); U cycles outgoing half, incoming half, whole edit.
+    #[test]
+    fn select_forward_and_edit_side_cycle_follow_resolve() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (mut s, [a, b]) = cut_fixture()?;
+        for (clip, playhead) in [(a, 0), (b, 48)] {
+            cue(&mut s, clip, (0, 47), playhead, (None, None));
+            assert_eq!(s.dispatch_command("edit.insert"), CommandOutcome::Executed("edit.insert"));
+        }
+        let ids: Vec<_> = s.current_project().map_or(Vec::new(), |p| {
+            p.timelines[0].video_tracks[0].clips.iter().map(|c| c.id).collect()
+        });
+        assert_eq!(ids.len(), 2);
+        s.panel_content.record.position = 10;
+        let _ = s.dispatch_command("edit.select_clips_forward_track");
+        assert_eq!(s.panel_content.timeline.selected, ids, "Y: the clip under the playhead and on");
+        let _ = s.dispatch_command("edit.select_clips_forward");
+        assert_eq!(s.panel_content.timeline.selected.len(), 4, "Alt+Y adds the audio clips");
+
+        use crate::timeline_view::EditPoint;
+        use umbra_core::trim::TrimSide::{Head, Tail};
+        s.panel_content.timeline.edit_sel =
+            Some(EditPoint { clip: ids[0], side: Tail, roll: false });
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let _ = s.dispatch_command("edit.roll");
+            seen.push(s.panel_content.timeline.edit_sel.map(|e| (e.clip, e.side, e.roll)));
+        }
+        assert_eq!(
+            seen,
+            [Some((ids[1], Head, false)), Some((ids[0], Tail, true)), Some((ids[0], Tail, false))]
+        );
+        Ok(())
+    }
+
     /// M3-16 acceptance: one edit of each Cut button kind gives the timeline that the Edit page
     /// commands give (`tests/ui/cut_edits.ron`), each in one undo step.
     #[test]
@@ -5728,8 +5869,21 @@ mod tests {
                             });
                         shell.panel_content.record.position = c.range.end() - 1;
                     }
-                    if spec.id == "edit.select_clips_forward" {
+                    if spec.id.starts_with("edit.select_clips_forward") {
                         shell.panel_content.record.position = 0;
+                    }
+                    // Photo shortcuts act on a selected still; the resets start from flipped.
+                    if spec.id.starts_with("photo.")
+                        && let Some((_, p)) = shell.current_project.as_mut()
+                    {
+                        let id = p.media_pool.items[0].id;
+                        p.media_pool.items[0].kind = umbra_core::project::MediaKind::Image;
+                        if spec.id.starts_with("photo.reset") {
+                            let mut s = p.media_pool.photo(id);
+                            s.flip_h = true;
+                            p.media_pool.set_photo(s);
+                        }
+                        shell.panel_content.photo.selected = Some(id);
                     }
                     if spec.id == "edit.blade" {
                         shell.panel_content.record.position = 3;
@@ -5888,9 +6042,7 @@ mod tests {
                             shell.panel_content.timeline.nudge_mode
                                 == crate::timeline_view::NudgeMode::Slide
                         }
-                        "edit.roll" => {
-                            shell.panel_content.timeline.edit_sel.is_some_and(|e| e.roll)
-                        }
+                        "edit.roll" => shell.panel_content.timeline.edit_sel.is_some(),
                         "edit.dynamic_trim" => shell.panel_content.timeline.dynamic,
                         "edit.blade" | "edit.delete" | "edit.ripple_delete" | "edit.lift"
                         | "edit.extract" | "edit.cut" | "edit.paste" | "clip.enable_toggle" => {
@@ -5908,8 +6060,26 @@ mod tests {
                         "edit.add_transition" => timeline(&shell).is_some_and(|t| {
                             t.video_tracks.iter().any(|tr| !tr.transitions.is_empty())
                         }),
-                        "edit.select_clips_forward" => {
+                        "edit.select_clips_forward" | "edit.select_clips_forward_track" => {
                             !shell.panel_content.timeline.selected.is_empty()
+                        }
+                        id if id.starts_with("photo.") => {
+                            let first = pool(&shell).map(|p| p.photo(p.items[0].id));
+                            first.is_some_and(|s| match id {
+                                "photo.good" => s.flagged && !s.rejected,
+                                "photo.reject" => s.rejected && !s.flagged,
+                                "photo.rotate_left" => s.rotate == 3,
+                                "photo.rotate_right" => s.rotate == 0,
+                                "photo.flip_h" => s.flip_h,
+                                "photo.flip_v" => s.flip_v,
+                                "photo.reset" | "photo.reset_all" => !s.flip_h && !s.flip_v,
+                                "photo.next" | "photo.prev" => {
+                                    shell.panel_content.photo.selected.is_some()
+                                }
+                                _ => {
+                                    id.strip_prefix("photo.rating_") == Some(&s.rating.to_string())
+                                }
+                            })
                         }
                         "edit.link_toggle" => !shell.panel_content.timeline.linked,
                         "cut.smart_insert"
