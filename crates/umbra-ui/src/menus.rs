@@ -267,6 +267,7 @@ pub const MENU_BAR: &[MenuDef] = &[
         title: "Workspace",
         entries: &[
             C("page.media"),
+            C("page.photo"),
             C("page.cut"),
             C("page.edit"),
             C("page.stage"),

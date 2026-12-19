@@ -13,6 +13,7 @@
 
 pub mod gamut;
 pub mod luma;
+pub mod photo;
 pub mod primaries;
 pub mod transfer;
 pub mod ycbcr;

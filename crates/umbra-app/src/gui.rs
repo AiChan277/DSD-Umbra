@@ -28,6 +28,7 @@ use umbra_ui::i18n::LocaleStrings;
 use umbra_ui::icons;
 use umbra_ui::pages::{Page, Panel};
 use umbra_ui::panels::ShellRenderHandles;
+use umbra_ui::photo_page::{PhotoBackend, QuickExport};
 use umbra_ui::shell::UiShellState;
 use umbra_ui::theme::Theme;
 use umbra_ui::workspace::{MonitorBounds, WorkspacePreset, default_user_workspaces_dir};
@@ -588,6 +589,7 @@ pub fn run_gui(options: GuiOptions) -> anyhow::Result<Option<GuiSmokeReport>> {
         };
         shell.set_media_probe(umbra_ui::shell::MediaProbe(Arc::new(probe_metadata)));
         shell.set_audio_output(crate::audio_out::output());
+        shell.set_photo_backend(photo_backend());
         if options.project_path.is_none() {
             match umbra_core::library::ProjectLibrary::open(data.join("projects")) {
                 Ok(library) => {
@@ -1667,6 +1669,57 @@ fn probe_metadata(path: &Path) -> Result<umbra_core::project::MediaMetadata, Str
         start_timecode_frame: p.start_timecode_frame,
         ..umbra_core::project::MediaMetadata::default()
     })
+}
+
+/// Photo page callbacks (M3-17): the CPU reference renders the graded still for the histogram
+/// and Quick Export. shortcut: CPU grade, move to the GPU renderer when stills exceed ~24 MP.
+fn photo_backend() -> PhotoBackend {
+    fn preview(p: &Project, id: umbra_core::ids::MediaId) -> Result<Project, String> {
+        umbra_ui::photo_page::preview_project(p, id)
+            .ok_or_else(|| "still is not in the pool".to_owned())
+    }
+    PhotoBackend {
+        render: Arc::new(|p, id| {
+            let img = crate::render_ref::render_frame(&preview(p, id)?, 0, None)
+                .map_err(|e| e.to_string())?;
+            let px = img.pixels().map(|q| q.0.map(|c| f32::from(c) / 255.0)).collect();
+            Ok((img.width(), img.height(), px))
+        }),
+        export: Arc::new(|p, id, preset, dir| {
+            let still = preview(p, id)?;
+            let name = p.media_pool.item(id).map_or("still", |m| m.name.as_str()).to_owned();
+            match preset {
+                QuickExport::Png8 => {
+                    let out = dir.join(format!("{name}_umbra.png"));
+                    let img = crate::render_ref::render_frame(&still, 0, None)
+                        .map_err(|e| e.to_string())?;
+                    img.save(&out).map_err(|e| e.to_string())?;
+                    Ok(out)
+                }
+                QuickExport::ExrHalf => {
+                    use umbra_app::image_seq::{ExrCompression, ExrPixels, write_exr_rgba};
+                    let out = dir.join(format!("{name}_umbra.exr"));
+                    let px = crate::render_ref::render_linear(&still, 0, None)
+                        .map_err(|e| e.to_string())?;
+                    let flat: Vec<f32> = px.iter().flatten().copied().collect();
+                    let (w, h) = (
+                        still.settings.timeline_width as usize,
+                        still.settings.timeline_height as usize,
+                    );
+                    write_exr_rgba(
+                        &out,
+                        w,
+                        h,
+                        ExrCompression::Zip16,
+                        None,
+                        &ExrPixels::half_from_rgba32f(&flat),
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok(out)
+                }
+            }
+        }),
+    }
 }
 
 #[cfg(test)]

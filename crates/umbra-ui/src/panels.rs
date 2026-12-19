@@ -241,11 +241,16 @@ pub(crate) fn render_panel_body(
 
     // Move cursor cleanly into panel client area below header strip.
     ui.set_cursor_screen_pos([header_min[0] + pad, header_max[1] + pad]);
-    let is_viewer =
-        matches!(panel, Panel::SourceViewer | Panel::TimelineViewer | Panel::ColorViewer);
+    let is_viewer = matches!(
+        panel,
+        Panel::SourceViewer | Panel::TimelineViewer | Panel::ColorViewer | Panel::PhotoViewer
+    );
     if is_viewer {
         if panel == Panel::SourceViewer {
             crate::panel_content::draw_transport_bar(ui, theme, content, pool);
+        }
+        if panel == Panel::PhotoViewer {
+            crate::photo_page::draw_viewer_toolbar(ui, &mut content.photo);
         }
         render_viewer_panel(ui, theme, metrics, title, handles.viewer_tex, viewer);
     } else if panel == Panel::RenderSettings {
@@ -272,6 +277,20 @@ pub(crate) fn render_panel_body(
         crate::inspector::draw(ui, theme, clip, playhead, retime, &mut content.pending_inspector);
     } else if panel == Panel::EffectsLibrary && project.is_some() {
         crate::cut_page::draw_effects_library(ui, theme, &mut content.pending_command);
+    } else if panel == Panel::PhotoInspector
+        && let Some(p) = project
+    {
+        crate::photo_page::draw_inspector(ui, theme, &mut content.photo, p);
+    } else if panel == Panel::PhotoAlbum
+        && let Some(p) = project
+    {
+        ui.child_window("##photo_filters").size([150.0, 0.0]).build(|| {
+            crate::photo_page::draw_filters(ui, theme, &mut content.photo);
+        });
+        ui.same_line();
+        ui.child_window("##photo_album").size([0.0, 0.0]).build(|| {
+            crate::photo_page::draw_album(ui, theme, &mut content.photo, &p.media_pool);
+        });
     } else if panel == Panel::SyncBin
         && let Some(p) = project
     {

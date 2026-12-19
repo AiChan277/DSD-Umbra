@@ -37,6 +37,7 @@ use dear_imgui_rs::{
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
+use umbra_core::ids::MediaId;
 
 #[derive(Debug, Error)]
 pub enum ShellError {
@@ -347,6 +348,12 @@ pub struct UiShellState {
     change_speed: Option<(f32, bool)>,
     /// Media probe for imports (FFmpeg in the app); `None` reports imports as unsupported.
     media_probe: Option<MediaProbe>,
+    /// Photo page grade and export callbacks (M3-17), installed by the app.
+    photo_backend: Option<crate::photo_page::PhotoBackend>,
+    /// One-still project the viewer shows on the Photo page, keyed by (still, revision).
+    photo_preview: Option<((MediaId, u64), umbra_core::project::Project)>,
+    /// Key of the histogram in `panel_content.photo`.
+    photo_hist_key: Option<(MediaId, u64)>,
     /// Timeline audio playback and the dropped-frame counter (M3-10).
     audio: AudioPlayback,
     autosave: Autosave,
@@ -432,6 +439,9 @@ impl UiShellState {
             panel_content: crate::panel_content::PanelContentState::default(),
             project_undo: umbra_core::command::UndoStack::new(PROJECT_UNDO_LIMIT),
             media_probe: None,
+            photo_backend: None,
+            photo_preview: None,
+            photo_hist_key: None,
             audio: AudioPlayback::default(),
             autosave: Autosave::default(),
             interchange_report: None,
@@ -968,6 +978,11 @@ impl UiShellState {
         self.media_probe = Some(probe);
     }
 
+    /// Install the Photo page grade and Quick Export callbacks (the app passes its renderer).
+    pub fn set_photo_backend(&mut self, backend: crate::photo_page::PhotoBackend) {
+        self.photo_backend = Some(backend);
+    }
+
     /// Install the audio output that drives record playback (the app passes `umbra-audio`).
     pub fn set_audio_output(&mut self, output: AudioOutput) {
         self.audio.output = Some(output);
@@ -977,6 +992,10 @@ impl UiShellState {
     /// whenever the project is replaced or edited.
     #[must_use]
     pub fn record_view(&self) -> Option<(&umbra_core::project::Project, i64, (u64, u64))> {
+        if self.active_page == Page::Photo {
+            let ((id, rev), p) = self.photo_preview.as_ref()?;
+            return Some((p, 0, (id.0.0 as u64, *rev)));
+        }
         let (_, p) = self.current_project.as_ref()?;
         umbra_core::edit::active_timeline(p).ok()?;
         let key = (self.audio.epoch, self.project_undo.revision());
@@ -1008,6 +1027,71 @@ impl UiShellState {
         let label = umbra_core::command::Command::label(&edit);
         self.project_undo.execute(project, Box::new(edit)).map_err(|e| e.to_string())?;
         Ok(label)
+    }
+
+    /// Apply a Photo page change (M3-17): settings and colour tags are one undoable pool edit
+    /// each (a slider drag is one step through the gesture group); Quick Export writes a file
+    /// next to the still.
+    fn apply_photo_action(
+        &mut self,
+        action: crate::photo_page::PhotoAction,
+    ) -> Result<String, String> {
+        use crate::photo_page::PhotoAction;
+        match action {
+            PhotoAction::Settings(s) => self.run_pool_edit(|pool| {
+                umbra_core::media::PoolEdit::new("Photo adjustment", pool, |p| {
+                    p.set_photo(s);
+                    Ok(())
+                })
+            }),
+            PhotoAction::Color(id, color) => self.run_pool_edit(|pool| {
+                umbra_core::media::PoolEdit::new("Photo colour tag", pool, |p| {
+                    if let Some(m) = p.items.iter_mut().find(|m| m.id == id) {
+                        m.color = color;
+                    }
+                    Ok(())
+                })
+            }),
+            PhotoAction::Export(id, preset) => {
+                let backend =
+                    self.photo_backend.clone().ok_or("Quick Export needs the renderer")?;
+                let project = self.current_project().ok_or("no project is open")?;
+                let item = project.media_pool.item(id).ok_or("still is not in the pool")?;
+                let dir = std::path::Path::new(&item.path)
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_default();
+                let out = (backend.export)(project, id, preset, &dir)?;
+                Ok(format!("Exported {}", out.display()))
+            }
+        }
+    }
+
+    /// Rebuild the Photo viewer project after a selection or edit, and the histogram once the
+    /// mouse is up (the CPU grade of a large still is too slow to run every drag frame).
+    fn update_photo_preview(&mut self, mouse_down: bool) {
+        let rev = self.project_undo.revision();
+        let Some(project) = self.current_project.as_ref().map(|(_, p)| p) else {
+            self.photo_preview = None;
+            return;
+        };
+        let Some(id) = self.panel_content.photo.selected else {
+            self.photo_preview = None;
+            self.panel_content.photo.histogram = None;
+            return;
+        };
+        let key = (id, rev);
+        if self.photo_preview.as_ref().map(|(k, _)| *k) != Some(key) {
+            self.photo_preview = crate::photo_page::preview_project(project, id).map(|p| (key, p));
+        }
+        if !mouse_down
+            && self.photo_hist_key != Some(key)
+            && let Some(b) = &self.photo_backend
+        {
+            self.photo_hist_key = Some(key);
+            self.panel_content.photo.histogram =
+                (b.render)(project, id).ok().map(|(_, _, px)| crate::photo_page::histogram(&px));
+        }
     }
 
     /// Apply a pool action from a panel (import, clip colour, metadata field).
@@ -2402,6 +2486,7 @@ impl UiShellState {
             "page.color" => self.set_page(Page::Color),
             "page.audio" => self.set_page(Page::Audio),
             "page.deliver" => self.set_page(Page::Deliver),
+            "page.photo" => self.set_page(Page::Photo),
             "page.cut" => self.set_page(Page::Cut),
             "app.preferences" => self.preferences_open = true,
             "app.command_palette" => self.open_command_palette(),
@@ -2850,6 +2935,16 @@ impl UiShellState {
                 Ok(label) => (label, false),
                 Err(e) => (e, true),
             });
+        }
+        for action in std::mem::take(&mut self.panel_content.photo.pending) {
+            let status = self.apply_photo_action(action);
+            self.last_command_status = Some(match status {
+                Ok(label) => (label, false),
+                Err(e) => (e, true),
+            });
+        }
+        if self.active_page == Page::Photo {
+            self.update_photo_preview(ui.is_mouse_down(MouseButton::Left));
         }
 
         // 6. Command Palette, Keyboard Customization, Preferences, Save Workspace, and About dialogs.
@@ -5216,6 +5311,43 @@ mod tests {
         Ok(())
     }
 
+    /// M3-17: Photo adjustments and colour tags are undoable pool edits; the Photo page viewer
+    /// shows a one-still project that follows the edits.
+    #[test]
+    fn photo_page_edits_are_undoable_and_drive_the_viewer() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::photo_page::PhotoAction;
+        let (mut shell, [a, _]) = cut_fixture()?;
+        shell.set_page(Page::Photo);
+        assert!(shell.record_view().is_none(), "no still selected");
+        shell.panel_content.photo.selected = Some(a);
+        shell.update_photo_preview(false);
+        let rev0 = shell.record_view().map(|(_, _, k)| k).ok_or("photo preview")?;
+        let mut s =
+            umbra_core::project::PhotoSettings { media: a, rating: 3, ..Default::default() };
+        s.grade.temp = 700.0;
+        shell.apply_photo_action(PhotoAction::Settings(s.clone()))?;
+        shell.apply_photo_action(PhotoAction::Color(
+            a,
+            Some(umbra_core::project::ClipColor::Pink),
+        ))?;
+        shell.update_photo_preview(false);
+        let (p, _, rev1) = shell.record_view().ok_or("photo preview")?;
+        assert_ne!(rev0, rev1);
+        assert_eq!(p.media_pool.photo(a), s);
+        assert_eq!(p.timelines.len(), 1);
+        assert!(matches!(
+            shell.apply_photo_action(PhotoAction::Export(a, crate::photo_page::QuickExport::Png8)),
+            Err(e) if e.contains("renderer")
+        ));
+        assert_eq!(shell.dispatch_command("app.undo"), CommandOutcome::Executed("app.undo"));
+        assert_eq!(shell.dispatch_command("app.undo"), CommandOutcome::Executed("app.undo"));
+        let pool = &shell.current_project().ok_or("project")?.media_pool;
+        assert_eq!(pool.photo(a).rating, 0);
+        assert_eq!(pool.item(a).and_then(|m| m.color), None);
+        Ok(())
+    }
+
     /// M3-15: Change Clip Speed and the retime controls each edit in one undo step.
     #[test]
     fn retime_change_speed_and_speed_points_are_undoable() -> Result<(), Box<dyn std::error::Error>>
@@ -5668,6 +5800,7 @@ mod tests {
                         "page.color" => shell.active_page() == Page::Color,
                         "page.audio" => shell.active_page() == Page::Audio,
                         "page.deliver" => shell.active_page() == Page::Deliver,
+                        "page.photo" => shell.active_page() == Page::Photo,
                         "page.cut" => shell.active_page() == Page::Cut,
                         "app.preferences" => shell.preferences_open,
                         "app.command_palette" => shell.command_palette_open,

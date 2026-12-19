@@ -524,6 +524,13 @@ fn default_dock(page: Page) -> DockNode {
             ),
             D::tabs(&[CutTimeline]),
         ),
+        // Photo page measured on Resolve 21.1.1 (M3-17, `resolve21-detail/c01_photo_default`):
+        // viewer and Inspector over the album strip.
+        Page::Photo => D::vsplit(
+            0.843,
+            D::hsplit(0.673, D::tabs(&[PhotoViewer]), D::tabs(&[PhotoInspector])),
+            D::tabs(&[PhotoAlbum]),
+        ),
         // Media Pool full height on the left, dual viewers over the timeline (Resolve default).
         // Inspector and meters are closed by default in Resolve; Umbra keeps them as tabs.
         Page::Edit => D::hsplit(
@@ -847,9 +854,24 @@ mod tests {
             (Page::Cut, Panel::SourceViewer, [962.0, 66.0, 1920.0, 525.0]),
             (Page::Cut, Panel::CutTimeline, [0.0, 525.0, 1920.0, 985.0]),
         ];
+        // Photo page, `resolve21-detail/c01_photo_default.png` (2560x1504, scaled to 1920x1032).
+        let photo: Vec<(Page, Panel, [f32; 4])> = [
+            (Panel::PhotoViewer, [8.0, 127.0, 1724.0, 1224.0]),
+            (Panel::PhotoInspector, [1724.0, 127.0, 2560.0, 1224.0]),
+            (Panel::PhotoAlbum, [8.0, 1224.0, 2560.0, 1443.0]),
+        ]
+        .into_iter()
+        .map(|(p, r)| {
+            (
+                Page::Photo,
+                p,
+                [r[0] * 0.75, r[1] * 1032.0 / 1504.0, r[2] * 0.75, r[3] * 1032.0 / 1504.0],
+            )
+        })
+        .collect();
         let (rw, rh) = (1920.0_f32, 1032.0_f32);
         let (uw, uh) = (1920.0_f32, 1080.0_f32);
-        for &(page, panel, r) in resolve {
+        for &(page, panel, r) in resolve.iter().chain(&photo) {
             let regions = dock_regions(&default_dock(page), [0.0, 70.0, uw, 1030.0]);
             let u = regions
                 .iter()

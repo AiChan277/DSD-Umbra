@@ -52,6 +52,8 @@ pub struct PanelContentState {
     pub pending_timeline: Vec<crate::timeline_view::TimelineEvents>,
     /// Cut page state (M3-16): insert mode, Source Tape, multiview, overview timeline.
     pub cut: crate::cut_page::CutState,
+    /// Photo page state (M3-17): album filter, selection, Inspector tab, histogram.
+    pub photo: crate::photo_page::PhotoState,
     /// Inspector changes of this frame (M3-13), applied by the shell.
     pub pending_inspector: Vec<crate::inspector::InspectorAction>,
     /// Timeline (record) transport: playhead, JKL and the timeline In/Out (M3-04).
@@ -206,6 +208,9 @@ pub fn empty_state(panel: Panel) -> Option<(&'static str, &'static str)> {
         Panel::ScriptConsole => ("Script console", "Scripting arrives with M7-17"),
         Panel::CutTimeline => ("No timeline open", "Create a timeline with File > New Timeline"),
         Panel::SyncBin => ("No project open", "Open a project to sync angles by timecode"),
+        Panel::PhotoViewer | Panel::PhotoInspector | Panel::PhotoAlbum => {
+            ("No project open", "Open a project, then import stills on the Media page")
+        }
         Panel::MediaStorage
         | Panel::SourceViewer
         | Panel::TimelineViewer

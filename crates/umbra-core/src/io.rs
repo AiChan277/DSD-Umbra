@@ -111,4 +111,38 @@ mod tests {
         let future = s.replacen("format_version: 1", "format_version: 999", 1);
         assert!(matches!(from_str(&future), Err(CoreError::UnsupportedVersion { .. })));
     }
+
+    /// M3-17 Accept: Photo page metadata (rating, flag, colour tag, keywords) and adjustments
+    /// survive a `.umbra` save and load; a pool without photo settings writes no `photos` key.
+    #[test]
+    fn photo_metadata_roundtrips() -> CoreResult<()> {
+        use crate::project::{ClipColor, MediaItem, MediaKind, MediaMetadata, PhotoSettings};
+        let mut p = Project::new("photo");
+        let id = crate::ids::MediaId::from_u128(42);
+        p.media_pool.items.push(MediaItem {
+            id,
+            kind: MediaKind::Image,
+            path: "still.png".to_owned(),
+            name: "still".to_owned(),
+            metadata: MediaMetadata::default(),
+            proxy_path: None,
+            waveform_cache: None,
+            fingerprint: None,
+            bin: crate::media::MASTER_BIN,
+            color: Some(ClipColor::Teal),
+        });
+        assert!(!to_string(&p)?.contains("photos"));
+        let mut s =
+            PhotoSettings { media: id, rating: 4, flagged: true, ..PhotoSettings::default() };
+        s.keywords = vec!["beach".to_owned(), "sunset".to_owned()];
+        s.rotate = 1;
+        s.crop = [0.1, 0.0, 0.05, 0.0];
+        s.grade.temp = 900.0;
+        s.grade.midtone_detail = 35.0;
+        p.media_pool.set_photo(s.clone());
+        let back = from_str(&to_string(&p)?)?;
+        assert_eq!(back.media_pool.photo(id), s);
+        assert_eq!(back.media_pool.items[0].color, Some(ClipColor::Teal));
+        Ok(())
+    }
 }

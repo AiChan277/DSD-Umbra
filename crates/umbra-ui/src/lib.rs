@@ -21,6 +21,7 @@ pub mod menus;
 pub mod pages;
 pub mod panel_content;
 pub mod panels;
+pub mod photo_page;
 pub mod preferences;
 pub mod project_manager;
 pub mod shell;

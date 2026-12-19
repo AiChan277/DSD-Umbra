@@ -47,7 +47,16 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-16` done).
+- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-17` done).
+  - M3-17: Photo page (EMAD 3.5): album with flag, rating and colour filters, viewer with Quick
+    Export (PNG 8-bit, OpenEXR half), Inspector with RAW, Photo (histogram, rotate, flips, crop,
+    Temp, Tint, Lift, Gamma, Gain, Contrast, Pivot, Midtone Detail, Shadows, Highlights,
+    Saturation, Hue), Effects and File (rating, flag, colour tag, keywords). CPU reference
+    `umbra_color::photo` with a three-pass GPU twin; 39 goldens (13 adjustments at three values)
+    CPU exact, GPU within 1; metadata round-trips through `.umbra`; Photo layout within 5 % of
+    Resolve. PAR-PHO-1: Photo grades in Gamma 2.4 code values; PAR-PHO-2: no camera raw controls.
+    The histogram and Quick Export grade on the CPU (slow for stills above about 24 MP). Effects
+    tab renders from M6-09. No Photo page shortcut until M3-PAR.
   - M3-16: Cut page (Shift+3) with dual timeline, Smart Insert, Append, Ripple Overwrite, Close
     Up, Place On Top and Source Overwrite (core `edit::EditKind`), insert mode menu, Source Tape,
     Sync Bin angle grid and multiview, Transitions / Titles / Generators library (EMAD 4.9). The
@@ -246,5 +255,5 @@ ADR or PAR task that resolves it.
 | Spec | Deviation | Reason | Resolution |
 |---|---|---|---|
 | R-15 | Milestones close without AMD verification (M2 onward) | No AMD test unit, no budget for one | ADR-0010 (2026-12-18): "not certified for AMD hardware, no test unit"; AMD rows run when a unit exists |
-| EMAD 1.2, UI_TOKENS UI-P1 | The GUI shell has seven pages (Cut since M3-16); Photo and Composite pages are missing, Stage still sits in the Shift+5 slot and `--gui-smoke` walks seven pages | ADR-0009 (2026-12-12) added the full Resolve 21 page set after the M1 shell was built | M3-17 (Photo), M6-10 (Composite, moves Shift+5 from Stage), M3-PAR (shortcuts) |
+| EMAD 1.2, UI_TOKENS UI-P1 | The GUI shell has eight pages (Cut since M3-16, Photo since M3-17); the Composite page is missing, Stage still sits in the Shift+5 slot and `--gui-smoke` walks eight pages | ADR-0009 (2026-12-12) added the full Resolve 21 page set after the M1 shell was built | M6-10 (Composite, moves Shift+5 from Stage), M3-PAR (shortcuts) |
 | UI_TOKENS UI-P6 | Density at 3840x2160 with 200 % scaling not captured | No 200 % display on the build machine; `HiDpiMode::Locked` crashes in dear-imgui-winit 0.24 with viewports | M3-PAR on a 200 % display |

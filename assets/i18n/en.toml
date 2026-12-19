@@ -10,6 +10,7 @@ about_copyright = "Copyright (c) 2026 Rachel (AiChan277). Source-Available."
 [pages]
 media = "Media"
 cut = "Cut"
+photo = "Photo"
 edit = "Edit"
 stage = "Stage"
 color = "Color"
@@ -48,6 +49,9 @@ render_queue = "Render Queue"
 script_console = "Console"
 cut_timeline = "Cut Timeline"
 sync_bin = "Sync Bin"
+photo_viewer = "Photo Viewer"
+photo_inspector = "Photo Inspector"
+photo_album = "Album"
 
 [menus]
 file = "File"

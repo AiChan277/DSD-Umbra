@@ -69,7 +69,7 @@ accent colour (`accent` token, `docs/UI_TOKENS.md`). Pages and default shortcuts
 | Page | Command | DaVinci preset | Resolve equivalent |
 |---|---|---|---|
 | Media | `page.media` | Shift+2 | Media (Shift+2) |
-| Photo | `page.photo` | none until M3-PAR | Photo (new in Resolve 21) |
+| Photo | `page.photo` | none (Resolve 21 lists page keys only as Shift-2 to 8 for the other pages [RM21 p.21] and no page key for Photo [NF21 p.35]) | Photo (new in Resolve 21), section 3.5 |
 | Cut | `page.cut` | Shift+3 | Cut (Shift+3), section 4.9 |
 | Edit | `page.edit` | Shift+4 | Edit (Shift+4) |
 | Composite | `page.composite` | Shift+5 | Fusion (Shift+5) |
@@ -259,6 +259,55 @@ playback stops at the first and last frame. Up/Down in the source viewer go to t
 start, In, Out and end. Setting In after Out (or Out before In) clears the other mark; a marker is
 unique per frame. The source viewer loads the first clip selected in the Media Pool and shows its
 name, source timecode (start timecode plus position), shuttle speed and marks.
+
+### 3.5 Photo page
+
+Stills from the Media Pool (kinds `Image` and `Vector`) are graded and tagged on the Photo page
+(`umbra-ui::photo_page`, M3-17). Default layout, measured on Resolve 21.1.1
+(`resolve21-detail/c01_photo_default.png`): Photo Viewer (left) and Photo Inspector (right) over the
+Album strip with its filter column; the layout PAR test holds every edge within 5 % (UI_TOKENS 8.4).
+
+| Area | Behaviour |
+|---|---|
+| Filters | Flagged only, minimum rating (0 to 5), colour tag; the album lists the pool stills that pass, in pool order. |
+| Album | One tile per still with name, rating and flag; a click selects the still for the viewer and the Inspector. |
+| Viewer | Shows the graded still at its own size (one-frame preview project, rotation swaps width and height); toolbar with Quick Export. |
+| Inspector, RAW | No camera raw controls (PAR-PHO-2: camera raw decode is not in M3; stills decode through the image path). |
+| Inspector, Photo | Histogram (64 bins per channel of the display-encoded grade, refreshed when the mouse is up), Source Transform (Rotate 90, Flip H, Flip V), Crop (left, right, top, bottom as fractions), Temp, Tint, Lift, Gamma, Gain, Contrast, Pivot, Midtone Detail, Shadows, Highlights, Saturation, Hue, Reset Adjustments. |
+| Inspector, Effects | Filter effects render from M6-09. |
+| Inspector, File | Rating, Flag, Colour Tag (the clip colour of the pool item), Keywords (add, remove). |
+| Quick Export | PNG 8-bit (display-encoded) or OpenEXR half (scene-linear), written next to the source as `<name>_umbra.<ext>`; JPEG and TIFF 16-bit presets follow (Licensor 2026-12-18). |
+
+The histogram and Quick Export grade on the CPU reference renderer. Licensor decision 2026-12-18:
+they move to the GPU (viewer readback) when the Color page scopes land (M4-10), and the CPU path
+stays as the fallback for machines without a discrete GPU.
+
+Photo page shortcuts ([NF21 p.35], Command on macOS is Ctrl on Windows; implemented with M3-PAR):
+
+| Function | Key | Condition |
+|---|---|---|
+| Star rating | 1 to 5; 0 clears | Photo Album and Media Pool |
+| Good / Rejected tag | S / X (again clears) | |
+| Rotate left / right | Ctrl+[ / Ctrl+] | |
+| Flip horizontal / vertical | Shift+[ / Shift+] | |
+| Reset photo | Ctrl+R | Inspector focused |
+| Remove all photo effects | Shift+R | Inspector focused |
+| Reset and remove all | Ctrl+Shift+R | Inspector focused |
+| Effects search | Shift+Space | |
+| Image capture | C | capture panel active (tethering is not in scope) |
+
+Settings live in `MediaPool::photos` (`PhotoSettings`: rating, flag, keywords, rotate, flips, crop
+and a `Primaries` grade), saved in `.umbra` and omitted while empty. Every change is one undoable
+pool edit; a slider drag is one step (gesture group, M3-11).
+
+Pipeline (`umbra_color::photo`, GPU `shaders/color/photo_{pre,blur,post}.wgsl`): orientation and
+crop as an integer pixel map, unpremultiply, white balance in linear light (SPEC_COLOR 7.1.4), encode
+to the grading space, Primaries (SPEC_COLOR 7.1), Midtone Detail and Shadows/Highlights on the graded
+luma (SPEC_COLOR 7.1.5, 7.1.6, two separable Gaussian passes only when one of them is set), decode,
+premultiply. PAR-PHO-1: stills are display-referred, so the grading space of the Photo page is
+Rec.709 Gamma 2.4 code values (sign-preserving power) instead of Umbra Intermediate; settle against
+Resolve 21 with M4-PAR. Neutral settings render the still unchanged. Goldens:
+`tests/golden/expected/photo/<adjustment>_<0..2>.png`, CPU exact, GPU within 1 code value.
 
 ---
 

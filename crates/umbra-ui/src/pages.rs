@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Page {
     Media,
+    Photo,
     Cut,
     Edit,
     Stage,
@@ -15,13 +16,22 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 7] =
-        [Self::Media, Self::Cut, Self::Edit, Self::Stage, Self::Color, Self::Audio, Self::Deliver];
+    pub const ALL: [Self; 8] = [
+        Self::Media,
+        Self::Photo,
+        Self::Cut,
+        Self::Edit,
+        Self::Stage,
+        Self::Color,
+        Self::Audio,
+        Self::Deliver,
+    ];
 
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
             Self::Media => "Media",
+            Self::Photo => "Photo",
             Self::Cut => "Cut",
             Self::Edit => "Edit",
             Self::Stage => "Stage",
@@ -36,6 +46,7 @@ impl Page {
     pub const fn stable_id(self) -> &'static str {
         match self {
             Self::Media => "media",
+            Self::Photo => "photo",
             Self::Cut => "cut",
             Self::Edit => "edit",
             Self::Stage => "stage",
@@ -56,6 +67,7 @@ impl Page {
             Self::Audio => 0x554D_3005,
             Self::Deliver => 0x554D_3006,
             Self::Cut => 0x554D_3007,
+            Self::Photo => 0x554D_3008,
         }
     }
 
@@ -64,6 +76,7 @@ impl Page {
     pub const fn icon(self) -> &'static str {
         match self {
             Self::Media => "page-media.svg",
+            Self::Photo => "page-photo.svg",
             Self::Cut => "page-cut.svg",
             Self::Edit => "page-edit.svg",
             Self::Stage => "page-stage.svg",
@@ -78,6 +91,7 @@ impl Page {
     pub const fn command(self) -> &'static str {
         match self {
             Self::Media => "page.media",
+            Self::Photo => "page.photo",
             Self::Cut => "page.cut",
             Self::Edit => "page.edit",
             Self::Stage => "page.stage",
@@ -93,6 +107,7 @@ impl Page {
         use Panel::*;
         match self {
             Self::Media => &[MediaStorage, MediaPool, SourceViewer, Metadata, AudioMeters],
+            Self::Photo => &[PhotoViewer, PhotoInspector, PhotoAlbum],
             Self::Cut => &[
                 MediaPool,
                 SyncBin,
@@ -173,11 +188,17 @@ pub enum Panel {
     CutTimeline,
     /// Cut page multicam angles synced by timecode (M3-16).
     SyncBin,
+    /// Photo page viewer of the selected still with its toolbar (M3-17).
+    PhotoViewer,
+    /// Photo page Inspector: Raw, Photo, Effects and File tabs (M3-17).
+    PhotoInspector,
+    /// Photo page album strip with its filter column (M3-17).
+    PhotoAlbum,
 }
 
 impl Panel {
-    /// All 31 dockable panels in deterministic order.
-    pub const ALL: [Self; 31] = [
+    /// All 34 dockable panels in deterministic order.
+    pub const ALL: [Self; 34] = [
         Self::MediaStorage,
         Self::MediaPool,
         Self::Metadata,
@@ -209,6 +230,9 @@ impl Panel {
         Self::ScriptConsole,
         Self::CutTimeline,
         Self::SyncBin,
+        Self::PhotoViewer,
+        Self::PhotoInspector,
+        Self::PhotoAlbum,
     ];
 
     /// Stable lowercase snake_case identifier matching `assets/i18n/en.toml` `[panels]`.
@@ -246,6 +270,9 @@ impl Panel {
             Self::ScriptConsole => "script_console",
             Self::CutTimeline => "cut_timeline",
             Self::SyncBin => "sync_bin",
+            Self::PhotoViewer => "photo_viewer",
+            Self::PhotoInspector => "photo_inspector",
+            Self::PhotoAlbum => "photo_album",
         }
     }
 
@@ -284,6 +311,9 @@ impl Panel {
             Self::ScriptConsole => "Console",
             Self::CutTimeline => "Cut Timeline",
             Self::SyncBin => "Sync Bin",
+            Self::PhotoViewer => "Photo Viewer",
+            Self::PhotoInspector => "Photo Inspector",
+            Self::PhotoAlbum => "Album",
         }
     }
 
@@ -311,6 +341,8 @@ impl Panel {
             Self::ScriptConsole => "tools/marker",
             Self::CutTimeline => "pages/page-cut",
             Self::SyncBin => "tools/sync-bin",
+            Self::PhotoViewer | Self::PhotoAlbum => "pages/page-photo",
+            Self::PhotoInspector => "tools/selection",
         }
     }
 }

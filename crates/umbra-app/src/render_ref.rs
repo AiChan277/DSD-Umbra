@@ -329,7 +329,7 @@ fn clip_layer(
                 loaded_frame_to_cpu_working_rgba32f(&l, project.settings.color_science)
             };
             let (a, b, wgt) = umbra_core::retime::blend_frames(c, frame);
-            if c.retime == RetimeInterpolation::FrameBlend && wgt > 1e-6 {
+            let (sw, sh, px) = if c.retime == RetimeInterpolation::FrameBlend && wgt > 1e-6 {
                 // Frame Blend (M3-15): the two source frames around the retimed position.
                 let (sw, sh, pa) = load(a)?;
                 let (_, _, pb) = load(b)?;
@@ -341,6 +341,19 @@ fn clip_layer(
                 (sw, sh, mixed)
             } else {
                 load(umbra_core::retime::source_frame(c, frame))?
+            };
+            // Photo page settings of the still (EMAD 3.5, M3-17).
+            let photo = project.media_pool.photo(*media_id);
+            if photo.is_identity() {
+                (sw, sh, px)
+            } else {
+                umbra_color::photo::apply(
+                    &photo,
+                    &umbra_color::gamut::UMBRA_WIDE_GAMUT,
+                    umbra_color::luma::BT709,
+                    (sw, sh),
+                    &px,
+                )
             }
         }
         ClipSource::Compound(id) => {
@@ -422,8 +435,56 @@ pub(crate) fn retime_fixture(
     Ok(p)
 }
 
-/// Scene-linear frame of `project` on the CPU (tests).
+/// One 128x96 PNG16 still (colour ramps) on a 48x32 timeline for the Photo page goldens (M3-17).
 #[cfg(test)]
+pub(crate) fn photo_fixture(dir: &Path) -> Result<Project, Box<dyn std::error::Error>> {
+    use umbra_app::image_seq::{PngImage, PngPixels, write_png};
+    use umbra_core::project::{MediaItem, MediaKind, MediaMetadata};
+    use umbra_core::time::{FrameRange, Rational};
+    let (w, h) = (128u32, 96u32);
+    std::fs::create_dir_all(dir)?;
+    let mut px = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            // Fine checker on top of the ramps gives Midtone Detail something to act on.
+            let checker = if (x / 2 + y / 2) % 2 == 0 { 1_500 } else { 0 };
+            px.push((x * 480 + checker) as u16);
+            px.push((y * 600 + 2_000) as u16);
+            px.push(((x + y) * 280 + 1_000) as u16);
+        }
+    }
+    write_png(
+        &dir.join("still.png"),
+        &PngImage { width: w, height: h, pixels: PngPixels::Rgb16(px) },
+    )?;
+    let mut p = Project::new("photo");
+    p.settings.timeline_width = w;
+    p.settings.timeline_height = h;
+    let id = umbra_core::ids::MediaId::from_u128(9);
+    p.media_pool.items.push(MediaItem {
+        id,
+        kind: MediaKind::Image,
+        path: "still.png".to_owned(),
+        name: "still".to_owned(),
+        metadata: MediaMetadata { width: w, height: h, ..MediaMetadata::default() },
+        proxy_path: None,
+        waveform_cache: None,
+        fingerprint: None,
+        bin: umbra_core::media::MASTER_BIN,
+        color: None,
+    });
+    let mut tl = umbra_core::timeline::Timeline::new("Main", Rational::FPS_24);
+    tl.video_tracks[0].insert_clip(Clip::new(
+        "still",
+        ClipSource::Media(id),
+        FrameRange::new(0, 1),
+    ))?;
+    p.active_timeline = Some(tl.id);
+    p.timelines.push(tl);
+    Ok(p)
+}
+
+/// Scene-linear frame of `project` on the CPU (tests, Photo page Quick Export).
 pub(crate) fn render_linear(
     project: &Project,
     frame: i64,

@@ -481,6 +481,121 @@ impl SceneCtx<'_, '_> {
         Ok(dst)
     }
 
+    /// Photo page settings of a still (EMAD 3.5, M3-17): `photo_pre`, the two luma blur passes
+    /// when Midtone Detail, Shadows or Highlights are set, then `photo_post`. Mirrors
+    /// `umbra_color::photo::apply`.
+    fn photo(
+        &mut self,
+        img: VirtualImageId,
+        s: &umbra_core::project::PhotoSettings,
+        (sw, sh): (u32, u32),
+        idx: usize,
+    ) -> Result<(VirtualImageId, u32, u32), RenderError> {
+        use umbra_color::photo;
+        let k = umbra_color::luma::BT709;
+        let (w, h) = photo::orient(s, sw, sh).size;
+        let dispatch = [w.div_ceil(8), h.div_ceil(8), 1];
+        let pass = |name: String,
+                    shader: &str,
+                    src: VirtualImageId,
+                    dst: VirtualImageId,
+                    params: Vec<f32>,
+                    extra: Option<VirtualImageId>| {
+            let mut bindings = vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(dst),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&params).to_vec()),
+                },
+            ];
+            if let Some(e) = extra {
+                bindings.push(PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::SampledTexture(e),
+                });
+            }
+            ComputePassDesc {
+                name,
+                shader_path: shader.to_owned(),
+                entry_point: "cs_main".to_owned(),
+                dispatch,
+                bindings,
+            }
+        };
+        let image = |me: &mut Self, n: &str| {
+            me.graph.create_image(ImageDesc::rgba32f(w, h, format!("photo_{n}_{idx}")))
+        };
+        let working = umbra_color::gamut::UMBRA_WIDE_GAMUT;
+        let pre = image(self, "pre")?;
+        let u = photo::pre_uniform(s, &working, k, (sw, sh)).to_vec();
+        self.graph.add_compute_pass(pass(
+            format!("photo_pre_{idx}"),
+            "color/photo_pre.wgsl",
+            img,
+            pre,
+            u,
+            None,
+        ))?;
+        let kv = [k.kr, k.kg, k.kb, 0.0];
+        let blurred = if photo::needs_blur(&s.grade) {
+            let [s0, s1] = photo::sigmas(h);
+            let radius = |s: f32| (3.0 * s).ceil().max(0.0);
+            let sig = [s0, s1, radius(s0), radius(s1)];
+            let hpass = image(self, "blur_h")?;
+            let vpass = image(self, "blur_v")?;
+            let mut u = vec![1.0, 0.0, 1.0, 0.0];
+            u.extend(sig);
+            u.extend(kv);
+            self.graph.add_compute_pass(pass(
+                format!("photo_blur_h_{idx}"),
+                "color/photo_blur.wgsl",
+                pre,
+                hpass,
+                u,
+                None,
+            ))?;
+            let mut u = vec![0.0, 1.0, 0.0, 0.0];
+            u.extend(sig);
+            u.extend(kv);
+            self.graph.add_compute_pass(pass(
+                format!("photo_blur_v_{idx}"),
+                "color/photo_blur.wgsl",
+                hpass,
+                vpass,
+                u,
+                None,
+            ))?;
+            Some(vpass)
+        } else {
+            None
+        };
+        let out = image(self, "post")?;
+        let g = &s.grade;
+        let mut u =
+            vec![g.midtone_detail, g.shadows, g.highlights, f32::from(u8::from(blurred.is_some()))];
+        u.extend(kv);
+        self.graph.add_compute_pass(pass(
+            format!("photo_post_{idx}"),
+            "color/photo_post.wgsl",
+            pre,
+            out,
+            u,
+            Some(blurred.unwrap_or(pre)),
+        ))?;
+        Ok((out, w, h))
+    }
+
     /// Composite `stack` bottom to top over a solid `background`; mirrors `render_ref::render_stack`.
     fn stack(
         &mut self,
@@ -666,13 +781,19 @@ impl SceneCtx<'_, '_> {
                         me.frames_copied_cpu,
                     )
                 };
-                if blend {
+                let (img, sw, sh) = if blend {
                     let (sw, sh, first) = load(self, a)?;
                     let (_, _, second) = load(self, b)?;
                     (self.frame_blend(first, second, wgt, (sw, sh), idx)?, sw, sh)
                 } else {
                     let (sw, sh, img) = load(self, umbra_core::retime::source_frame(clip, frame))?;
                     (img, sw, sh)
+                };
+                let photo = self.project.media_pool.photo(*media_id);
+                if photo.is_identity() {
+                    (img, sw, sh)
+                } else {
+                    self.photo(img, &photo, (sw, sh), idx)?
                 }
             }
             ClipSource::Compound(id) => {
@@ -1577,6 +1698,97 @@ mod tests {
                         (f64::from(g[k]) - want).abs() < 1e-4,
                         "frame {t}: gpu {g:?} cpu {c:?}"
                     );
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// Photo page adjustment cases (M3-17): name, setting and three values.
+    type PhotoCase = (&'static str, fn(&mut umbra_core::project::PhotoSettings, f32), [f32; 3]);
+
+    fn photo_cases() -> Vec<PhotoCase> {
+        vec![
+            ("temp", |s, v| s.grade.temp = v, [-1500.0, 800.0, 2000.0]),
+            ("tint", |s, v| s.grade.tint = v, [-50.0, 25.0, 60.0]),
+            ("lift", |s, v| s.grade.lift.y = v, [-0.05, 0.03, 0.08]),
+            ("gamma", |s, v| s.grade.gamma.y = v, [-0.2, 0.1, 0.25]),
+            ("gain", |s, v| s.grade.gain.y = v, [0.7, 1.2, 1.5]),
+            ("contrast", |s, v| s.grade.contrast = v, [0.7, 1.3, 1.6]),
+            (
+                "pivot",
+                |s, v| {
+                    s.grade.contrast = 1.4;
+                    s.grade.pivot = v;
+                },
+                [0.3, 0.5, 0.6],
+            ),
+            ("midtone_detail", |s, v| s.grade.midtone_detail = v, [-60.0, 40.0, 100.0]),
+            ("shadows", |s, v| s.grade.shadows = v, [-50.0, 50.0, 100.0]),
+            ("highlights", |s, v| s.grade.highlights = v, [-50.0, 50.0, 100.0]),
+            ("saturation", |s, v| s.grade.saturation = v, [0.0, 30.0, 80.0]),
+            ("hue", |s, v| s.grade.hue = v, [20.0, 60.0, 85.0]),
+            (
+                "transform",
+                |s, v| {
+                    s.rotate = v as u8;
+                    s.flip_h = v > 1.5;
+                    s.crop = [0.1, 0.0, 0.0, 0.2];
+                },
+                [1.0, 2.0, 3.0],
+            ),
+        ]
+    }
+
+    /// M3-17 acceptance: every Photo adjustment at three values; the CPU frame equals its golden
+    /// (`tests/golden/expected/photo/`), the GPU frame is within 1 code value of the CPU frame.
+    /// `UMBRA_BLESS=1` rewrites the goldens.
+    #[test]
+    fn photo_adjustments_gpu_match_cpu_goldens() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("umbra_photo_gpu_{}", std::process::id()));
+        let mut project = crate::render_ref::photo_fixture(&dir)?;
+        let golden =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/expected/photo");
+        let bless = std::env::var_os("UMBRA_BLESS").is_some();
+        std::fs::create_dir_all(&golden)?;
+        let shaders_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+        let mut r = GpuRenderer::new(&GpuConfig::from_env()?, shaders_root)?;
+        let media = project.media_pool.items[0].id;
+        for (name, set, values) in photo_cases() {
+            for (i, v) in values.into_iter().enumerate() {
+                let mut s = umbra_core::project::PhotoSettings { media, ..Default::default() };
+                set(&mut s, v);
+                project.media_pool.photos = vec![s];
+                let cpu = crate::render_ref::render_frame(&project, 0, Some(&dir))?;
+                let gpu = r.render_frame(&project, 0, Some(&dir))?;
+                let path = golden.join(format!("{name}_{i}.png"));
+                if bless {
+                    cpu.save(&path)?;
+                }
+                let want = image::open(&path)?.to_rgba8();
+                assert_eq!(
+                    cpu.as_raw(),
+                    want.as_raw(),
+                    "{name} {v}: CPU differs from {}",
+                    path.display()
+                );
+                let max = cpu
+                    .as_raw()
+                    .iter()
+                    .zip(gpu.as_raw())
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap_or(0);
+                assert!(max <= 1, "{name} {v}: GPU differs from CPU by {max}");
+                // Each case changes the picture.
+                if name != "transform" {
+                    let neutral = {
+                        let mut p = project.clone();
+                        p.media_pool.photos.clear();
+                        crate::render_ref::render_frame(&p, 0, Some(&dir))?
+                    };
+                    assert_ne!(cpu.as_raw(), neutral.as_raw(), "{name} {v} has no effect");
                 }
             }
         }

@@ -52,6 +52,30 @@ panels = [
 active = 0
 
 [[pages]]
+page = "Photo"
+windows = []
+
+[pages.dock.Split]
+dir = "Vertical"
+ratio = 0.843
+
+[pages.dock.Split.a.Split]
+dir = "Horizontal"
+ratio = 0.673
+
+[pages.dock.Split.a.Split.a.Tabs]
+panels = ["PhotoViewer"]
+active = 0
+
+[pages.dock.Split.a.Split.b.Tabs]
+panels = ["PhotoInspector"]
+active = 0
+
+[pages.dock.Split.b.Tabs]
+panels = ["PhotoAlbum"]
+active = 0
+
+[[pages]]
 page = "Cut"
 windows = []
 

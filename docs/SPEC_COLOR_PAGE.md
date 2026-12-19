@@ -504,7 +504,8 @@ affected by Lum Mix [RM18 p.2936].
 
 #### 7.1.4 Temperature and Tint
 
-Temp shifts the white balance along the Planckian locus: target white `xy = cct_to_xy(6500 + temp)`
+Temp shifts the white balance along the Planckian locus: target white
+`xy = D65 + cct_to_xy(6500 + temp) - cct_to_xy(6500)` (relative to D65, so Temp 0 is the identity)
 (`gamut::cct_to_xy`, Kim et al. cubic spline approximation, valid 1667..25000 K), adaptation matrix
 `bradford(D65, target)^-1` applied in linear light (decode grading space, apply, encode). Tint moves
 the target white perpendicular to the locus by `tint / 100 * 0.02` in uv (CIE 1960). Both are Gain
@@ -516,7 +517,9 @@ Local contrast: `base = gaussian(Y, sigma = 0.01 * image_height)`, `detail = Y -
 `w = exp(-((Y - 0.5) / 0.25)^2)` (midtone weight), `Y' = Y + (md / 100) * 1.5 * w * detail * edge`, where
 `edge = smoothstep(0, 0.05, |detail|)` for positive values (raises high-detail regions) and
 `1 - smoothstep(0, 0.05, |detail|)` for negative values (softens low-detail regions), matching the
-behaviour described in [RM18 p.2924]. RGB is scaled by `Y' / Y`.
+behaviour described in [RM18 p.2924]. RGB is scaled by `Y' / Y`. Midtone Detail and Shadows /
+Highlights (7.1.6) both read `Y` and the blurs from the luma after Primaries, and the two tone terms
+add into one `Y'`.
 
 #### 7.1.6 Shadows and Highlights
 

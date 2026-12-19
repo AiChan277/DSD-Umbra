@@ -370,9 +370,80 @@ pub struct Bin {
 pub struct MediaPool {
     pub bins: Vec<Bin>,
     pub items: Vec<MediaItem>,
+    /// Photo page settings of still images (EMAD 3.5, M3-17); a still without an entry is
+    /// neutral.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub photos: Vec<PhotoSettings>,
+}
+
+/// Photo page settings of one still (EMAD 3.5): File tab metadata, source transform, crop and the
+/// Photo tab adjustments, which are Color page Primaries fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhotoSettings {
+    pub media: MediaId,
+    /// Star rating 0..=5.
+    pub rating: u8,
+    pub flagged: bool,
+    pub keywords: Vec<String>,
+    /// Source transform: quarter turns clockwise (0..=3), then mirror.
+    pub rotate: u8,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    /// Crop of the transformed image in fractions of its size: left, right, top, bottom.
+    pub crop: [f32; 4],
+    /// Temp, Tint, Lift, Gamma, Gain, Contrast, Pivot, Midtone Detail, Shadows, Highlights,
+    /// Saturation and Hue (the other Primaries fields stay neutral on the Photo page).
+    pub grade: crate::color_graph::Primaries,
+}
+
+impl Default for PhotoSettings {
+    fn default() -> Self {
+        Self {
+            media: MediaId::from_u128(0),
+            rating: 0,
+            flagged: false,
+            keywords: Vec::new(),
+            rotate: 0,
+            flip_h: false,
+            flip_v: false,
+            crop: [0.0; 4],
+            grade: crate::color_graph::Primaries::default(),
+        }
+    }
+}
+
+impl PhotoSettings {
+    /// True when rendering the still is unchanged by these settings.
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        self.rotate.is_multiple_of(4)
+            && !self.flip_h
+            && !self.flip_v
+            && self.crop.iter().all(|c| c.abs() < 1e-6)
+            && self.grade == crate::color_graph::Primaries::default()
+    }
 }
 
 impl MediaPool {
+    /// Photo page settings of `id` (neutral when it has none).
+    #[must_use]
+    pub fn photo(&self, id: MediaId) -> PhotoSettings {
+        self.photos
+            .iter()
+            .find(|p| p.media == id)
+            .cloned()
+            .unwrap_or(PhotoSettings { media: id, ..PhotoSettings::default() })
+    }
+
+    /// Store `p` as the settings of its still.
+    pub fn set_photo(&mut self, p: PhotoSettings) {
+        match self.photos.iter_mut().find(|x| x.media == p.media) {
+            Some(x) => *x = p,
+            None => self.photos.push(p),
+        }
+    }
+
     #[must_use]
     pub fn item(&self, id: MediaId) -> Option<&MediaItem> {
         self.items.iter().find(|m| m.id == id)

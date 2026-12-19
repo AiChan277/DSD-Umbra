@@ -29,6 +29,8 @@ impl CommandContext {
         let b = id.as_bytes();
         if starts_with_bytes(b, b"media.") {
             Self::Page(Page::Media)
+        } else if starts_with_bytes(b, b"photo.") {
+            Self::Page(Page::Photo)
         } else if starts_with_bytes(b, b"cut.") {
             Self::Page(Page::Cut)
         } else if starts_with_bytes(b, b"edit.") {
@@ -52,6 +54,7 @@ impl CommandContext {
         match self {
             Self::Global => "Global",
             Self::Page(Page::Media) => "Media",
+            Self::Page(Page::Photo) => "Photo",
             Self::Page(Page::Cut) => "Cut",
             Self::Page(Page::Edit) => "Edit",
             Self::Page(Page::Stage) => "Stage",
@@ -119,6 +122,7 @@ const fn until(task: &'static str, reason: &'static str) -> CommandAvailability 
 /// Complete registry of command specs (`EMAD 12.4`).
 pub const COMMAND_SPECS: &[CommandSpec] = &[
     spec("page.media", "Switch to Media page", "Workspace", ACTIVE),
+    spec("page.photo", "Switch to Photo page", "Workspace", ACTIVE),
     spec("page.cut", "Switch to Cut page", "Workspace", ACTIVE),
     spec("page.edit", "Switch to Edit page", "Workspace", ACTIVE),
     spec("page.stage", "Switch to Stage page", "Workspace", ACTIVE),
@@ -430,6 +434,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
 /// Legacy `(id, title)` command slice retained for compatibility (`EMAD 12.4`).
 pub const COMMANDS: &[(&str, &str)] = &[
     ("page.media", "Switch to Media page"),
+    ("page.photo", "Switch to Photo page"),
     ("page.cut", "Switch to Cut page"),
     ("page.edit", "Switch to Edit page"),
     ("page.stage", "Switch to Stage page"),
@@ -588,6 +593,7 @@ pub fn command_spec(id: &str) -> Option<CommandSpec> {
 pub const fn page_command_id(page: Page) -> &'static str {
     match page {
         Page::Media => "page.media",
+        Page::Photo => "page.photo",
         Page::Cut => "page.cut",
         Page::Edit => "page.edit",
         Page::Stage => "page.stage",
