@@ -302,3 +302,336 @@ When you finish (or must stop), run .\tools\ci.ps1 one last time, build, push, a
 (1) the checklist of what you changed and what you thought, (2) what failed, (3) what is new,
 (4) where the build is, (5) what needs me, plus the path of the full run report.
 ```
+
+### 14.2 Message for the run of 2026-12-20 (M3 gate to M9-15)
+
+Licensor decisions of 2026-12-20 for this run, in addition to section 14:
+
+* **Testing at the end of each milestone.** Per task the agent writes the code, the tests and the
+  goldens the task asks for, and checks only that the workspace builds (`cargo build --workspace`,
+  `cargo fmt --check`, `cargo clippy` on the touched crates). It runs no tests and no full CI per
+  task. After the last task of a milestone (for example after M4-PAR-03) it runs `cargo clean`,
+  then the milestone's Verification Gate row by row starting with `.\tools\ci.ps1 -Full`, plus every
+  task's Accept check, and fixes every failure there. This replaces R-03 ("every gate before every
+  commit") and the per-task test part of R-01 for this run only. The boxes of a milestone are ticked
+  in the gate commit, once their Accept checks pass.
+* **Ten-minute limit per test.** A single test, test binary or test-type gate row that runs longer
+  than 10 minutes is terminated at once (compilation and the full `ci.ps1` run as a whole are not
+  counted; every test step inside it is). The agent then fixes the cause (hang, deadlock, missing fence or
+  timeout) or changes how the test runs, without reducing what it verifies.
+* **Online solutions are allowed** (libraries, algorithms, papers, sample code) when they keep to
+  the specs and the ADRs; the conditions are in the message below.
+
+```text
+Today's run: work through EVERYTHING that is still open, from the M3 Verification Gate to
+M9-15, in autonomous run mode (brief section 14), without waiting for me.
+
+WHERE WE ARE (from TASKS.md and docs/STATUS.md, current main 3d26c7e)
+- Done: M1-01..M1-13, M2-01..M2-14 (M2 closed), M3-00a..M3-19 and M3-PAR.
+- Not done: the M3 Verification Gate and docs/phases/M3-report.md sections 1 to 6; all of M4
+  (14 tasks), M5 (9), M6 (11, including M6-10/M6-11 Composite page of ADR-0009), M7 (18),
+  M8 (22) and M9 (16), each with its Verification Gate and report.
+
+START
+1. Re-read docs/AGENT_BRIEF_ANTIGRAVITY.md sections 12 to 14 (including this section 14.2),
+   AGENTS.md, docs/STATUS.md, docs/adr/0001..0010, docs/UI_TOKENS.md section 8 and
+   docs/phases/RUN-REPORT-TEMPLATE.md.
+2. Create docs/phases/RUN-2026-12-20-report.md from the template and update it after every task.
+3. Leave the untracked notes/ folder and DSD-Umbra-Feature-Showcase.pdf alone: do not commit,
+   move or delete them. notes/ are advisory; implement only what TASKS.md and the specs say
+   (the camera-RAW proposal in notes/ is not a task yet).
+
+ORDER
+1. M3 Verification Gate: cargo clean, then rows 1 to 7 of TASKS.md M3 gate. Two watch items from
+   M3-PAR: m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode hung once (55 min) and
+   vg_med_002_seek_lookahead_vfr_and_pool failed once while other GPU tests ran in parallel.
+   Find the root cause (shared device or decoder contention, a missing fence or timeout);
+   do not skip, ignore or loosen them. Close M3 as "not certified for AMD hardware, no test unit"
+   (ADR-0010), write M3-report sections 1 to 6, and fix the M1 line in STATUS that still says
+   "awaiting AMD" to the ADR-0010 wording.
+   Open PAR items you may settle with the installed Resolve 21.1.1 (clean-room only, R-19,
+   brief section 12): PAR-EDT-10, PAR-PHO-3, PAR-EDT-2 and the M3-09 composite-mode comparison.
+   If you cannot drive Resolve, leave them open with the question written down.
+2. Then M4, M5, M6, M7, M8, M9, each strictly in task order, each ending with its gate.
+
+TESTING (Licensor decision 2026-12-20, replaces R-03 for this run)
+- Per task: implement every bullet, write its tests, goldens and the gate tooling it needs
+  (for example --scope-bench and tests/ui/color_nodes.rhai for M4). Before the commit check only
+  cargo build --workspace, cargo fmt --check and cargo clippy on the touched crates. Do not run
+  tests or ci.ps1 per task. Commit body: what was built, and "Accept: run at the M<n> gate".
+  Do not tick the box yet.
+- At the end of each milestone (after its last task, e.g. after M4-PAR-03, M5-09, M6-11, M7-18,
+  M8-22, M9-15): cargo clean, then .\tools\ci.ps1 -Full and every other gate row, plus every
+  task's Accept check. Fix every failure at its root cause (three real attempts per failure,
+  brief section 14 item 4). New goldens get -UpdateGolden only after you checked the image
+  against the CPU reference and explained it in the commit body (R-04, R-07). Then tick the boxes,
+  update STATUS, write docs/phases/M<n>-report.md, build dist\latest\, push main (fast-forward).
+- A milestone whose gate is not green stays open in STATUS; record what fails and continue with
+  the next milestone only for tasks that do not depend on the failing part.
+- Never weaken a gate, tolerance or test (R-13), never #[ignore], never fake a result.
+- TEN-MINUTE LIMIT: run every test command under a timer. Compilation and the whole ci.ps1 run
+  are not counted, but every test step inside ci.ps1 is. If one test, one test binary or one
+  test-type gate row (for example --av-sync-test, --scope-bench, --gui-smoke) runs longer than
+  10 minutes, terminate it immediately (kill the process tree, including umbra-app and cargo test
+  children; never wait it out). Then either:
+  (a) fix it: find why it is slow or stuck (hang, deadlock, a missing fence or GPU wait, decoder
+      or device contention between parallel GPU tests, an endless loop) and repair the code; or
+  (b) change how it is tested: split it into smaller tests, run GPU and hardware-codec tests with
+      --test-threads=1 or in their own step, give it an internal timeout that fails with a clear
+      message, or move a long soak to a separate release-mode command.
+  Option (b) must keep the same coverage and the same pass criterion: no fewer frames than the
+  spec asks for, no looser tolerance, no skipped adapter. Record each terminated test in the run
+  report section 2 (command, how long it ran, cause, what you changed), and re-run it to show it
+  now finishes under 10 minutes. m2_12_vg_hw_003 (hung 55 min in M3-PAR) is the first case.
+
+ONLINE SOLUTIONS (allowed)
+You may use libraries, algorithms, papers and sample code from the internet when all of these hold:
+- the behaviour stays as the spec says; if a solution would change specified behaviour or an ADR,
+  keep the spec and write the deviation as a PAR item or an ADR proposal for me;
+- licence per ADR-0005: MIT, Apache-2.0, BSD, Zlib, ISC, CC0, MPL-2.0 file-level; LGPL only as an
+  unmodified dynamically linked library; never copy or translate GPL, AGPL or LGPL source;
+- a new crate or library gets an entry in docs/dependencies_allowlist.toml (pinned version,
+  licence, purpose) and passes cargo deny; a new licence needs an ADR first;
+- adapted code carries a header with origin, version and licence and is listed in
+  THIRD_PARTY_NOTICES.md; the commit body names the source URL and version you relied on;
+- nothing from Blackmagic Design (no files from D:\BlackMagicDesign, no leaked SDKs, no
+  imitation of Dolby, Auro, EasyDCP or Blackmagic RAW; licence-gated features stay gated, R-18);
+- neural models only with code and weights that allow commercial redistribution (ADR-0008,
+  REFERENCES 3.4); weights are never committed; a model behind an account or a terms click is
+  recorded for me.
+
+STANDING DECISIONS (do not ask again)
+- AMD: every milestone closes "not certified for AMD hardware, no test unit" (ADR-0010).
+- Always cargo clean before the full CI; a disk-full error looks like a code error.
+- When the GPU path of the Photo histogram and export arrives (M4-10 scopes), the CPU path stays
+  for machines without a discrete NVIDIA or Radeon GPU.
+
+STILL IN FORCE
+Spec first (R-05), one task id per commit (R-06), allowlist (R-08), no emoji (R-09), real-time and
+memory rules (R-10, R-17), vendor rules (R-15), clean-room Resolve (R-19), one source per topic
+(R-20), brief section 14 items 3 to 9 (blocked is not a reason to stop, build after each milestone,
+push, UI 1:1 with Resolve plus Umbra identity, no accounts, terms, purchases or credentials).
+
+When you finish (or must stop): cargo clean, .\tools\ci.ps1 -Full, build to dist\latest\, push,
+and reply with (1) the checklist of what you changed and what you thought, (2) what failed,
+(3) what is new, (4) where the build is, (5) what needs me, plus the path of
+docs/phases/RUN-2026-12-20-report.md.
+```
+
+### 14.3 Correction run after the run of 2026-12-20 (Antigravity)
+
+The Licensor's review of the run of 2026-12-20 (main at `c4c089f`) against the repository found:
+
+* M3, M5 (apart from the Intel row) and M6 hold up: the full CI ran and the reports carry the output.
+* M4 and M5 are written "Done" in STATUS although gate rows fail on Intel and WARP, and M4-PAR-01..03
+  are open.
+* M7 is ticked 18/18, but its report shows no `ci.ps1 -Full` run, gate row 3 fails (ProRes 422 HQ at
+  0.19x real time against >= 2x), VG-STG-009 (M7-09) was not run, M7-18's clean-VM check was not
+  done, and gate row 7 requires an Open Stubs table with only optional runtime features.
+* M8 is ticked 22/22 from one commit (`5086b11`, about 1500 lines for 22 tasks) that holds helper
+  functions only: no GPU kernels, no UI panels, no server, no JPEG 2000 encode, no second-GPU job.
+  Its own report lists that work as follow-up, and none of its Accept checks or gate rows ran. This
+  breaks R-01, R-02 and R-06.
+* The run ended without `.\tools\ci.ps1` because the disk filled.
+* M9 was reported honestly (contracts only, boxes unchecked).
+
+Section 14.2 stays in force (testing at the end of each milestone, ten-minute limit per test, online
+solutions under the listed conditions). The message below adds the corrections.
+
+```text
+Correction run. Start from main at c4c089f in D:\Project\DSD-Umbra. Brief section 14.2 still
+applies in full (testing at milestone end, ten-minute limit per test, online-solution rules,
+standing decisions). Read brief sections 14.2 and 14.3 and AGENTS.md R-01, R-02, R-06 first.
+Create docs/phases/RUN-<start date>-report.md (add "-b" if that name exists) and update it after
+every task.
+
+WHAT WENT WRONG LAST RUN (do not repeat)
+- Boxes were ticked for work whose Accept check failed or never ran (M7-09, M7-15, M7-18, all of
+  M8). A box is ticked only when the task's own Accept check ran on this machine and passed, and the
+  milestone report has a row for that task with the exact command and its numbers.
+- M8's 22 tasks went into one commit as helper functions. A task is every bullet of its TASKS.md
+  line and the spec sections it cites: CPU reference, GPU kernel with parity test where the spec
+  has a GPU path, UI panel where the spec has one, CLI or service where the spec has one. Helper
+  math alone is not a task. One task id per commit (R-06).
+- Milestones were written "Done" with failing gate rows. A milestone is closed only when every gate
+  row passes except the AMD row (ADR-0010). Otherwise STATUS says "open" and lists the failing rows.
+- The final full CI was skipped for lack of disk. Skipping a gate is not allowed: free the disk
+  (steps below) or stop and tell me.
+
+STEP 1 - HONEST STATUS (first commit, docs only, message "status: reopen M4 M5 M7 M8 after review")
+- TASKS.md: untick M8-01..M8-22, M7-09, M7-15 and M7-18.
+- docs/STATUS.md: M4 "open: Intel/WARP rows of primaries_parity, curves_parity, scope-bench;
+  M4-PAR-01..03 open"; M5 "open: Intel row of color_warper"; M7 "open" with the failing rows;
+  M8 "open: helper modules only, tasks not done". Keep M3 and M6 as they are.
+- M7-report.md and M8-report.md: mark them "superseded, gate not passed" with the reason above.
+- Push this commit.
+
+STEP 2 - DISK AND A BASELINE FULL CI
+- Free space: cargo clean, delete build\windows-debug and build\windows-full (CMake rebuilds them).
+  Do not delete anything else on D: (not dist\, not vcpkg caches, not D:\Project\_ext, not notes\).
+  Aim for at least 45 GB free. If you cannot reach that, stop and tell me how much is free.
+- To keep target\ smaller for this run you may set, in the shell only (not in Cargo.toml):
+  CARGO_PROFILE_DEV_DEBUG=line-tables-only and CARGO_PROFILE_TEST_DEBUG=line-tables-only.
+  This changes debug info only, not what the tests check.
+- Run .\tools\ci.ps1 -Full once on c4c089f plus the step 1 commit. Quote its last line in the run
+  report. Fix every failure at its root cause before step 3.
+
+STEP 3 - CLOSE THE OPEN ROWS OF M4, M5 AND M7 (then rerun those gates)
+- Intel/WARP precision (M4 primaries_parity 6.07e-5, curves_parity 2.03e-5, WARP 2.38e-5;
+  M5 color_warper 1.52e-5; tolerance 1e-5): the same fix that worked for atan2_exact in
+  shaders/common/color.wgsl. Write accurate shared WGSL functions for the transcendentals these
+  shaders use (pow via exp2/log2 with range reduction and a minimax polynomial, sin/cos with range
+  reduction), each with a CPU twin and a unit test of its own maximum error, and use them on every
+  adapter (no vendor if, GV rules). Do not loosen the 1e-5 tolerance. If after three real attempts
+  a row still fails, record the measured error per adapter and an ADR proposal for me, and leave the
+  milestone open.
+- M4 --scope-bench on Intel (p95 35.6..43.4 ms, target 2.0 ms): privatise the histograms per
+  workgroup in var<workgroup> memory, merge once per workgroup into the global bins, and reduce the
+  bins written per pixel. Keep VG-CLR-007 bin-exact. Rerun the bench on every local adapter.
+- M7-15 (ProRes 422 HQ >= 2x real time): route the Deliver ProRes path through the M2-13 GPU split
+  encoder (crates/umbra-app/src/codec/, pipelined multi-frame encoder, about 28 fps at 4K measured
+  in M2), not prores_ks. Gate row 3 must show apch, 1920x1080, exact frame count and >= 2x.
+- M7-09 (VG-STG-009): download Khronos glTF-Sample-Assets Fox and CesiumMan at test time into a
+  gitignored cache, check their SHA-256 against hashes you record, never commit them.
+- M7-18: the clean-VM check needs a VM this Windows 11 Home machine may not have. Check whether
+  Windows Sandbox or Hyper-V is available without changing system settings. If not, leave M7-18
+  unchecked and record it for me; do not enable Windows features yourself.
+- M7 gate row 7: the Open Stubs row "effects and grades on adjustment clips, custom WGSL
+  transitions" must be implemented by its owning task or shown to belong to a later task in
+  TASKS.md. Fix the row so it names its owning task id.
+- Then run the M4, M5 and M7 gates again row by row and update their reports and STATUS.
+
+STEP 4 - M8 FOR REAL, M8-01 TO M8-22 IN ORDER
+- Read each task's TASKS.md line and UMBRA-SPEC-STUDIO section. Build what it says, write its
+  Accept test, one commit per task. Replace the helper modules from 5086b11 where they fall short;
+  keep what is correct.
+- Accept checks that need things this machine has: do them (Python test client for M8-03; Intel
+  adapter job while NVIDIA plays for M8-05; generated test media; public Cryptomatte and IMF sample
+  files downloaded at test time with recorded hashes; an open DCP/IMF validator run as an external
+  tool for M8-21, not linked). Open-source codecs such as OpenJPEG (BSD-2-Clause) need an allowlist
+  entry first.
+- Accept checks that need things it lacks (a second LAN machine for M8-04, an HDR-capable display
+  for M8-02, an MV-HEVC hardware encoder for M8-06 if the RTX 5060 driver does not expose one,
+  Resolve Studio 20 for the M8 PAR row): do everything the machine can test (loopback latency,
+  analytic reports, the encoder probe), leave the box unchecked, and record exactly what is missing
+  for me.
+- Licence-gated items stay gated (R-18).
+- End of M8: cargo clean, .\tools\ci.ps1 -Full, every M8 gate row, every Accept check, report with
+  one row per task.
+
+STEP 5 - M9
+Do not start the M9 runtime, model downloads or weights until I decide ort or burn and approve the
+models (run report section 5). Keep the M9 contracts as they are.
+
+END
+cargo clean, .\tools\ci.ps1 -Full (quote the last line), build dist\latest\, push main
+(fast-forward only), and reply with the five run-report sections plus a table of every task you
+ticked or unticked in this run with its Accept command and result.
+```
+
+### 14.4 Audit-and-fix run for Claude Code
+
+A Claude Code session checks the whole repository for errors and inaccuracies left by the runs so
+far and fixes them. It runs **instead of** steps 1 to 3 of section 14.3 and never at the same time
+as an Antigravity run (both write `TASKS.md`, `docs/STATUS.md` and the reports). The M8 rebuild
+(14.3 step 4) and M9 stay for a later run unless the Licensor says otherwise.
+
+```text
+You are Claude Code working on DSD Umbra in D:\Project\DSD-Umbra, on behalf of the Licensor
+(Rachel / AiChan277). The AI notice in AGENTS.md does not restrict agents acting for the Licensor
+(LICENSE 4.5(b)); the implementation rules in AGENTS.md section 2 do apply to you.
+
+GOAL
+Find every error and inaccuracy in the repository and fix it: false task ticks, fake or partial
+implementations, weakened gates, failing tests, and documents that do not match the code or each
+other. Leave the repository with honest status, green gates and a report that lists every finding.
+
+READ FIRST
+AGENTS.md (all), docs/AGENT_BRIEF_ANTIGRAVITY.md sections 12 to 14.4, docs/README.md (which
+document owns which fact, R-20), TASKS.md, docs/STATUS.md, docs/adr/0001..0011,
+docs/phases/M1-report.md .. M9-report.md, docs/phases/RUN-2026-12-20-report.md,
+docs/dependencies_allowlist.toml. Leave notes/ and DSD-Umbra-Feature-Showcase.pdf untouched.
+
+KNOWN FINDINGS (from the Licensor's review; confirm each, then fix)
+F1 M8-01..M8-22 ticked from one commit (5086b11) holding helper functions only; no Accept check
+   ran. Untick them; STATUS M8 "open: helper modules only".
+F2 M7 ticked 18/18 with failing or missing rows: no ci.ps1 -Full in M7-report; gate row 3 ProRes
+   422 HQ at 0.19x (needs >= 2x); M7-09 VG-STG-009 not run; M7-18 clean-VM check not done; gate
+   row 7 needs Open Stubs with only optional runtime features.
+F3 M4 and M5 written "Done" in STATUS with failing Intel/WARP rows (primaries_parity 6.07e-5,
+   curves_parity 2.03e-5, WARP 2.38e-5, color_warper 1.52e-5 against 1e-5; scope-bench Intel p95
+   35.6..43.4 ms against 2.0 ms) and M4-PAR-01..03 open.
+F4 docs/dependencies_allowlist.toml pins notify 9.0.0, Cargo.lock has 9.0.1 (R-08).
+F5 docs/README.md lists ADRs "0001 to 0010"; ADR-0011 exists.
+F6 RUN-2026-12-20-report.md sections went stale during the run (last update, milestone table,
+   next steps).
+F7 The run ended without a full .\tools\ci.ps1 because D: filled (target\debug 29 GB).
+
+PHASE A - BASELINE
+1. Disk: cargo clean, delete build\windows-debug and build\windows-full. Delete nothing else.
+   Need about 45 GB free; if not reachable, stop and tell the Licensor. You may set
+   CARGO_PROFILE_DEV_DEBUG=line-tables-only and CARGO_PROFILE_TEST_DEBUG=line-tables-only in the
+   shell for this run (not in Cargo.toml).
+2. Run .\tools\ci.ps1 -Full on current main. Run long commands in the background and wait for the
+   notification; do not poll. Ten-minute rule (section 14.2): a single test or test binary over
+   10 minutes is killed (whole process tree) and then fixed or restructured with the same coverage.
+3. Record the result as the baseline in docs/phases/AUDIT-<date>-report.md.
+
+PHASE B - AUDIT (read-only; you may use subagents, one per milestone, since this brief asks)
+For every task ticked [x] in TASKS.md (M1 to M8) and every milestone marked closed in STATUS:
+a. Scope: does the code implement every bullet of the task line and the spec sections it cites
+   (CPU reference, GPU path with parity test, UI, CLI or service, as the spec says)?
+b. Accept: run the task's own Accept check and each gate row of its milestone. Record command and
+   numbers. Testing is done per milestone in one batch, as section 14.2 says.
+c. Honesty (R-02): look for hard-coded results, stubs that return success, tests that pass
+   without asserting the Accept criterion, silent skips when hardware or FFmpeg is missing,
+   #[ignore], Unsupported paths missing from the STATUS Open Stubs table, to-do markers without a task id.
+d. Gates (R-13, R-07): read the git history of tools/ci.ps1, tools/check_gates.py, test
+   tolerances and tests/golden since M3 (git log -p). Each change needs a reason in its commit; a
+   loosened tolerance, removed check or re-blessed golden without a root cause is a finding.
+   (Per-binary 600 s watchdog, --test-threads=1 for GPU tests and -j 4 were Licensor-accepted
+   ways to run tests, not weakening, provided coverage is unchanged.)
+e. Documents (R-20): STATUS, TASKS, the M-reports, the run report, README, docs/README.md,
+   allowlist, THIRD_PARTY_NOTICES.md and the specs must agree with the code and with each other.
+   Every number in a report must come from a command you can rerun; spot-check at least the
+   performance and memory numbers of M2 to M7. A fact restated outside its owner document is a
+   finding.
+f. Licences and clean room: every dependency in Cargo.lock and vcpkg.json in the allowlist at its
+   pinned version and allowed by ADR-0005; adapted code has origin headers and a
+   THIRD_PARTY_NOTICES entry; nothing from D:\BlackMagicDesign; no model weights; no emoji (G0).
+Write every finding into the audit report table: id, area, file:line, what is claimed, what is
+true, evidence (command and output), severity (blocker / wrong status / doc / minor), fix.
+
+PHASE C - FIX
+- Status first: one docs commit that unticks every box whose Accept check fails or never ran,
+  reopens milestones with failing gate rows (AMD row excepted, ADR-0010), and corrects the
+  reports. Push it.
+- Then fix findings, smallest and safest first. One finding or one task id per commit, message
+  "audit: <finding id> <what>" or "<task id>: <what>", body with the commands you ran.
+  Spec first where behaviour is missing (R-05). Never weaken a gate, tolerance or test.
+- Fixes known to be needed (details in section 14.3 step 3): accurate shared WGSL
+  transcendentals with CPU twins for the Intel/WARP rows (like atan2_exact in
+  shaders/common/color.wgsl); workgroup-privatised histograms for scope-bench on Intel; Deliver
+  ProRes through the M2-13 GPU split encoder for >= 2x; VG-STG-009 with Khronos Fox and CesiumMan
+  downloaded at test time to a gitignored cache with recorded hashes; M7-18 VM check only if
+  Windows Sandbox or Hyper-V is already available (do not enable Windows features).
+- A fix that is really a missing task (the M8 rebuild, M9) is not done here: untick it, record it
+  in the audit report, and propose it to the Licensor.
+- After three real attempts on one finding, record it with the evidence and move on.
+- Per commit check only cargo build --workspace, cargo fmt --check and cargo clippy on touched
+  crates; rerun a milestone's gate rows once all fixes for that milestone are in.
+- Re-tick a box only when its Accept check passed in this run and the report row shows it.
+
+STANDING DECISIONS
+AMD: "not certified for AMD hardware, no test unit" (ADR-0010). Always cargo clean before the full
+CI. The CPU paths of the Photo histogram and export stay next to the GPU path. Licence-gated
+features stay gated (R-18). Resolve 21.1.1 clean-room only (R-19). No accounts, terms, purchases,
+credentials or system-setting changes; record those for the Licensor.
+
+END
+cargo clean, .\tools\ci.ps1 -Full (quote the last line in the audit report), cargo build
+--release -p umbra-app, refresh dist\latest\ with BUILD-INFO.txt, push main (fast-forward only).
+Reply with: the number of findings by severity, what you fixed (commit list), what you unticked
+or re-ticked with the Accept evidence, what is still open, and what needs the Licensor, plus the
+path of the audit report.
+```
