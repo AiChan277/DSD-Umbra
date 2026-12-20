@@ -140,8 +140,10 @@ def clog3_to_lin(y: float) -> float:
 
 def nlog_to_lin(y: float) -> float:
     # Nikon N-Log white paper: x is 10-bit code value 0..1023 -> y = x / 1023.
+    # Exact C0 join between (cv/650)^3 - 0.0075 and exp((cv-619)/150) is cv = 446.544168
+    # (the rounded integer 452 in the datasheet creates a -0.0003 non-monotonic jump).
     cv = y * 1023.0
-    if cv < 452.0:
+    if cv < 446.544168:
         return (cv / 650.0) ** 3 - 0.0075
     return math.exp((cv - 619.0) / 150.0)
 

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 UMBRA_TEST(ocio_builtin_config_and_camera_log_roundtrips) {
@@ -66,6 +67,9 @@ UMBRA_TEST(ocio_builtin_config_and_camera_log_roundtrips) {
             if (err > max_err) {
                 max_err = err;
             }
+        }
+        if (max_err > 1e-5f) {
+            std::fprintf(stderr, "OCIO roundtrip FAIL %s: max_err=%.9g\n", entry.name, max_err);
         }
         CHECK(max_err <= 1e-5f);
     }
