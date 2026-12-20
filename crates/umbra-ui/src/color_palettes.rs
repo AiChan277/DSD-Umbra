@@ -12,6 +12,7 @@ pub enum PaletteTab {
     PrimariesWheels,
     PrimariesBars,
     LogWheels,
+    HdrWheels,
     RgbMixer,
 }
 
@@ -70,6 +71,10 @@ pub fn draw_primaries_palette(
     ui.same_line();
     if ui.small_button("Log") {
         *tab = PaletteTab::LogWheels;
+    }
+    ui.same_line();
+    if ui.small_button("HDR") {
+        *tab = PaletteTab::HdrWheels;
     }
     ui.same_line();
     if ui.small_button("RGB Mixer") {
@@ -160,6 +165,29 @@ pub fn draw_primaries_palette(
                 changed |= ui.slider(format!("{name} R"), &mut arr[0], -1.0, 1.0);
                 changed |= ui.slider(format!("{name} G"), &mut arr[1], -1.0, 1.0);
                 changed |= ui.slider(format!("{name} B"), &mut arr[2], -1.0, 1.0);
+            }
+        }
+        PaletteTab::HdrWheels => {
+            let h = &mut corrector.hdr;
+            changed |= ui.slider("Zone Pivot", &mut h.zone_pivot_stops, -4.0, 4.0);
+            changed |= ui.slider("Black Offset", &mut h.black_offset, -0.1, 0.1);
+            ui.separator();
+            for (name, z) in [
+                ("Black", &mut h.black),
+                ("Dark", &mut h.dark),
+                ("Shadow", &mut h.shadow),
+                ("Light", &mut h.light),
+                ("Highlight", &mut h.highlight),
+                ("Specular", &mut h.specular),
+                ("Global", &mut h.global),
+            ] {
+                changed |= ui.checkbox(format!("{name} On"), &mut z.enabled);
+                changed |= ui.slider(format!("{name} Exp"), &mut z.exposure_stops, -4.0, 4.0);
+                changed |= ui.slider(format!("{name} Sat"), &mut z.saturation, 0.0, 2.0);
+                if name != "Global" {
+                    changed |= ui.slider(format!("{name} Range"), &mut z.range_stops, -8.0, 8.0);
+                    changed |= ui.slider(format!("{name} Falloff"), &mut z.falloff, 0.05, 3.0);
+                }
             }
         }
         PaletteTab::RgbMixer => {

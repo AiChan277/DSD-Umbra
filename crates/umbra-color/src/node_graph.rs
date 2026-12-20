@@ -8,9 +8,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::color_mgmt::{OutputTransform, TransferKind, apply_output_transform};
 use crate::gamut::{self, DMat3, Primaries};
+use crate::hdr_wheels;
 use crate::log_wheels;
 use crate::luma::LumaWeights;
 use crate::primaries;
+use crate::transfer::umbra_intermediate;
 use crate::ycbcr::{InputTransfer, is_analytic_color_space, resolve_src_primaries};
 use umbra_core::color_graph::{
     BlurMode, ColorNode, ColorNodeKind, Corrector, Curves, Edge, Grade, HdrWheels, KeyOp, KeyTab,
@@ -213,9 +215,6 @@ pub fn validate_corrector_support(c: &Corrector) -> Result<(), GradeError> {
     }
     if c.lut.is_some() {
         return Err(GradeError::Unsupported("node LUT (M4-05)".into()));
-    }
-    if !is_neutral_hdr(&c.hdr) {
-        return Err(GradeError::Unsupported("HDR wheels (M4-08)".into()));
     }
     if !is_neutral_curves(&c.curves) {
         return Err(GradeError::Unsupported("Curves (M4-09)".into()));
@@ -505,6 +504,19 @@ pub fn eval_corrector_pixel(
     if c.primaries.temp.abs() > 1e-6 || c.primaries.tint.abs() > 1e-6 {
         let wb = primaries::temp_tint_matrix(c.primaries.temp, c.primaries.tint);
         px = primaries::apply_temp_tint(px, wb);
+    }
+    if !is_neutral_hdr(&c.hdr) {
+        let lin = [
+            umbra_intermediate::decode(f64::from(px[0])) as f32,
+            umbra_intermediate::decode(f64::from(px[1])) as f32,
+            umbra_intermediate::decode(f64::from(px[2])) as f32,
+        ];
+        let graded_lin = hdr_wheels::apply(&c.hdr, lin, weights);
+        px = [
+            umbra_intermediate::encode(f64::from(graded_lin[0])) as f32,
+            umbra_intermediate::encode(f64::from(graded_lin[1])) as f32,
+            umbra_intermediate::encode(f64::from(graded_lin[2])) as f32,
+        ];
     }
     px = match plan_corrector_stage(c, mode) {
         CorrectorStagePlan::PassThrough => px,

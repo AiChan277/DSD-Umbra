@@ -55,6 +55,21 @@ struct PrimariesExtrasUniform {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct HdrZoneUniform {
+    a: [f32; 4],
+    b: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct HdrUniform {
+    zones: [HdrZoneUniform; 7],
+    pivot: [f32; 4],
+    luma_k: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct LogUniform {
     shadow: [f32; 4],
     midtone: [f32; 4],
@@ -555,11 +570,14 @@ impl GpuGraphCompiler<'_, '_> {
         // Compute effective node key in `.a` (`SPEC_COLOR 6.6`).
         let key_tex = self.emit_node_key(inp, key_in, &c.key, force_input_invert)?;
 
-        let pre = if c.primaries.temp.abs() > 1e-6 || c.primaries.tint.abs() > 1e-6 {
+        let mut pre = if c.primaries.temp.abs() > 1e-6 || c.primaries.tint.abs() > 1e-6 {
             self.emit_extras(inp, c, true, false)?
         } else {
             inp
         };
+        if !umbra_color::node_graph::is_neutral_hdr(&c.hdr) {
+            pre = self.emit_hdr_wheels(pre, &c.hdr)?;
+        }
 
         let mut graded = match plan_corrector_stage(c, CompileMode::Auto) {
             CorrectorStagePlan::PassThrough => pre,
@@ -737,6 +755,68 @@ impl GpuGraphCompiler<'_, '_> {
                 },
             ],
         })?;
+        Ok(out)
+    }
+
+    fn emit_hdr_wheels(
+        &mut self,
+        src: VirtualImageId,
+        h: &umbra_core::color_graph::HdrWheels,
+    ) -> Result<VirtualImageId, RenderError> {
+        // HDR wheels operate in scene-linear (`SPEC_COLOR 7.3`), bracketed with Umbra Intermediate.
+        let lin_in = self.new_img("hdr_lin_in")?;
+        let n_in = self.next_name("hdr_dec_p");
+        add_csc(self.graph, src, lin_in, &n_in, DMat3::IDENTITY, [1.0, 0.0, 0.0, 100.0], [0.0; 4])?;
+        let zs = umbra_color::hdr_wheels::zones_array(h);
+        let u = HdrUniform {
+            zones: std::array::from_fn(|i| HdrZoneUniform {
+                a: [
+                    if zs[i].enabled { 1.0 } else { 0.0 },
+                    zs[i].range_stops,
+                    zs[i].falloff,
+                    zs[i].exposure_stops,
+                ],
+                b: [zs[i].chroma[0], zs[i].chroma[1], zs[i].saturation, 0.0],
+            }),
+            pivot: [h.zone_pivot_stops, h.black_offset, 0.0, 0.0],
+            luma_k: [self.weights.kr, self.weights.kg, self.weights.kb, 0.0],
+        };
+        let lin_out = self.new_img("hdr_lin_out")?;
+        let name = self.next_name("hdr_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name,
+            shader_path: "color/hdr_wheels.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(lin_in),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(lin_out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+                },
+            ],
+        })?;
+        let out = self.new_img("hdr_out")?;
+        let n_out = self.next_name("hdr_enc_p");
+        add_csc(
+            self.graph,
+            lin_out,
+            out,
+            &n_out,
+            DMat3::IDENTITY,
+            [0.0, 1.0, 0.0, 100.0],
+            [0.0; 4],
+        )?;
         Ok(out)
     }
 

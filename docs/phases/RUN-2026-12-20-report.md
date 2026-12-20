@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:11 +07:00 |
-| Start commit / last commit | `3d26c7e` / `fe7391e` (committing M4-07) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:12 +07:00 |
+| Start commit / last commit | `3d26c7e` / `58238c5` (committing M4-08) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -36,7 +36,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-07 Log wheels - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `crates/umbra-core/src/color_graph.rs` (`LogWheels::low_soft`, `high_soft` default 0.0), `crates/umbra-color/src/log_wheels.rs` (`zone_weights_soft`, soft-range partition-of-unity unit tests), `shaders/color/log_wheels.wgsl` (`soft: vec4f`), `crates/umbra-app/src/color_graph_gpu.rs`, `crates/umbra-ui/src/color_palettes.rs` (`Log` tab), `crates/umbra-app/tests/log_wheels_parity.rs` (4096 px x 64 states GPU vs CPU `<= 1e-5`).
   - What I thought: Kept `low_soft` / `high_soft` defaulting to `0.0` (`#[serde(default)]`) so existing RON grades and `SPEC_COLOR 7.2`'s fixed `[0, low_range]`/`[high_range, 1]` smoothstep widths remain unchanged until explicitly adjusted. Centered soft transition bands symmetrically around `low_range`/`high_range` when `soft > 0`.
-- [ ] M4-08 HDR wheels - NOT STARTED
+- [ ] M4-08 HDR wheels - IMPLEMENTED (Accept: run at the M4 gate)
+  - Changed: `crates/umbra-color/src/hdr_wheels.rs` (`zones_array`, `zone_weight`, `partition_weights`, `apply`, monotonicity/coverage/identity unit tests), `crates/umbra-color/src/lib.rs`, `crates/umbra-color/src/node_graph.rs` (scene-linear bracketed HDR stage), `crates/umbra-app/src/color_graph_gpu.rs` (`emit_hdr_wheels` bracketed with Umbra Intermediate decode/encode), `crates/umbra-ui/src/color_palettes.rs` (`HDR` tab), `crates/umbra-app/tests/hdr_wheels_parity.rs` (4096 px GPU vs CPU `<= 1e-5`).
+  - What I thought: Kept HDR wheels strictly in scene-linear light per `SPEC_COLOR 7.3` by bracketing with `umbra_intermediate_decode`/`encode` (`csc.wgsl` modes `1->0` and `0->1`) in both CPU and GPU compilers. Verified dark zones monotonically decrease and bright zones monotonically increase across `-10..+10` stops with complementary boundary sum `1.0`.
 - [ ] M4-09 Curves - NOT STARTED
 - [ ] M4-10 Scopes - NOT STARTED
 - [ ] M4-11 Color viewer tools - NOT STARTED
@@ -164,6 +166,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Implement M4-08 (HDR wheels CPU reference, node graph integration, UI tab, zone tests, GPU parity).
-2. Continue through M4-09..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
+1. Implement M4-09 (Curves: Fritsch-Carlson custom YRGB, periodic Catmull-Rom HSL, soft clip, 1024x9 bake, enable `criterion`, bench, GPU parity).
+2. Continue through M4-10..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
 3. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.

@@ -14,6 +14,7 @@
 
 pub mod color_mgmt;
 pub mod gamut;
+pub mod hdr_wheels;
 pub mod log_wheels;
 pub mod luma;
 pub mod lut;
