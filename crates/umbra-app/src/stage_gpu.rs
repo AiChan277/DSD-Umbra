@@ -52,6 +52,434 @@ pub struct BlendUniform {
     pub luma_k: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct Flat3dCamUniform {
+    pub view_proj: [[f32; 4]; 4],
+    pub view: [[f32; 4]; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct Flat3dMatUniform {
+    pub base: [f32; 4],
+    pub style: [f32; 4],
+    pub light: [f32; 4],
+    pub shadow_tint: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct OutlineUniform {
+    pub a: [f32; 4],
+    pub color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct Flat3dVertexGpu {
+    pos: [f32; 3],
+    nrm: [f32; 3],
+    uv: [f32; 2],
+    j: [u32; 4],
+    w: [f32; 4],
+}
+
+/// Emit `stage/outline.wgsl` edge outline pass from the Flattened-3D G-buffer (`SPEC_STAGE §9.3`).
+#[allow(clippy::too_many_arguments)]
+pub fn emit_outline_gpu(
+    graph: &mut RenderGraph,
+    name: String,
+    src_color: BindingResourceDesc,
+    gbuf: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    width_px: f32,
+    depth_thresh: f32,
+    normal_thresh: f32,
+    opacity: f32,
+    color: [f32; 4],
+) -> Result<VirtualImageId, GpuError> {
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    let u = OutlineUniform { a: [width_px, depth_thresh, normal_thresh, opacity], color };
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "stage/outline.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: src_color },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+            PassBindingDesc { group: 1, binding: 1, resource: gbuf },
+        ],
+    })?;
+    Ok(out)
+}
+
+/// Render a skinned 3D mesh on GPU with `shaders/stage/flat3d_toon.wgsl`, returning
+/// `(color_rgba32f_view, gbuf_rgba32f_view)` (`SPEC_STAGE_PAGE.md` §9; M7-05, M7-06).
+#[allow(clippy::too_many_arguments)]
+pub fn render_flat3d_gpu(
+    gpu: &GpuDevice,
+    shaders: &mut umbra_gpu::shader_cache::ShaderCache,
+    mesh: &umbra_stage::flat3d::Mesh3d,
+    joints: &[umbra_stage::glam::Mat4],
+    model: umbra_stage::glam::Mat4,
+    cam: &umbra_stage::flat3d::Flat3dCamera,
+    mat: &umbra_stage::flat3d::Flat3dMaterial,
+    dst_dims: [u32; 2],
+    label: &str,
+) -> Result<(Arc<wgpu::TextureView>, Arc<wgpu::TextureView>), GpuError> {
+    let [w, h] = [dst_dims[0].max(1), dst_dims[1].max(1)];
+    let (_, module) = shaders.get_or_compile_module(gpu.device(), "stage/flat3d_toon.wgsl")?;
+
+    let verts: Vec<Flat3dVertexGpu> = mesh
+        .vertices
+        .iter()
+        .map(|v| Flat3dVertexGpu {
+            pos: v.position,
+            nrm: v.normal,
+            uv: v.uv,
+            j: v.joints,
+            w: v.weights,
+        })
+        .collect();
+    let vbuf = gpu.alloc_buffer(
+        MemPool::RenderGraph,
+        &wgpu::BufferDescriptor {
+            label: Some(&format!("{label}_vb")),
+            size: (verts.len().max(1) * std::mem::size_of::<Flat3dVertexGpu>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
+    if !verts.is_empty() {
+        gpu.queue().write_buffer(&vbuf, 0, bytemuck::cast_slice(&verts));
+    }
+    let ibuf = gpu.alloc_buffer(
+        MemPool::RenderGraph,
+        &wgpu::BufferDescriptor {
+            label: Some(&format!("{label}_ib")),
+            size: (mesh.indices.len().max(1) * std::mem::size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
+    if !mesh.indices.is_empty() {
+        gpu.queue().write_buffer(&ibuf, 0, bytemuck::cast_slice(&mesh.indices));
+    }
+
+    let mut joint_mats =
+        vec![umbra_stage::glam::Mat4::IDENTITY.to_cols_array_2d(); 1.max(joints.len())];
+    for (dst, src) in joint_mats.iter_mut().zip(joints.iter()) {
+        *dst = src.to_cols_array_2d();
+    }
+    let jbuf = gpu.alloc_buffer(
+        MemPool::RenderGraph,
+        &wgpu::BufferDescriptor {
+            label: Some(&format!("{label}_joints")),
+            size: (joint_mats.len() * std::mem::size_of::<[[f32; 4]; 4]>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
+    gpu.queue().write_buffer(&jbuf, 0, bytemuck::cast_slice(&joint_mats));
+
+    let cam_u = Flat3dCamUniform {
+        view_proj: cam.view_proj.to_cols_array_2d(),
+        view: cam.view.to_cols_array_2d(),
+    };
+    let cbuf = gpu.alloc_buffer(
+        MemPool::Staging,
+        &wgpu::BufferDescriptor {
+            label: Some(&format!("{label}_cam")),
+            size: std::mem::size_of::<Flat3dCamUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
+    gpu.queue().write_buffer(&cbuf, 0, bytemuck::bytes_of(&cam_u));
+
+    let packed = mat.pack_uniform();
+    let mat_u = Flat3dMatUniform {
+        base: packed[0],
+        style: packed[1],
+        light: packed[2],
+        shadow_tint: packed[3],
+    };
+    let mbuf = gpu.alloc_buffer(
+        MemPool::Staging,
+        &wgpu::BufferDescriptor {
+            label: Some(&format!("{label}_mat")),
+            size: std::mem::size_of::<Flat3dMatUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
+    gpu.queue().write_buffer(&mbuf, 0, bytemuck::bytes_of(&mat_u));
+
+    let model_arr = model.to_cols_array_2d();
+    let mod_buf = gpu.alloc_buffer(
+        MemPool::Staging,
+        &wgpu::BufferDescriptor {
+            label: Some(&format!("{label}_model")),
+            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
+    gpu.queue().write_buffer(&mod_buf, 0, bytemuck::bytes_of(&model_arr));
+
+    let bgl0 = gpu.device().create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("flat3d_bgl0"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    });
+    let bgl1 = gpu.device().create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("flat3d_bgl1"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    });
+    let pl = gpu.device().create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("flat3d_pl"),
+        bind_group_layouts: &[Some(&bgl0), Some(&bgl1)],
+        immediate_size: 0,
+    });
+    let attrs = [
+        wgpu::VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: wgpu::VertexFormat::Float32x3,
+        },
+        wgpu::VertexAttribute {
+            offset: 12,
+            shader_location: 1,
+            format: wgpu::VertexFormat::Float32x3,
+        },
+        wgpu::VertexAttribute {
+            offset: 24,
+            shader_location: 2,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+        wgpu::VertexAttribute {
+            offset: 32,
+            shader_location: 3,
+            format: wgpu::VertexFormat::Uint32x4,
+        },
+        wgpu::VertexAttribute {
+            offset: 48,
+            shader_location: 4,
+            format: wgpu::VertexFormat::Float32x4,
+        },
+    ];
+    let pipeline = gpu.device().create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("flat3d_pipe"),
+        layout: Some(&pl),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Flat3dVertexGpu>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &attrs,
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            unclipped_depth: false,
+            conservative: false,
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[
+                Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                }),
+                Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                }),
+            ],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let color_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some(&format!("{label}_col")),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+    );
+    let gbuf_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some(&format!("{label}_gbuf")),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+    );
+    let depth_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some(&format!("{label}_depth")),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        },
+    );
+    let color_view = Arc::new(color_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+    let gbuf_view = Arc::new(gbuf_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+    let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let bg0 = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("flat3d_bg0"),
+        layout: &bgl0,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: cbuf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: jbuf.as_entire_binding() },
+        ],
+    });
+    let bg1 = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("flat3d_bg1"),
+        layout: &bgl1,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: mbuf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: mod_buf.as_entire_binding() },
+        ],
+    });
+
+    let mut enc = gpu
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("flat3d_enc") });
+    {
+        let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("flat3d_rp"),
+            color_attachments: &[
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &gbuf_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 1e6 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+            ],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_pipeline(&pipeline);
+        rp.set_bind_group(0, &bg0, &[]);
+        rp.set_bind_group(1, &bg1, &[]);
+        rp.set_vertex_buffer(0, vbuf.slice(..));
+        rp.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
+        rp.draw_indexed(0..mesh.indices.len() as u32, 0, 0..1);
+    }
+    gpu.queue().submit(std::iter::once(enc.finish()));
+    Ok((color_view, gbuf_view))
+}
+
 /// Upload an `RGBA32F` CPU buffer into a GPU texture tracked by `MemoryLedger` (HR-14)
 /// and return its `Arc<wgpu::TextureView>`.
 #[must_use]
@@ -761,9 +1189,6 @@ pub fn enqueue_stage_scene_gpu(
     resolver: &umbra_stage::render_cpu::MediaResolver<'_>,
 ) -> Result<VirtualImageId, GpuError> {
     let ev = umbra_stage::eval::evaluate_scene(scene, curves, frame, fps);
-    if !ev.flat3d.is_empty() {
-        return Err(GpuError::InvalidGraph("Unsupported: Flat3d layers (M7-05)".into()));
-    }
     if !ev.rigs.is_empty() {
         return Err(GpuError::InvalidGraph("Unsupported: 2D Rig deformation (M7-01)".into()));
     }
@@ -999,6 +1424,78 @@ pub fn enqueue_stage_scene_gpu(
         Some(id) => id,
         None => black_id,
     };
+
+    // Flattened 3D layers (`SPEC_STAGE_PAGE.md` §9; M7-05..M7-07), depth-sorted back-to-front.
+    if !ev.flat3d.is_empty() {
+        let mut f3d_sorted: Vec<_> = ev
+            .flat3d
+            .iter()
+            .map(|(id, world, spec)| {
+                let cz = cam.view.transform_point3(world.w_axis.truncate()).z;
+                (cz, id, *world, spec)
+            })
+            .collect();
+        f3d_sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let fcam = umbra_stage::flat3d::Flat3dCamera::from_stage_camera(cam, w, h);
+        let mesh = umbra_stage::flat3d::cube_mesh(60.0);
+        for (fi, (cz, _id, world, spec)) in f3d_sorted.iter().enumerate() {
+            if let Some(df_z) = diffuser_cam_z
+                && *cz < df_z
+            {
+                continue;
+            }
+            let light_dir_view = ev
+                .lights
+                .first()
+                .map(|l| {
+                    let lv = cam.view.transform_point3(l.position_cm);
+                    let ov = cam.view.transform_point3(world.w_axis.truncate());
+                    (lv - ov)
+                        .normalize_or(umbra_stage::glam::Vec3::new(0.45, 0.65, 0.61))
+                        .to_array()
+                })
+                .unwrap_or([0.45, 0.65, 0.61]);
+            let mat = umbra_stage::flat3d::Flat3dMaterial {
+                style: spec.style,
+                toon_bands: spec.toon_bands,
+                light_dir_view,
+                ..umbra_stage::flat3d::Flat3dMaterial::default()
+            };
+            let buf =
+                umbra_stage::flat3d::rasterize_flat3d_cpu(&mesh, &[], *world, &fcam, &mat, w, h);
+            let col_v = upload_rgba32f_view(gpu, &format!("{tag}_f3d{fi}_col"), w, h, &buf.color);
+            let mut layer_res = BindingResourceDesc::ExternalSampledView(col_v);
+            if spec.outline_px > 0.0 && spec.outline_rgba[3] > 0.0 {
+                let gbuf_v =
+                    upload_rgba32f_view(gpu, &format!("{tag}_f3d{fi}_gbuf"), w, h, &buf.gbuf);
+                let scaled_px = (spec.outline_px * (w as f32 / 1920.0)).max(1.0);
+                let ol_id = emit_outline_gpu(
+                    graph,
+                    format!("{tag}_f3d{fi}_ol"),
+                    layer_res,
+                    BindingResourceDesc::ExternalSampledView(gbuf_v),
+                    dst_dims,
+                    scaled_px,
+                    0.05,
+                    0.25,
+                    spec.outline_rgba[3],
+                    spec.outline_rgba,
+                )?;
+                layer_res = BindingResourceDesc::SampledTextureWhole(ol_id);
+            }
+            let next = emit_blend(
+                graph,
+                format!("{tag}_f3d{fi}_comp"),
+                BindingResourceDesc::SampledTextureWhole(final_id),
+                layer_res,
+                dst_dims,
+                0,
+                1.0,
+                [0.2126, 0.7152, 0.0722],
+            )?;
+            final_id = next;
+        }
+    }
 
     if ev.atmosphere.iter().any(|a| a.god_rays) {
         let mut gr = umbra_stage::fog::GodRaySettings {

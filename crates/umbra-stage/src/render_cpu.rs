@@ -329,9 +329,6 @@ pub fn render_stage_scene_cpu(
     resolver: &MediaResolver<'_>,
 ) -> Result<Vec<[f32; 4]>, String> {
     let ev = evaluate_scene(scene, curves, frame, fps);
-    if !ev.flat3d.is_empty() {
-        return Err("Unsupported: Flat3d layers (M7-05)".into());
-    }
     if !ev.rigs.is_empty() {
         return Err("Unsupported: 2D Rig deformation (M7-01)".into());
     }
@@ -406,6 +403,69 @@ pub fn render_stage_scene_cpu(
             proj = apply_atmosphere_fog_cpu(&proj, out_w, out_h, &fog, depth, tan_fy);
         }
         composite_over_cpu(&mut frame_buf, &proj, layer.opacity, layer.composite);
+    }
+
+    // Flattened 3D layers (`SPEC_STAGE_PAGE.md` §9; M7-05..M7-07), depth-sorted back-to-front.
+    if !ev.flat3d.is_empty() {
+        let mut f3d_sorted: Vec<_> = ev
+            .flat3d
+            .iter()
+            .map(|(id, world, spec)| {
+                let cz = cam.view.transform_point3(world.w_axis.truncate()).z;
+                (cz, id, *world, spec)
+            })
+            .collect();
+        f3d_sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let fcam = crate::flat3d::Flat3dCamera::from_stage_camera(cam, out_w, out_h);
+        let mesh = crate::flat3d::cube_mesh(60.0);
+        for (cz, _id, world, spec) in f3d_sorted {
+            if let Some(df_z) = diffuser_cam_z
+                && cz < df_z
+            {
+                continue;
+            }
+            let light_dir_view = ev
+                .lights
+                .first()
+                .map(|l| {
+                    let lv = cam.view.transform_point3(l.position_cm);
+                    let ov = cam.view.transform_point3(world.w_axis.truncate());
+                    (lv - ov).normalize_or(glam::Vec3::new(0.45, 0.65, 0.61)).to_array()
+                })
+                .unwrap_or([0.45, 0.65, 0.61]);
+            let mat = crate::flat3d::Flat3dMaterial {
+                style: spec.style,
+                toon_bands: spec.toon_bands,
+                light_dir_view,
+                ..crate::flat3d::Flat3dMaterial::default()
+            };
+            let buf =
+                crate::flat3d::rasterize_flat3d_cpu(&mesh, &[], world, &fcam, &mat, out_w, out_h);
+            let mut img = if spec.outline_px > 0.0 && spec.outline_rgba[3] > 0.0 {
+                let scaled_px = (spec.outline_px * (out_w as f32 / 1920.0)).max(1.0);
+                crate::flat3d::apply_outline_cpu(
+                    &buf,
+                    scaled_px,
+                    0.05,
+                    0.25,
+                    spec.outline_rgba[3],
+                    [spec.outline_rgba[0], spec.outline_rgba[1], spec.outline_rgba[2]],
+                )
+            } else {
+                buf.color
+            };
+            if let Some(a) = atm {
+                let fog = FogSettings {
+                    rho0: a.density,
+                    height_falloff: a.height_falloff,
+                    ambient_rgb: a.color,
+                    anisotropy_g: a.anisotropy_g,
+                    ..FogSettings::default()
+                };
+                img = apply_atmosphere_fog_cpu(&img, out_w, out_h, &fog, (-cz).max(1.0), tan_fy);
+            }
+            composite_over_cpu(&mut frame_buf, &img, 1.0, CompositeMode::Normal);
+        }
     }
 
     if ev.atmosphere.iter().any(|a| a.god_rays) {

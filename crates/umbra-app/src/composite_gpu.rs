@@ -66,13 +66,8 @@ pub fn eval_comp_graph_gpu(
     // Pre-compute CPU oracle only for procedural generator/mask/particle/warp nodes that don't yet have dedicated WGSL kernels.
     let mut cpu_fallback_needed = false;
     for id in &order {
-        if let Some(n) = comp.node(*id) {
-            if n.kind.is_3d_unsupported() {
-                return Err(GpuError::InvalidGraph(
-                    "Unsupported: 3D Composite nodes (M7-05)".into(),
-                ));
-            }
-            if !matches!(
+        if let Some(n) = comp.node(*id)
+            && !matches!(
                 n.kind,
                 CompNodeKind::ClipIn
                     | CompNodeKind::ClipOut
@@ -84,9 +79,9 @@ pub fn eval_comp_graph_gpu(
                     | CompNodeKind::PointTrack { .. }
                     | CompNodeKind::PlanarTrack { .. }
                     | CompNodeKind::StageLayer { .. }
-            ) {
-                cpu_fallback_needed = true;
-            }
+            )
+        {
+            cpu_fallback_needed = true;
         }
     }
     if cpu_fallback_needed {

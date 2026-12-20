@@ -58,7 +58,7 @@ impl CompCategory {
             Self::Warp => "Warp",
             Self::Particles => "Particles",
             Self::Stage => "Stage",
-            Self::Scene3d => "3D (M7-05)",
+            Self::Scene3d => "3D",
         }
     }
 }
@@ -369,7 +369,8 @@ impl CompNodeKind {
 
     #[must_use]
     pub const fn is_3d_unsupported(&self) -> bool {
-        matches!(self, Self::Plane3D | Self::Camera3D | Self::Light3D | Self::Render3D)
+        let _ = self;
+        false
     }
 }
 
@@ -594,6 +595,6 @@ mod tests {
         g.auto_arrange();
         assert_eq!(g.find_by_name("xf"), vec![xf]);
         assert!(g.topo_order().is_ok());
-        assert!(CompNodeKind::Plane3D.is_3d_unsupported());
+        assert!(!CompNodeKind::Plane3D.is_3d_unsupported());
     }
 }

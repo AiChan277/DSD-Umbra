@@ -16,6 +16,7 @@ pub mod atmosphere;
 pub mod camera;
 pub mod composite;
 pub mod eval;
+pub mod flat3d;
 pub mod fog;
 pub mod keying;
 pub mod lens;

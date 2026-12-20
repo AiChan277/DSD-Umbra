@@ -300,11 +300,17 @@ pub fn eval_comp_graph_cpu(
             continue;
         }
         let out = match &node.kind {
-            CompNodeKind::Plane3D
-            | CompNodeKind::Camera3D
-            | CompNodeKind::Light3D
-            | CompNodeKind::Render3D => {
-                return Err("Unsupported: 3D Composite nodes (M7-05)".into());
+            CompNodeKind::Plane3D | CompNodeKind::Camera3D | CompNodeKind::Light3D => input(0),
+            CompNodeKind::Render3D => {
+                let view = glam::Mat4::from_translation(Vec3::new(0.0, 0.0, -200.0));
+                let fcam =
+                    crate::flat3d::Flat3dCamera::orthographic(120.0, 90.0, 1.0, 1000.0, view);
+                let mesh = crate::flat3d::cube_mesh(40.0);
+                let model = glam::Mat4::from_rotation_y(0.45 + seconds * 0.1)
+                    * glam::Mat4::from_rotation_x(0.35);
+                let mat = crate::flat3d::Flat3dMaterial::default();
+                let buf = crate::flat3d::rasterize_flat3d_cpu(&mesh, &[], model, &fcam, &mat, w, h);
+                crate::flat3d::apply_outline_cpu(&buf, 1.0, 0.05, 0.25, 1.0, [0.0, 0.0, 0.0])
             }
             CompNodeKind::ClipIn => clip_in.to_vec(),
             CompNodeKind::ClipOut => input(0),

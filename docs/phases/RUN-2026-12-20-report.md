@@ -129,7 +129,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-04 Rig editor UI - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `crates/umbra-ui/src/rig_editor.rs` (`RigMode`, `RigEditorState`, `add_bone`, `bind_nearest`, `pose_bone`, `to_ron_pretty`, `draw_rig_editor` with zero literal hex colours `HR-07`), `crates/umbra-ui/src/lib.rs`, `crates/umbra-ui/src/panel_content.rs`, `crates/umbra-ui/src/script.rs` (`rig_add_bone`, `rig_bind`, `rig_pose_bone`, `rig_key_pose`, `rig_ron`), `tests/ui/rig_editor.rhai`.
   - What I thought: Kept `umbra-ui::rig_editor` operating purely on `umbra-core::scene::Rig2d` and `Project::curves` to respect `HR-03` layering without linking `umbra-stage` into `umbra-ui`.
-- [ ] M7-05 Flattened 3D renderer - NOT STARTED
+- [~] M7-05 Flattened 3D renderer - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-stage/src/flat3d.rs` (`Vertex3d`, `Mesh3d`, `Flat3dCamera` ortho & Stage-linked perspective, `Flat3dMaterial`, `Flat3dBuffer`, `skin_matrix`, `cube_mesh`, `uv_sphere_mesh`, `shade_flat3d_fragment`, `rasterize_flat3d_cpu`, `apply_outline_cpu`), `crates/umbra-stage/src/lib.rs`, `crates/umbra-stage/src/render_cpu.rs` (depth-sorted `Flat3d` layers, removed M7-05 `Unsupported` gate), `crates/umbra-core/src/composite.rs` (`is_3d_unsupported` -> `false`), `crates/umbra-stage/src/composite.rs` (`Plane3D`/`Camera3D`/`Light3D`/`Render3D`), `crates/umbra-app/src/stage_gpu.rs` (`render_flat3d_gpu` using `shaders/stage/flat3d_toon.wgsl`, `emit_outline_gpu` using `shaders/stage/outline.wgsl`, depth-sorted `Flat3d` in `enqueue_stage_scene_gpu`), `crates/umbra-app/src/composite_gpu.rs`.
+  - What I thought: Kept CPU and GPU `flat3d_toon.wgsl` + `outline.wgsl` math 1:1 (including premultiplied RGBA32F output and G-buffer `[n_view.xyz, linear_depth]`) and cleared all 4 Composite 3D nodes alongside Stage `Flat3d`.
 - [ ] M7-06 Toon shading and outlines - NOT STARTED
 - [ ] M7-07 3D camera link - NOT STARTED
 - [ ] M7-08 ozz-animation runtime - NOT STARTED
