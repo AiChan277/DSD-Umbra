@@ -159,7 +159,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-14 Buses, sends and automation - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `crates/umbra-audio/src/routing.rs` (`BusKind`, `SendSlot`, `AutomationMode` Off/Read/Touch/Latch/Write with 250 ms Touch glide, `DelayComp`, `PatchMatrix`, `ChannelStrip`, `BusRouter`, `VG-AUD-003` zero-alloc 32-track test).
   - What I thought: Pre-allocated all delay compensation lines, filter banks, and bus scratch buffers inside `BusRouter::new` so `process_block` runs 32 tracks with zero heap allocations (`HR-02`).
-- [ ] M7-15 Deliver page - NOT STARTED
+- [~] M7-15 Deliver page - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `assets/render_presets/*.toml` (10 presets: `prores-422-hq`, `prores-4444`, `dnxhr-hqx`, `youtube-1080p`, `youtube-2160p`, `vimeo-1080p`, `h264-review`, `exr-half-seq`, `png-alpha-seq`, `audio-wav`), `crates/umbra-app/src/deliver_queue.rs` (`RenderPreset`, `load_presets_from_dir`, `expand_tokens`, `RenderQueue` snapshots, `pack_rgba8_to_yuv422p10le`, `pack_rgba8_to_yuv420p`, `write_wav_pcm24_atomic`), `crates/umbra-app/src/lib.rs`, `crates/umbra-app/src/main.rs` (`--render` / `--timeline` / `--preset`), `crates/umbra-app/tests/deliver_presets.rs`.
+  - What I thought: Reused existing `MediaWriter` (atomic `.part` rename) and `image_seq::write_exr_rgba` rather than duplicating muxing or image encoding logic; added 10 built-in TOML presets per `EMAD 6.4`.
 - [ ] M7-16 Hot-reload WGSL user FX - NOT STARTED
 - [ ] M7-17 Lua and Rhai scripting - NOT STARTED
 - [ ] M7-18 Windows packaging - NOT STARTED

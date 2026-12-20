@@ -1,0 +1,15 @@
+id = "h264-review"
+name = "H.264 Review"
+container = "mp4"
+video_codec = "h264"
+profile = "main"
+bit_depth = 8
+chroma = "420"
+width = 1280
+height = 720
+bitrate_kbps = 5000
+audio_codec = "aac"
+audio_sample_rate = 48000
+audio_channels = 2
+audio_bitrate_kbps = 192
+loudness_target_lufs = -16.0

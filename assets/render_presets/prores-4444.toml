@@ -1,0 +1,14 @@
+id = "prores-4444"
+name = "ProRes 4444 (with Alpha)"
+container = "mov"
+video_codec = "prores"
+profile = "4444"
+bit_depth = 10
+chroma = "444"
+width = 1920
+height = 1080
+audio_codec = "pcm24"
+audio_sample_rate = 48000
+audio_channels = 2
+audio_bitrate_kbps = 0
+loudness_target_lufs = -23.0

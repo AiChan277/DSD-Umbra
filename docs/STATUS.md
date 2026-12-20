@@ -238,6 +238,7 @@ Gate results per milestone are recorded in `docs/phases/M<n>-report.md` (HR-12).
 | Audio decode test when FFmpeg is compiled out | `crates/umbra-app/tests/media_audio.rs` | asserts `AudioReader::open` reports `Unsupported` when FFmpeg is off | n/a (test) |
 | Proxy transcode test when FFmpeg is compiled out | `crates/umbra-app/tests/media_proxies.rs` | asserts `transcode_proxy` reports `Unsupported` when FFmpeg is off | n/a (test) |
 | Encode and mux test when FFmpeg is compiled out | `crates/umbra-app/tests/media_encode.rs` | asserts `MediaWriter::open` reports `Unsupported` when FFmpeg is off | n/a (test) |
+| Deliver presets test when FFmpeg is compiled out | `crates/umbra-app/tests/deliver_presets.rs` | skips muxed video presets returning `Status::Unsupported` when FFmpeg is off (`M7-15`) | n/a (test) |
 | Timeline media FFI status mapper | `crates/umbra-app/src/media_source.rs` | maps FFmpeg `Status::Unsupported` to `MediaLoadError::Unsupported` when compiled without FFmpeg (behaviour, not a stub) | n/a |
 | Codec matrix FFI status mapper | `crates/umbra-app/src/codec_matrix.rs` | maps FFmpeg `Status::Unsupported` to `CodecProbeError::Unsupported` when compiled without FFmpeg (`M2-10`, behaviour not a stub) | n/a |
 | Headless media render test when FFmpeg is off | `crates/umbra-app/tests/render_test.rs` | asserts `EXIT_UNSUPPORTED` (`3`) when `media_testsrc2` renders without FFmpeg | n/a (test) |

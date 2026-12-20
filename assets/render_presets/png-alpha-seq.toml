@@ -1,0 +1,13 @@
+id = "png-alpha-seq"
+name = "PNG Sequence (with Alpha)"
+container = "png_seq"
+video_codec = "png"
+profile = "rgba8"
+bit_depth = 8
+chroma = "444"
+width = 1920
+height = 1080
+audio_codec = "none"
+audio_sample_rate = 48000
+audio_channels = 2
+audio_bitrate_kbps = 0

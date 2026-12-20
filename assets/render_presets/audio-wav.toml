@@ -1,0 +1,14 @@
+id = "audio-wav"
+name = "Audio Only WAV"
+container = "wav"
+video_codec = "none"
+profile = "pcm24"
+bit_depth = 24
+chroma = "none"
+width = 0
+height = 0
+audio_codec = "pcm24"
+audio_sample_rate = 48000
+audio_channels = 2
+audio_bitrate_kbps = 0
+loudness_target_lufs = -23.0

@@ -5,6 +5,7 @@ pub mod codec;
 pub mod codec_matrix;
 pub mod composite_gpu;
 pub mod deliver;
+pub mod deliver_queue;
 pub mod gallery_io;
 pub mod image_seq;
 pub mod media_color;

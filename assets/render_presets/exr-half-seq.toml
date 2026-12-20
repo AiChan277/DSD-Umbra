@@ -1,0 +1,13 @@
+id = "exr-half-seq"
+name = "OpenEXR Half Sequence"
+container = "exr_seq"
+video_codec = "exr"
+profile = "zip16"
+bit_depth = 16
+chroma = "444"
+width = 1920
+height = 1080
+audio_codec = "none"
+audio_sample_rate = 48000
+audio_channels = 2
+audio_bitrate_kbps = 0

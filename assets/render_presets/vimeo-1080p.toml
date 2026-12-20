@@ -1,0 +1,15 @@
+id = "vimeo-1080p"
+name = "Vimeo 1080p"
+container = "mp4"
+video_codec = "h264"
+profile = "high"
+bit_depth = 8
+chroma = "420"
+width = 1920
+height = 1080
+bitrate_kbps = 12000
+audio_codec = "aac"
+audio_sample_rate = 48000
+audio_channels = 2
+audio_bitrate_kbps = 320
+loudness_target_lufs = -14.0

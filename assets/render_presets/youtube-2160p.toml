@@ -1,0 +1,15 @@
+id = "youtube-2160p"
+name = "YouTube 2160p"
+container = "mp4"
+video_codec = "hevc"
+profile = "main"
+bit_depth = 8
+chroma = "420"
+width = 3840
+height = 2160
+bitrate_kbps = 45000
+audio_codec = "aac"
+audio_sample_rate = 48000
+audio_channels = 2
+audio_bitrate_kbps = 320
+loudness_target_lufs = -14.0
