@@ -6,6 +6,7 @@
 //! `umbra_color::node_graph` exactly.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use umbra_color::gamut::DMat3;
@@ -22,9 +23,12 @@ use umbra_core::color_graph::{
 use umbra_core::ids::{ColorNodeId, TimelineId};
 use umbra_core::project::{ColorScience, Project};
 use umbra_core::timeline::{Clip, CompositeMode};
+use umbra_gpu::device::GpuDevice;
 use umbra_gpu::graph::{
     BindingResourceDesc, ComputePassDesc, ImageDesc, PassBindingDesc, RenderGraph, VirtualImageId,
 };
+use umbra_gpu::memory::MemPool;
+use umbra_gpu::wgpu;
 
 use crate::render_ref::RenderError;
 
@@ -66,6 +70,14 @@ struct HdrUniform {
     zones: [HdrZoneUniform; 7],
     pivot: [f32; 4],
     luma_k: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct CurveUniform {
+    intensity: [f32; 4],
+    luma_k: [f32; 4],
+    misc: [f32; 4],
 }
 
 #[repr(C)]
@@ -235,6 +247,7 @@ fn output_has_key_edge(ng: &NodeGraph) -> bool {
 /// Enqueue a slice of grades on the GPU `RenderGraph`, bracketing in grading space.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn enqueue_grades_gpu(
+    gpu: &GpuDevice,
     graph: &mut RenderGraph,
     project: &Project,
     grades: &[&Grade],
@@ -270,6 +283,7 @@ pub(crate) fn enqueue_grades_gpu(
             cur
         };
         let mut compiler = GpuGraphCompiler {
+            gpu,
             graph,
             shared: &shared,
             weights,
@@ -325,6 +339,7 @@ pub(crate) fn enqueue_grades_gpu(
 }
 
 struct GpuGraphCompiler<'a, 'g> {
+    gpu: &'a GpuDevice,
     graph: &'g mut RenderGraph,
     shared: &'a [Grade],
     weights: LumaWeights,
@@ -584,9 +599,14 @@ impl GpuGraphCompiler<'_, '_> {
             CorrectorStagePlan::Fused => self.emit_primaries(pre, &fused_primaries(c))?,
             CorrectorStagePlan::Split => {
                 let p1 = self.emit_primaries(pre, &split_lgg_contrast(c))?;
+                let p2 = if umbra_color::node_graph::is_neutral_curves(&c.curves) {
+                    p1
+                } else {
+                    self.emit_curves(p1, &c.curves)?
+                };
                 let mut log = c.log;
                 log.offset = combined_offset(c);
-                let p3 = self.emit_log_wheels(p1, &log, c.primaries.pivot)?;
+                let p3 = self.emit_log_wheels(p2, &log, c.primaries.pivot)?;
                 self.emit_primaries(p3, &split_hue_sat(c))?
             }
         };
@@ -817,6 +837,86 @@ impl GpuGraphCompiler<'_, '_> {
             [0.0, 1.0, 0.0, 100.0],
             [0.0; 4],
         )?;
+        Ok(out)
+    }
+
+    fn emit_curves(
+        &mut self,
+        src: VirtualImageId,
+        c: &umbra_core::color_graph::Curves,
+    ) -> Result<VirtualImageId, RenderError> {
+        let lut = umbra_color::curves::bake_curves_lut(c);
+        let lw = umbra_color::curves::CURVE_LUT_WIDTH as u32;
+        let lh = umbra_color::curves::CURVE_LUT_HEIGHT as u32;
+        let tex = self.gpu.alloc_texture(
+            MemPool::RenderGraph,
+            &wgpu::TextureDescriptor {
+                label: Some("umbra-curves-lut"),
+                size: wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+        );
+        self.gpu.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&lut),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(lw * 16),
+                rows_per_image: Some(lh),
+            },
+            wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+        );
+        let lut_view = Arc::new(tex.create_view(&wgpu::TextureViewDescriptor::default()));
+        let u = CurveUniform {
+            intensity: [
+                c.intensity[0] / 100.0,
+                c.intensity[1] / 100.0,
+                c.intensity[2] / 100.0,
+                c.intensity[3] / 100.0,
+            ],
+            luma_k: [self.weights.kr, self.weights.kg, self.weights.kb, 0.0],
+            misc: [c.soft_clip_low, c.soft_clip_high, lw as f32, 0.0],
+        };
+        let out = self.new_img("curves")?;
+        let name = self.next_name("curves_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name,
+            shader_path: "color/curves.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::ExternalSampledView(lut_view),
+                },
+            ],
+        })?;
         Ok(out)
     }
 

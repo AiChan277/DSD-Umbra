@@ -338,6 +338,7 @@ fn add_scene_passes(
     {
         let weights = crate::color_graph_gpu::project_luma_weights(project);
         acc = crate::color_graph_gpu::enqueue_grades_gpu(
+            ctx.gpu,
             ctx.graph,
             project,
             &[tl_grade],
@@ -853,6 +854,7 @@ impl SceneCtx<'_, '_> {
         if !clip_grades.is_empty() {
             let weights = crate::color_graph_gpu::project_luma_weights(self.project);
             src = crate::color_graph_gpu::enqueue_grades_gpu(
+                self.gpu,
                 self.graph,
                 self.project,
                 &clip_grades,

@@ -13,6 +13,7 @@
 //! * [`ycbcr`] — planar Y'CbCr upsampling (4-tap Catmull-Rom + chroma siting) and input CSC.
 
 pub mod color_mgmt;
+pub mod curves;
 pub mod gamut;
 pub mod hdr_wheels;
 pub mod log_wheels;

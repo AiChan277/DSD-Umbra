@@ -44,7 +44,7 @@ mlua             = { version = "0.12.3",  license = "MIT",               status 
 rhai             = { version = "1.27.0",  license = "MIT OR Apache-2.0", status = "active",   first_use = "M3-gate", note = "pulled forward from M7-17 by the Licensor (2026-12-18) for the M3 gate 5 `--gui-smoke --script`" }
 notify           = { version = "9.0.0",   license = "CC0-1.0 OR Artistic-2.0", status = "reserved", first_use = "M7-16" }
 insta            = { version = "1.49.0",  license = "Apache-2.0",        status = "active",   first_use = "M3-01" }
-criterion        = { version = "0.8.2",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M4-09" }
+criterion        = { version = "0.8.2",   license = "MIT OR Apache-2.0", status = "active",   first_use = "M4-09" }
 # Approved by licence, version pinned by the task that first uses it (latest release at that time).
 rustybuzz        = { version = "0.20.1",           license = "MIT",               status = "active",   first_use = "M3-12", purpose = "text shaping" }
 swash            = { version = "0.2.11",           license = "Apache-2.0 OR MIT", status = "active",   first_use = "M3-12", purpose = "glyph rasterisation / SDF atlas" }

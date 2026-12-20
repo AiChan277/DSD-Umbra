@@ -13,6 +13,7 @@ pub enum PaletteTab {
     PrimariesBars,
     LogWheels,
     HdrWheels,
+    Curves,
     RgbMixer,
 }
 
@@ -75,6 +76,10 @@ pub fn draw_primaries_palette(
     ui.same_line();
     if ui.small_button("HDR") {
         *tab = PaletteTab::HdrWheels;
+    }
+    ui.same_line();
+    if ui.small_button("Curves") {
+        *tab = PaletteTab::Curves;
     }
     ui.same_line();
     if ui.small_button("RGB Mixer") {
@@ -188,6 +193,20 @@ pub fn draw_primaries_palette(
                     changed |= ui.slider(format!("{name} Range"), &mut z.range_stops, -8.0, 8.0);
                     changed |= ui.slider(format!("{name} Falloff"), &mut z.falloff, 0.05, 3.0);
                 }
+            }
+        }
+        PaletteTab::Curves => {
+            let cv = &mut corrector.curves;
+            changed |= ui.checkbox("Ganged YRGB", &mut cv.ganged);
+            changed |= ui.slider("Intensity R", &mut cv.intensity[0], 0.0, 100.0);
+            changed |= ui.slider("Intensity G", &mut cv.intensity[1], 0.0, 100.0);
+            changed |= ui.slider("Intensity B", &mut cv.intensity[2], 0.0, 100.0);
+            changed |= ui.slider("Intensity Y", &mut cv.intensity[3], 0.0, 100.0);
+            changed |= ui.slider("Soft Clip Low", &mut cv.soft_clip_low, 0.0, 0.5);
+            changed |= ui.slider("Soft Clip High", &mut cv.soft_clip_high, 0.0, 0.5);
+            if ui.button("Reset Curves") {
+                *cv = umbra_core::color_graph::Curves::default();
+                changed = true;
             }
         }
         PaletteTab::RgbMixer => {

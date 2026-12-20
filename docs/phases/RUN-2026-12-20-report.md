@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:12 +07:00 |
-| Start commit / last commit | `3d26c7e` / `58238c5` (committing M4-08) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:15 +07:00 |
+| Start commit / last commit | `3d26c7e` / `bde95a9` (committing M4-09) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -39,7 +39,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-08 HDR wheels - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `crates/umbra-color/src/hdr_wheels.rs` (`zones_array`, `zone_weight`, `partition_weights`, `apply`, monotonicity/coverage/identity unit tests), `crates/umbra-color/src/lib.rs`, `crates/umbra-color/src/node_graph.rs` (scene-linear bracketed HDR stage), `crates/umbra-app/src/color_graph_gpu.rs` (`emit_hdr_wheels` bracketed with Umbra Intermediate decode/encode), `crates/umbra-ui/src/color_palettes.rs` (`HDR` tab), `crates/umbra-app/tests/hdr_wheels_parity.rs` (4096 px GPU vs CPU `<= 1e-5`).
   - What I thought: Kept HDR wheels strictly in scene-linear light per `SPEC_COLOR 7.3` by bracketing with `umbra_intermediate_decode`/`encode` (`csc.wgsl` modes `1->0` and `0->1`) in both CPU and GPU compilers. Verified dark zones monotonically decrease and bright zones monotonically increase across `-10..+10` stops with complementary boundary sum `1.0`.
-- [ ] M4-09 Curves - NOT STARTED
+- [ ] M4-09 Curves - IMPLEMENTED (Accept: run at the M4 gate)
+  - Changed: `Cargo.toml` (enabled `criterion = "0.8.2"`), `Cargo.lock`, `docs/dependencies_allowlist.toml` (`criterion` active), `crates/umbra-color/Cargo.toml`, `crates/umbra-color/src/curves.rs` (Fritsch-Carlson monotone cubic with linear extrapolation, periodic Catmull-Rom HSL, soft clip, 1024x9 bake, unit tests), `crates/umbra-color/src/lib.rs`, `crates/umbra-color/src/node_graph.rs` (wired row 13/17/20 curves stage), `crates/umbra-color/benches/curves_bench.rs` (criterion bench), `crates/umbra-app/src/color_graph_gpu.rs` (`emit_curves`, passed `&GpuDevice`), `crates/umbra-app/src/render_gpu.rs`, `crates/umbra-app/tests/curves_parity.rs` (4096 px GPU vs CPU `<= 1e-5`), `crates/umbra-ui/src/color_palettes.rs` (`Curves` tab).
+  - What I thought: Baked all seven curve rows identically on CPU (`1024 x 9` RGBA32F) so GPU `curves.wgsl` and CPU `apply_from_lut` match to float rounding. Enabled `criterion` strictly at its allowlisted `0.8.2` pin using `std::hint::black_box` (avoiding deprecation warnings). Note: `curves_bench` executes at the M4 gate; `-j 1` avoided a transient `LNK1104` on build-script links after `Cargo.lock` grew.
 - [ ] M4-10 Scopes - NOT STARTED
 - [ ] M4-11 Color viewer tools - NOT STARTED
 - [ ] M4-PAR-01 Primaries and log parity - NOT STARTED
@@ -166,6 +168,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Implement M4-09 (Curves: Fritsch-Carlson custom YRGB, periodic Catmull-Rom HSL, soft clip, 1024x9 bake, enable `criterion`, bench, GPU parity).
-2. Continue through M4-10..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
+1. Implement M4-10 (Scopes: Parade, Waveform, Vectorscope 2X + 123 deg skin line, Histogram, CIE 1931; Low/High 0.30/0.70, Colorize, Extents, Combine; `--scope-bench --seconds 10`; VG-CLR-007 & VG-CLR-008).
+2. Continue through M4-11..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
 3. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.

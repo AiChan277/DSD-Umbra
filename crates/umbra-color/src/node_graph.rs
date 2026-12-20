@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::color_mgmt::{OutputTransform, TransferKind, apply_output_transform};
+use crate::curves;
 use crate::gamut::{self, DMat3, Primaries};
 use crate::hdr_wheels;
 use crate::log_wheels;
@@ -215,9 +216,6 @@ pub fn validate_corrector_support(c: &Corrector) -> Result<(), GradeError> {
     }
     if c.lut.is_some() {
         return Err(GradeError::Unsupported("node LUT (M4-05)".into()));
-    }
-    if !is_neutral_curves(&c.curves) {
-        return Err(GradeError::Unsupported("Curves (M4-09)".into()));
     }
     if !c.warper.hue_sat_pins.is_empty() || !c.warper.chroma_luma_pins.is_empty() {
         return Err(GradeError::Unsupported("Color Warper (M5-01)".into()));
@@ -523,9 +521,15 @@ pub fn eval_corrector_pixel(
         CorrectorStagePlan::Fused => primaries::apply(&fused_primaries(c), px, weights),
         CorrectorStagePlan::Split => {
             let p1 = primaries::apply(&split_lgg_contrast(c), px, weights);
+            let p2 = if is_neutral_curves(&c.curves) {
+                p1
+            } else {
+                let lut = curves::bake_curves_lut(&c.curves);
+                curves::apply_from_lut(&c.curves, &lut, p1, weights)
+            };
             let mut log_with_offset = c.log;
             log_with_offset.offset = combined_offset(c);
-            let p3 = log_wheels::apply(&log_with_offset, p1, 1.0, c.primaries.pivot);
+            let p3 = log_wheels::apply(&log_with_offset, p2, 1.0, c.primaries.pivot);
             primaries::apply(&split_hue_sat(c), p3, weights)
         }
     };
