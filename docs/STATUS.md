@@ -6,6 +6,15 @@ CLI exit code `3` (`EXIT_UNSUPPORTED`), with a message that names the owning tas
 wrong result. `tools/check_gates.py` fails if a source file containing `Status::Unsupported` or
 `EXIT_UNSUPPORTED` is not listed in the Open Stubs table below.
 
+## Audit correction 2026-12-20
+
+This section overrides the milestone lines below until they are rewritten. Findings and unticked tasks:
+`docs/phases/AUDIT-2026-12-20-report.md`.
+
+- M2, M3, M4, M5, M6 and M7 are **reopened**; their "Done" lines below are not valid.
+- M8 is **open: helper modules only**. M9 is open.
+- The hosted CI job, WARP included, is red on every push since the M1 report.
+
 ## Milestone Progress
 
 - **M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)**: Done (`M1-01`..`M1-13`) on NVIDIA, Intel and WARP; **not certified for AMD hardware, no test unit** (ADR-0010, R-15; `docs/phases/M1-report.md`).
