@@ -87,11 +87,21 @@ if ($LASTEXITCODE -ne 0) {
     throw "Staged binary failed --info check (exit $LASTEXITCODE)"
 }
 
-# Brief pause lets Windows Defender/OS release the handle after --info before zipping.
-Start-Sleep -Milliseconds 500
+# Wait briefly and retry Compress-Archive so Windows Defender/OS can release exclusive scan locks after --info.
 $zipPath = Join-Path $OutDir "DSD-Umbra-$Version-win-x64-portable.zip"
-if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+$zipDone = $false
+for ($attempt = 1; $attempt -le 10; $attempt++) {
+    Start-Sleep -Milliseconds (500 * $attempt)
+    if (Test-Path $zipPath) { Remove-Item -Force $zipPath -ErrorAction SilentlyContinue }
+    try {
+        Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+        $zipDone = $true
+        break
+    } catch {
+        if ($attempt -eq 10) { throw }
+    }
+}
+if (-not $zipDone) { throw "Compress-Archive did not complete for $zipPath" }
 Write-Host "wrote $zipPath"
 
 $wix = Get-Command wix -ErrorAction SilentlyContinue
