@@ -1,0 +1,19 @@
+[package]
+name = "umbra-neural"
+description = "DSD Umbra Neural Engine contracts, consent/SHA-256 verification, ME-9 tiling, and Studio AI pipelines (ADR-0008; M9)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

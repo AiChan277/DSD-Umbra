@@ -8,6 +8,7 @@ members = [
     "crates/umbra-ffi",
     "crates/umbra-ui",
     "crates/umbra-app",
+    "crates/umbra-neural",
 ]
 resolver = "3"
 

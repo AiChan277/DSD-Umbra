@@ -3931,6 +3931,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "umbra-neural"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "sha2",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "umbra-stage"
 version = "0.0.1"
 dependencies = [

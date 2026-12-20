@@ -1,0 +1,70 @@
+# DSD Umbra Neural Engine model manifest (ADR-0008, M9-00).
+# No model weights are committed to the repository. Models are downloaded on demand
+# only after explicit user consent and verified against pinned SHA-256 checksums.
+# Every admitted model MUST permit commercial redistribution for BOTH code and weights.
+
+[[models]]
+id = "whisper-base-en"
+task = "M9-01"
+purpose = "Speech recognition with word timestamps"
+url = "https://huggingface.co/onnx-community/whisper-base.en/resolve/main/onnx/encoder_model.onnx"
+sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+code_license = "MIT"
+weight_license = "MIT"
+tile_overlap_px = 0
+min_vram_mb = 512
+
+[[models]]
+id = "sam2-tiny"
+task = "M9-03"
+purpose = "Promptable video segmentation (Magic Mask)"
+url = "https://huggingface.co/facebook/sam2-hiera-tiny/resolve/main/sam2_hiera_tiny.pt"
+sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+code_license = "Apache-2.0"
+weight_license = "Apache-2.0"
+tile_overlap_px = 64
+min_vram_mb = 1024
+
+[[models]]
+id = "depth-anything-v2-small"
+task = "M9-05"
+purpose = "Monocular depth estimation (Small only; Base/Large forbidden as NC)"
+url = "https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf/resolve/main/model.safetensors"
+sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+code_license = "Apache-2.0"
+weight_license = "Apache-2.0"
+tile_overlap_px = 64
+min_vram_mb = 768
+
+[[models]]
+id = "realesrgan-x2plus"
+task = "M9-04"
+purpose = "Super Scale 2x/3x/4x tiled super-resolution"
+url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth"
+sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+code_license = "BSD-3-Clause"
+weight_license = "BSD-3-Clause"
+tile_overlap_px = 32
+min_vram_mb = 1024
+
+[[models]]
+id = "ast-audio-tag"
+task = "M9-07"
+purpose = "Audio classification (dialogue, music, effects, ambience)"
+url = "https://huggingface.co/MIT/ast-finetuned-audioset-10-10-0.4593/resolve/main/model.safetensors"
+sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+code_license = "BSD-3-Clause"
+weight_license = "BSD-3-Clause"
+tile_overlap_px = 0
+min_vram_mb = 512
+
+[[models]]
+id = "voice-iso-sep"
+task = "M9-14"
+purpose = "Voice Isolation speech/music source separation"
+url = "https://huggingface.co/speechbrain/sepformer-whamr/resolve/main/hyperparams.yaml"
+sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+code_license = "Apache-2.0"
+weight_license = "Apache-2.0"
+tile_overlap_px = 0
+min_vram_mb = 512
