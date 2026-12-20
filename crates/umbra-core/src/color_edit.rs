@@ -610,9 +610,435 @@ pub fn step_selected_node(
     Some(order[next])
 }
 
+// ---------------------------------------------------------------------------
+// M5-09 Grade management (`SPEC_COLOR_PAGE.md` §5, §10)
+// ---------------------------------------------------------------------------
+
+/// Copy the full `Grade` belonging to `owner` (if present).
+#[must_use]
+pub fn copy_grade(project: &Project, owner: &GradeOwner) -> Option<Grade> {
+    project.grades.iter().find(|(o, _)| o == owner).map(|(_, g)| g.clone())
+}
+
+/// Paste a cloned `Grade` onto `dst_owner`, preserving `dst_owner`'s `GradeId` if any.
+pub fn paste_grade(project: &mut Project, dst_owner: GradeOwner, mut grade: Grade) {
+    if let GradeOwner::Clip(cid) = dst_owner {
+        mark_clip_graded(project, cid, true);
+    }
+    if let Some((_, existing)) = project.grades.iter_mut().find(|(o, _)| *o == dst_owner) {
+        grade.id = existing.id;
+        *existing = grade;
+    } else {
+        grade.id = GradeId::new();
+        project.grades.push((dst_owner, grade));
+    }
+}
+
+/// Append `src_graph` as a `Compound` node before `Output` on `dst_owner`.
+pub fn append_grade(
+    project: &mut Project,
+    dst_owner: GradeOwner,
+    src_graph: &NodeGraph,
+    label: &str,
+) -> CoreResult<ColorNodeId> {
+    let g = ensure_grade_graph_mut(project, dst_owner);
+    let snap = crate::gallery::GradeSnapshot {
+        label: label.to_owned(),
+        source_frame: 0,
+        primary_graph: src_graph.clone(),
+        all_grades: Vec::new(),
+    };
+    crate::gallery::apply_grade_to_graph(g, &snap, crate::gallery::ApplyGradeMode::Append)?
+        .ok_or_else(|| CoreError::EditRejected("append did not create a Compound node".into()))
+}
+
+/// Ripple `src_clip`'s active grade onto all `target_clips` (skipping `src_clip` itself).
+pub fn ripple_grade_to_clips(
+    project: &mut Project,
+    src_clip: ClipId,
+    target_clips: &[ClipId],
+) -> CoreResult<usize> {
+    let src_g = copy_grade(project, &GradeOwner::Clip(src_clip))
+        .ok_or_else(|| CoreError::NotFound(format!("source clip grade {src_clip:?}")))?;
+    let mut n = 0usize;
+    for &cid in target_clips {
+        if cid == src_clip {
+            continue;
+        }
+        paste_grade(project, GradeOwner::Clip(cid), src_g.clone());
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Create a new local version cloned from the active version and select it.
+pub fn add_local_version(
+    project: &mut Project,
+    owner: GradeOwner,
+    name: impl Into<String>,
+) -> CoreResult<usize> {
+    let _ = ensure_grade_graph_mut(project, owner.clone());
+    let (_, g) = project
+        .grades
+        .iter_mut()
+        .find(|(o, _)| *o == owner)
+        .ok_or_else(|| CoreError::NotFound("grade owner".into()))?;
+    let cur = g
+        .versions
+        .get(g.active_version)
+        .or_else(|| g.versions.first())
+        .map(|(_, ng)| ng.clone())
+        .unwrap_or_else(NodeGraph::default_clip_graph);
+    g.versions.push((name.into(), cur));
+    g.active_version = g.versions.len() - 1;
+    Ok(g.active_version)
+}
+
+/// Switch active local version on `owner`.
+pub fn switch_version(project: &mut Project, owner: &GradeOwner, index: usize) -> CoreResult<()> {
+    let (_, g) = project
+        .grades
+        .iter_mut()
+        .find(|(o, _)| o == owner)
+        .ok_or_else(|| CoreError::NotFound("grade owner".into()))?;
+    if index >= g.versions.len() {
+        return Err(CoreError::EditRejected(format!("version index {index} out of range")));
+    }
+    g.active_version = index;
+    Ok(())
+}
+
+/// Delete a local version (refuses deleting the last remaining version).
+pub fn delete_version(project: &mut Project, owner: &GradeOwner, index: usize) -> CoreResult<()> {
+    let (_, g) = project
+        .grades
+        .iter_mut()
+        .find(|(o, _)| o == owner)
+        .ok_or_else(|| CoreError::NotFound("grade owner".into()))?;
+    if g.versions.len() <= 1 {
+        return Err(CoreError::EditRejected("cannot delete the only grade version".into()));
+    }
+    if index >= g.versions.len() {
+        return Err(CoreError::EditRejected(format!("version index {index} out of range")));
+    }
+    g.versions.remove(index);
+    g.active_version = g.active_version.min(g.versions.len() - 1);
+    Ok(())
+}
+
+/// Propagate a remote grade version to every timeline clip referencing `media_id`.
+pub fn apply_remote_version_for_media(
+    project: &mut Project,
+    media_id: crate::ids::MediaId,
+    grade: &Grade,
+) -> usize {
+    let targets: Vec<ClipId> = project
+        .timelines
+        .iter()
+        .flat_map(|tl| &tl.video_tracks)
+        .flat_map(|tr| &tr.clips)
+        .filter(|c| matches!(c.source, crate::timeline::ClipSource::Media(m) if m == media_id))
+        .map(|c| c.id)
+        .collect();
+    for &cid in &targets {
+        paste_grade(project, GradeOwner::Clip(cid), grade.clone());
+    }
+    targets.len()
+}
+
+/// Assign a list of clips to a Color group (enabling Pre-Clip / Post-Clip group grades).
+pub fn assign_clip_group(project: &mut Project, clip_ids: &[ClipId], group_name: &str) -> usize {
+    let mut n = 0usize;
+    for tl in &mut project.timelines {
+        for tr in &mut tl.video_tracks {
+            for c in &mut tr.clips {
+                if clip_ids.contains(&c.id) {
+                    group_name.clone_into(&mut c.color_group);
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+/// Ensure and return the Pre-Clip grade graph for `group_name`.
+pub fn ensure_group_pre_clip<'a>(project: &'a mut Project, group_name: &str) -> &'a mut NodeGraph {
+    ensure_grade_graph_mut(project, GradeOwner::PreClipGroup(group_name.to_owned()))
+}
+
+/// Ensure and return the Post-Clip grade graph for `group_name`.
+pub fn ensure_group_post_clip<'a>(project: &'a mut Project, group_name: &str) -> &'a mut NodeGraph {
+    ensure_grade_graph_mut(project, GradeOwner::PostClipGroup(group_name.to_owned()))
+}
+
+/// Promote a `Corrector` node to a project-wide shared node, returning its `GradeId`.
+/// All `ColorNodeKind::Shared { shared }` instances reference this single backing `Grade`.
+pub fn save_as_shared_node(
+    project: &mut Project,
+    owner: &GradeOwner,
+    node_id: ColorNodeId,
+) -> CoreResult<GradeId> {
+    let corr = {
+        let g = grade_graph(project, owner).ok_or_else(|| CoreError::NotFound("grade".into()))?;
+        let n = g.node(node_id).ok_or_else(|| CoreError::NotFound("node".into()))?;
+        match &n.kind {
+            ColorNodeKind::Corrector(c) => (**c).clone(),
+            ColorNodeKind::Outside { corrector, .. } => (**corrector).clone(),
+            _ => {
+                return Err(CoreError::EditRejected(
+                    "only Corrector/Outside nodes can be saved as Shared".into(),
+                ));
+            }
+        }
+    };
+    let shared_id = GradeId::new();
+    let shared_graph = NodeGraph {
+        nodes: vec![
+            ColorNode {
+                id: ColorNodeId::new(),
+                label_number: 0,
+                label: "Source".into(),
+                enabled: true,
+                position: [0.0, 0.0],
+                kind: ColorNodeKind::Source,
+            },
+            ColorNode {
+                id: ColorNodeId::new(),
+                label_number: 1,
+                label: "Shared".into(),
+                enabled: true,
+                position: [200.0, 0.0],
+                kind: ColorNodeKind::Corrector(Box::new(corr)),
+            },
+            ColorNode {
+                id: ColorNodeId::new(),
+                label_number: 0,
+                label: "Output".into(),
+                enabled: true,
+                position: [400.0, 0.0],
+                kind: ColorNodeKind::Output,
+            },
+        ],
+        edges: Vec::new(),
+    };
+    project.grades.push((
+        GradeOwner::PreClipGroup(format!("__shared_{shared_id:?}")),
+        Grade {
+            id: shared_id,
+            versions: vec![("Shared".into(), shared_graph)],
+            active_version: 0,
+            bypass: true,
+        },
+    ));
+    let g_mut = ensure_grade_graph_mut(project, owner.clone());
+    if let Some(n) = g_mut.nodes.iter_mut().find(|n| n.id == node_id) {
+        n.kind = ColorNodeKind::Shared { shared: shared_id };
+    }
+    Ok(shared_id)
+}
+
+/// Edit a shared node's backing `Corrector`; returns the number of referencing `Shared` instances.
+/// Wrap in a single `UndoStack` snapshot so editing propagates & undoes atomically in one step.
+pub fn edit_shared_node(
+    project: &mut Project,
+    shared_id: GradeId,
+    mut f: impl FnMut(&mut Corrector),
+) -> CoreResult<usize> {
+    let (_, backing) = project
+        .grades
+        .iter_mut()
+        .find(|(_, g)| g.id == shared_id)
+        .ok_or_else(|| CoreError::NotFound(format!("shared grade {shared_id:?}")))?;
+    let active = backing.active_version.min(backing.versions.len().saturating_sub(1));
+    let (_, ng) = backing
+        .versions
+        .get_mut(active)
+        .ok_or_else(|| CoreError::EditRejected("shared grade has no versions".into()))?;
+    let mut updated = false;
+    for node in &mut ng.nodes {
+        if let ColorNodeKind::Corrector(c) = &mut node.kind {
+            f(c);
+            updated = true;
+            break;
+        }
+    }
+    if !updated {
+        return Err(CoreError::EditRejected("shared grade lacks a Corrector node".into()));
+    }
+    let users = project
+        .grades
+        .iter()
+        .flat_map(|(_, g)| g.versions.iter())
+        .flat_map(|(_, g)| g.nodes.iter())
+        .filter(|n| matches!(n.kind, ColorNodeKind::Shared { shared } if shared == shared_id))
+        .count();
+    Ok(users)
+}
+
+/// Reset a grade owner back to a single neutral default clip graph.
+pub fn reset_grade(project: &mut Project, owner: GradeOwner) {
+    let g = ensure_grade_graph_mut(project, owner);
+    *g = NodeGraph::default_clip_graph();
+}
+
+/// ColorTrace (`SPEC_COLOR 10`): copy grades between timelines by matching source `MediaId`.
+pub fn color_trace(project: &mut Project, src_tl: TimelineId, dst_tl: TimelineId) -> usize {
+    let src_map: Vec<(crate::ids::MediaId, Grade)> = project
+        .timeline(src_tl)
+        .into_iter()
+        .flat_map(|tl| &tl.video_tracks)
+        .flat_map(|tr| &tr.clips)
+        .filter_map(|c| {
+            let crate::timeline::ClipSource::Media(mid) = c.source else { return None };
+            let g = copy_grade(project, &GradeOwner::Clip(c.id))?;
+            Some((mid, g))
+        })
+        .collect();
+    let dst_pairs: Vec<(ClipId, crate::ids::MediaId)> = project
+        .timeline(dst_tl)
+        .into_iter()
+        .flat_map(|tl| &tl.video_tracks)
+        .flat_map(|tr| &tr.clips)
+        .filter_map(|c| match c.source {
+            crate::timeline::ClipSource::Media(mid) => Some((c.id, mid)),
+            _ => None,
+        })
+        .collect();
+    let mut copied = 0usize;
+    for (dst_cid, mid) in dst_pairs {
+        if let Some((_, g)) = src_map.iter().find(|(m, _)| *m == mid) {
+            paste_grade(project, GradeOwner::Clip(dst_cid), g.clone());
+            copied += 1;
+        }
+    }
+    copied
+}
+
+fn mark_clip_graded(project: &mut Project, clip_id: ClipId, val: bool) {
+    for tl in &mut project.timelines {
+        for tr in &mut tl.video_tracks {
+            if let Some(c) = tr.clips.iter_mut().find(|c| c.id == clip_id) {
+                c.has_grade = val;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grade_management_all_ops_and_shared_node_one_undo_step() -> CoreResult<()> {
+        use crate::command::{Command, UndoStack};
+        use crate::ids::MediaId;
+        use crate::time::{FrameRange, Rational};
+        use crate::timeline::{Clip, ClipSource, Timeline};
+
+        #[derive(Debug)]
+        struct SnapshotCmd {
+            label: &'static str,
+            before: Vec<(GradeOwner, Grade)>,
+            after: Vec<(GradeOwner, Grade)>,
+        }
+        impl Command for SnapshotCmd {
+            fn label(&self) -> String {
+                self.label.to_owned()
+            }
+            fn apply(&mut self, p: &mut Project) -> CoreResult<()> {
+                p.grades.clone_from(&self.after);
+                Ok(())
+            }
+            fn revert(&mut self, p: &mut Project) -> CoreResult<()> {
+                p.grades.clone_from(&self.before);
+                Ok(())
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let mut p = Project::new("gm");
+        let media = MediaId::new();
+        let mut tl1 = Timeline::new("TL1", Rational::FPS_24);
+        let mut tl2 = Timeline::new("TL2", Rational::FPS_24);
+        let c1 = Clip::new("a", ClipSource::Media(media), FrameRange::new(0, 24));
+        let c2 = Clip::new("b", ClipSource::Media(media), FrameRange::new(24, 48));
+        let c3 = Clip::new("c", ClipSource::Media(media), FrameRange::new(0, 24));
+        let (id1, id2, id3) = (c1.id, c2.id, c3.id);
+        tl1.video_tracks[0].insert_clip(c1)?;
+        tl1.video_tracks[0].insert_clip(c2)?;
+        tl2.video_tracks[0].insert_clip(c3)?;
+        let (t1, t2) = (tl1.id, tl2.id);
+        p.timelines.push(tl1);
+        p.timelines.push(tl2);
+
+        // Local versions
+        let o1 = GradeOwner::Clip(id1);
+        let v2 = add_local_version(&mut p, o1.clone(), "Cool")?;
+        assert_eq!(v2, 1);
+        switch_version(&mut p, &o1, 0)?;
+        delete_version(&mut p, &o1, 1)?;
+        assert!(delete_version(&mut p, &o1, 0).is_err());
+
+        // Copy / paste / ripple / append
+        let g1 = ensure_grade_graph_mut(&mut p, o1.clone());
+        let n1 = g1.nodes[1].id;
+        if let ColorNodeKind::Corrector(ref mut c) = g1.nodes[1].kind {
+            c.primaries.gain.r = 1.25;
+        }
+        let copied = copy_grade(&p, &o1).ok_or_else(|| CoreError::NotFound("c1".into()))?;
+        paste_grade(&mut p, GradeOwner::Clip(id2), copied.clone());
+        assert_eq!(ripple_grade_to_clips(&mut p, id1, &[id1, id2])?, 1);
+        let snap_graph = copied.versions[0].1.clone();
+        let _ = append_grade(&mut p, GradeOwner::Clip(id2), &snap_graph, "Extra")?;
+        assert!(grade_graph(&p, &GradeOwner::Clip(id2)).is_some_and(|ng| {
+            ng.nodes.iter().any(|n| matches!(n.kind, ColorNodeKind::Compound { .. }))
+        }));
+
+        // Groups pre/post clip
+        assert_eq!(assign_clip_group(&mut p, &[id1, id2], "DayExt"), 2);
+        let _ = ensure_group_pre_clip(&mut p, "DayExt");
+        let _ = ensure_group_post_clip(&mut p, "DayExt");
+
+        // Remote version & ColorTrace
+        assert_eq!(apply_remote_version_for_media(&mut p, media, &copied), 3);
+        reset_grade(&mut p, GradeOwner::Clip(id3));
+        assert_eq!(color_trace(&mut p, t1, t2), 1);
+
+        // Shared node edit propagates to all users in one undo step
+        let shared_id = save_as_shared_node(&mut p, &o1, n1)?;
+        let g2 = ensure_grade_graph_mut(&mut p, GradeOwner::Clip(id2));
+        g2.nodes[1].kind = ColorNodeKind::Shared { shared: shared_id };
+
+        let mut undo = UndoStack::default();
+        let before = p.grades.clone();
+        let users = edit_shared_node(&mut p, shared_id, |c| {
+            c.primaries.saturation = 77.0;
+        })?;
+        assert_eq!(users, 2);
+        let after = p.grades.clone();
+        undo.execute(&mut p, Box::new(SnapshotCmd { label: "Edit Shared", before, after }))?;
+        assert!(undo.can_undo());
+        let sat_after = p.grades.iter().find(|(_, g)| g.id == shared_id).and_then(|(_, g)| {
+            g.versions[0].1.nodes.iter().find_map(|n| match &n.kind {
+                ColorNodeKind::Corrector(c) => Some(c.primaries.saturation),
+                _ => None,
+            })
+        });
+        assert_eq!(sat_after, Some(77.0));
+        let _ = undo.undo(&mut p)?;
+        assert!(!undo.can_undo());
+        let sat_undone = p.grades.iter().find(|(_, g)| g.id == shared_id).and_then(|(_, g)| {
+            g.versions[0].1.nodes.iter().find_map(|n| match &n.kind {
+                ColorNodeKind::Corrector(c) => Some(c.primaries.saturation),
+                _ => None,
+            })
+        });
+        assert_eq!(sat_undone, Some(50.0));
+        Ok(())
+    }
 
     #[test]
     fn all_spec_color_5_4_ops_keep_graph_acyclic() -> CoreResult<()> {
