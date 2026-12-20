@@ -24,6 +24,8 @@ enum Request {
     Source(String, i64, i64),
     Playhead(i64),
     SelectEdit(usize, usize, bool),
+    SelectColorNode(u16),
+    ColorGraphRon,
     Command(String),
     Clips,
     History,
@@ -130,6 +132,43 @@ fn serve(shell: &mut UiShellState, req: Request) -> Response {
             CommandOutcome::Executed(_) => text(shell.last_command_status().unwrap_or(&id)),
             other => Err(format!("{id}: {other:?}")),
         },
+        Request::SelectColorNode(num) => {
+            let project = shell.current_project().ok_or("no project is open")?;
+            let owner = shell
+                .panel_content()
+                .color
+                .active_owner(project)
+                .ok_or("no clip available to grade")?;
+            let g = umbra_core::color_edit::grade_graph(project, &owner)
+                .ok_or("clip has no grade yet")?;
+            let id = g
+                .nodes
+                .iter()
+                .find(|n| {
+                    n.label_number == num
+                        && !matches!(
+                            n.kind,
+                            umbra_core::color_graph::ColorNodeKind::Source
+                                | umbra_core::color_graph::ColorNodeKind::Output
+                        )
+                })
+                .ok_or_else(|| format!("no node #{num}"))?
+                .id;
+            shell.panel_content_mut().color.selected_node = Some(id);
+            text("")
+        }
+        Request::ColorGraphRon => {
+            let project = shell.current_project().ok_or("no project is open")?;
+            let owner = shell
+                .panel_content()
+                .color
+                .active_owner(project)
+                .ok_or("no clip available to grade")?;
+            let default_g = umbra_core::color_graph::NodeGraph::default_clip_graph();
+            let g = umbra_core::color_edit::grade_graph(project, &owner).unwrap_or(&default_g);
+            let snap = umbra_core::color_edit::NodeGraphSnapshot::from_graph(g);
+            Ok(Reply::Text(snap.to_ron_pretty()))
+        }
         Request::Clips => {
             let project = shell.current_project().ok_or("no project is open")?;
             let tl = umbra_core::edit::active_timeline(project).map_err(|e| e.to_string())?;
@@ -214,6 +253,13 @@ fn run(
     });
     let b = Rc::clone(&bridge);
     engine.register_fn("command", move |id: &str| b.text(Request::Command(id.into())));
+    let b = Rc::clone(&bridge);
+    engine.register_fn("select_color_node", move |num: i64| -> Result<(), Box<EvalAltResult>> {
+        let n = u16::try_from(num).map_err(|_| format!("bad node number {num}"))?;
+        b.text(Request::SelectColorNode(n)).map(|_| ())
+    });
+    let b = Rc::clone(&bridge);
+    engine.register_fn("color_graph_ron", move || b.text(Request::ColorGraphRon));
     let b = Rc::clone(&bridge);
     engine.register_fn("clips", move || -> Result<Array, Box<EvalAltResult>> {
         let Reply::Clips(rows) = b.call(Request::Clips)? else {
@@ -310,6 +356,30 @@ mod tests {
         };
         let lines = result?;
         assert!(lines.iter().any(|l| l == "edit_basic: ok"), "{lines:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn color_nodes_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
+        let mut s = shell()?;
+        s.set_media_probe(crate::shell::MediaProbe(std::sync::Arc::new(|_| {
+            Ok(umbra_core::project::MediaMetadata {
+                width: 64,
+                height: 64,
+                ..umbra_core::project::MediaMetadata::default()
+            })
+        })));
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
+        let source = std::fs::read_to_string(dir.join("color_nodes.rhai"))?;
+        let mut run = ScriptRun::start(source, dir)?;
+        let result = loop {
+            if let Some(r) = run.pump(&mut s) {
+                break r;
+            }
+            std::thread::yield_now();
+        };
+        let lines = result?;
+        assert!(lines.iter().any(|l| l == "color_nodes: ok"), "{lines:?}");
         Ok(())
     }
 }

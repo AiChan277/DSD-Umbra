@@ -18,6 +18,7 @@
 
 pub mod autosave;
 pub mod cache;
+pub mod color_edit;
 pub mod color_graph;
 pub mod command;
 pub mod edit;

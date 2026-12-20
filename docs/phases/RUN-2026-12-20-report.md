@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:00 +07:00 |
-| Start commit / last commit | `3d26c7e` / `d329fb9` (committing M4-03) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:05 +07:00 |
+| Start commit / last commit | `3d26c7e` / `3e85899` (committing M4-04) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -24,7 +24,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-03 Node graph compiler - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `crates/umbra-core/src/timeline.rs` (`Clip::color_group`), `crates/umbra-core/src/color_graph.rs` (`NodeSizing`, `Corrector::sizing`, `KeyTab` matte/invert fields), `crates/umbra-color/src/log_wheels.rs` (CPU reference), `crates/umbra-color/src/node_graph.rs` (full CPU compiler/evaluator for all `ColorNodeKind`s, fused/split planner per SPEC_COLOR 6.1.1, `m4_03_t2_fused_vs_split_parity` VG-CLR-004), `crates/umbra-color/src/lib.rs`, `shaders/color/node_mixers.wgsl` (ops 0..7 incl. all 29 blend modes, key mixer, splitter, combiner, key-op, key-combine), `crates/umbra-app/src/color_graph_gpu.rs` (GPU `RenderGraph` compiler + 12-graph `node_graph_golden` VG-CLR-006), `crates/umbra-app/src/main.rs`, `crates/umbra-app/src/render_ref.rs`, `crates/umbra-app/src/render_gpu.rs`.
   - What I thought: Wired Pre-Clip, Clip, Post-Clip (inside `clip_layer` before transform/compositing) and Timeline (after compositing before output CSC) directly into both CPU and GPU renderers with zero overhead when ungraded. Kept node key strictly separate from clip alpha (restoring original clip alpha via `op=6`/`op=7` when `Output`'s Key port is unconnected). Reused `layer_transform.wgsl` (bilinear mode) for Node Sizing and implemented full `blend_ex` formulas in `node_mixers.wgsl` / `node_graph.rs` so Layer Mixer matches Edit compositing modes. Returned explicit `Unsupported` for M4-05..M4-09, M5-01..M5-05 and M7-16 features when non-neutral instead of silently skipping them.
-- [ ] M4-04 Node editor UI - NOT STARTED
+- [ ] M4-04 Node editor UI - IMPLEMENTED (Accept: run at the M4 gate)
+  - Changed: `crates/umbra-core/src/color_edit.rs` (all SPEC_COLOR 5.4 graph edits, port type/cycle checks, cleanup layout, `NodeGraphSnapshot` RON serializer), `crates/umbra-core/src/lib.rs`, `crates/umbra-ui/src/node_editor.rs` (Node Editor canvas with green RGB squares, blue Key triangles, Bezier wires, drag-to-connect/move, middle-drag pan, Ctrl+wheel zoom, 2/4-dot level selector, g24/g25 context menus, inline label editor, Clip Strip with amber active border; zero hex literals per HR-07), `crates/umbra-ui/src/lib.rs`, `crates/umbra-ui/src/panel_content.rs`, `crates/umbra-ui/src/panels.rs`, `crates/umbra-ui/src/commands.rs` (activated 16 `color.*` commands), `crates/umbra-ui/src/shell.rs` (`ColorGradeEdit` undo command, `run_color_command`, `apply_node_editor_action`), `crates/umbra-ui/src/script.rs` (`select_color_node`, `color_graph_ron`, `color_nodes_gate_script_passes`), `tests/ui/color_nodes.rhai`.
+  - What I thought: Modeled the canvas, level dots, context menus (`g24`/`g25`), and Clip Strip directly after the clean-room Resolve 21.1.1 captures while using Umbra's `Theme` tokens (amber accent, `rgb_port`, `key_port`, `node_corrector`, `node_mixer`). Added `NodeGraphSnapshot` addressed by `label_number` so scripted graph RON checks stay independent of ULID timestamps. Kept all 16 M4-04 commands on one undoable snapshot command (`ColorGradeEdit`) matching `PoolEdit` conventions.
 - [ ] M4-05 LUT parity - NOT STARTED
 - [ ] M4-06 Primaries palette (full) - NOT STARTED
 - [ ] M4-07 Log wheels - NOT STARTED
@@ -156,6 +158,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Implement M4-04 (Color page Node Editor UI, keyboard shortcuts, context menus, level selector, clip strip, `tests/ui/color_nodes.rhai`).
-2. Continue through M4-05..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
+1. Implement M4-05 (LUT parity, shaper support, node LUT position, LUT browser data model, VG-CLR-005).
+2. Continue through M4-06..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
 3. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.

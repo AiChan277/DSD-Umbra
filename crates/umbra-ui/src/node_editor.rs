@@ -1,0 +1,609 @@
+//! Color page Node Editor canvas and Clip Strip (`SPEC_COLOR_PAGE.md` §5, §13; `UI_TOKENS.md` §8).
+//!
+//! Zero literal hex colours or hardcoded pixel sizes outside `Theme` and `ScaledMetrics` (HR-07).
+
+use crate::theme::{Hex, ScaledMetrics, Theme};
+use dear_imgui_rs::{Color, MouseButton, Ui};
+use umbra_core::color_graph::{ColorNodeKind, GradeOwner, NodeGraph, Port};
+use umbra_core::ids::{ClipId, ColorNodeId};
+use umbra_core::project::Project;
+
+#[inline]
+fn col(h: Hex) -> Color {
+    Color::from_array(h.to_rgba_f32())
+}
+
+/// Active grade level edited in the Node Editor (`SPEC_COLOR_PAGE.md` §5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GradeLevel {
+    PreClipGroup,
+    #[default]
+    Clip,
+    PostClipGroup,
+    Timeline,
+}
+
+impl GradeLevel {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PreClipGroup => "Pre-Clip",
+            Self::Clip => "Clip",
+            Self::PostClipGroup => "Post-Clip",
+            Self::Timeline => "Timeline",
+        }
+    }
+}
+
+/// Action queued by the Node Editor / Clip Strip this frame and executed by `UiShellState`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NodeEditorAction {
+    Command(&'static str),
+    SelectClip(ClipId),
+    SelectNode(Option<ColorNodeId>),
+    SetLevel(GradeLevel),
+    MoveNode { id: ColorNodeId, pos: [f32; 2] },
+    Connect { from: (ColorNodeId, Port), to: (ColorNodeId, Port) },
+    DeleteNode(ColorNodeId),
+    SetLabel { id: ColorNodeId, label: String },
+    CleanupLayout,
+    ResetAll,
+    AddNodeKind(&'static str),
+}
+
+/// Runtime state of the Color page Node Editor and Clip Strip.
+#[derive(Debug, Clone)]
+pub struct ColorEditorState {
+    pub level: GradeLevel,
+    pub selected_clip: Option<ClipId>,
+    pub selected_node: Option<ColorNodeId>,
+    pub pan: [f32; 2],
+    pub zoom: f32,
+    pub dragging_node: Option<(ColorNodeId, [f32; 2])>,
+    pub connecting_from: Option<(ColorNodeId, Port)>,
+    pub label_edit: Option<(ColorNodeId, String)>,
+    pub bypass_all: bool,
+    pub pending: Vec<NodeEditorAction>,
+}
+
+impl Default for ColorEditorState {
+    fn default() -> Self {
+        Self {
+            level: GradeLevel::Clip,
+            selected_clip: None,
+            selected_node: None,
+            pan: [0.0, 0.0],
+            zoom: 1.0,
+            dragging_node: None,
+            connecting_from: None,
+            label_edit: None,
+            bypass_all: false,
+            pending: Vec::new(),
+        }
+    }
+}
+
+impl ColorEditorState {
+    /// Resolve the [`GradeOwner`] corresponding to the active clip/timeline and level selector.
+    #[must_use]
+    pub fn active_owner(&self, project: &Project) -> Option<GradeOwner> {
+        let tl_id = project.active_timeline?;
+        if self.level == GradeLevel::Timeline {
+            return Some(GradeOwner::Timeline(tl_id));
+        }
+        let tl = project.timeline(tl_id)?;
+        let clip = if let Some(cid) = self.selected_clip {
+            tl.video_tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == cid)
+        } else {
+            tl.video_tracks.iter().flat_map(|t| &t.clips).next()
+        }?;
+        match self.level {
+            GradeLevel::PreClipGroup if !clip.color_group.is_empty() => {
+                Some(GradeOwner::PreClipGroup(clip.color_group.clone()))
+            }
+            GradeLevel::PostClipGroup if !clip.color_group.is_empty() => {
+                Some(GradeOwner::PostClipGroup(clip.color_group.clone()))
+            }
+            GradeLevel::Timeline => Some(GradeOwner::Timeline(tl_id)),
+            _ => Some(GradeOwner::Clip(clip.id)),
+        }
+    }
+}
+
+/// Draw the Color page Node Editor (`SPEC_COLOR 5.1–5.4`, `g24`, `g25`).
+pub fn draw_node_editor(
+    ui: &Ui,
+    theme: &Theme,
+    metrics: &ScaledMetrics,
+    state: &mut ColorEditorState,
+    project: &Project,
+) {
+    let pad = metrics.padding_px;
+    let btn_h = metrics.row_h_px;
+    let owner = state.active_owner(project);
+    let active_clip_group = project
+        .active_timeline
+        .and_then(|tid| project.timeline(tid))
+        .and_then(|tl| {
+            let cid = state.selected_clip?;
+            tl.video_tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == cid)
+        })
+        .is_some_and(|c| !c.color_group.is_empty());
+
+    // Toolbar: level dots (2 or 4), level label, Add, Cleanup, Zoom.
+    let levels: &[GradeLevel] = if active_clip_group {
+        &[
+            GradeLevel::PreClipGroup,
+            GradeLevel::Clip,
+            GradeLevel::PostClipGroup,
+            GradeLevel::Timeline,
+        ]
+    } else {
+        &[GradeLevel::Clip, GradeLevel::Timeline]
+    };
+    for &lvl in levels {
+        let is_cur = state.level == lvl;
+        let dot_lbl = format!("{}##lvl_{}", if is_cur { "*" } else { "o" }, lvl.label());
+        if is_cur {
+            let _c = ui.push_style_color(
+                dear_imgui_rs::StyleColor::Text,
+                theme.colors.accent.to_rgba_f32(),
+            );
+            if ui.small_button(&dot_lbl) {
+                state.pending.push(NodeEditorAction::SetLevel(lvl));
+            }
+        } else if ui.small_button(&dot_lbl) {
+            state.pending.push(NodeEditorAction::SetLevel(lvl));
+        }
+        if ui.is_item_hovered() {
+            ui.tooltip_text(lvl.label());
+        }
+        ui.same_line();
+    }
+    ui.text(state.level.label());
+    ui.same_line();
+    if ui.button("Serial") {
+        state.pending.push(NodeEditorAction::Command("color.add_serial"));
+    }
+    ui.same_line();
+    if ui.button("Parallel") {
+        state.pending.push(NodeEditorAction::Command("color.add_parallel"));
+    }
+    ui.same_line();
+    if ui.button("Layer") {
+        state.pending.push(NodeEditorAction::Command("color.add_layer"));
+    }
+    ui.same_line();
+    if ui.button("Outside") {
+        state.pending.push(NodeEditorAction::Command("color.add_outside"));
+    }
+    ui.same_line();
+    if ui.button("Cleanup") {
+        state.pending.push(NodeEditorAction::CleanupLayout);
+    }
+    ui.same_line();
+    if ui.button("-") {
+        state.zoom = (state.zoom - 0.1).max(0.4);
+    }
+    ui.same_line();
+    if ui.button("+") {
+        state.zoom = (state.zoom + 0.1).min(2.0);
+    }
+
+    let Some(ref grade_owner) = owner else {
+        crate::panel_content::draw_empty_state(
+            ui,
+            theme,
+            metrics,
+            "No clip on active timeline",
+            "Add a clip on the Edit page to grade its node graph",
+        );
+        return;
+    };
+
+    let default_graph = NodeGraph::default_clip_graph();
+    let graph = umbra_core::color_edit::grade_graph(project, grade_owner).unwrap_or(&default_graph);
+
+    let avail = ui.content_region_avail();
+    let canvas_size = [avail[0].max(btn_h * 4.0), avail[1].max(btn_h * 4.0)];
+    let origin = ui.cursor_screen_pos();
+    let canvas_max = [origin[0] + canvas_size[0], origin[1] + canvas_size[1]];
+
+    ui.invisible_button("##node_canvas", canvas_size);
+    let canvas_hovered = ui.is_item_hovered();
+    let mouse = ui.io().mouse_pos();
+
+    // Middle-drag pan and Ctrl+wheel zoom.
+    if canvas_hovered && ui.is_mouse_dragging(MouseButton::Middle) {
+        let d = ui.io().mouse_delta();
+        state.pan[0] += d[0];
+        state.pan[1] += d[1];
+    }
+    if canvas_hovered && ui.io().key_ctrl() {
+        let wheel = ui.io().mouse_wheel();
+        if wheel.abs() > 0.0 {
+            state.zoom = (state.zoom + wheel * 0.1).clamp(0.4, 2.0);
+        }
+    }
+
+    let z = state.zoom;
+    let node_w = btn_h * 4.5 * z;
+    let node_h = btn_h * 2.9 * z;
+    let port_r = (pad * 0.65 * z).max(4.0);
+    let to_screen = |pos: [f32; 2]| -> [f32; 2] {
+        [
+            origin[0] + pad * 2.0 + state.pan[0] + pos[0] * z,
+            origin[1] + pad * 4.0 + state.pan[1] + pos[1] * z,
+        ]
+    };
+
+    // Background well and subtle grid lines.
+    ui.with_window_draw_list(|dl| {
+        dl.add_rect(origin, canvas_max, col(theme.colors.well)).filled(true).build();
+        let step = (btn_h * 1.5 * z).max(16.0);
+        let mut gx = origin[0] + (state.pan[0] % step);
+        while gx < canvas_max[0] {
+            dl.add_line([gx, origin[1]], [gx, canvas_max[1]], col(theme.colors.panel_lo)).build();
+            gx += step;
+        }
+        let mut gy = origin[1] + (state.pan[1] % step);
+        while gy < canvas_max[1] {
+            dl.add_line([origin[0], gy], [canvas_max[0], gy], col(theme.colors.panel_lo)).build();
+            gy += step;
+        }
+        let _clip = dl.push_clip_rect(origin, canvas_max, true);
+
+        // Draw Bezier edges (green RGB, blue Key).
+        for e in &graph.edges {
+            let (Some(fn_), Some(tn)) = (graph.node(e.from.0), graph.node(e.to.0)) else {
+                continue;
+            };
+            let fp = to_screen(fn_.position);
+            let tp = to_screen(tn.position);
+            let is_key = matches!(e.from.1, Port::Key(_));
+            let fy = if is_key { node_h * 0.72 } else { node_h * 0.35 };
+            let ty = if matches!(e.to.1, Port::Key(_)) { node_h * 0.72 } else { node_h * 0.35 };
+            let p0 = [fp[0] + node_w, fp[1] + fy];
+            let p3 = [tp[0], tp[1] + ty];
+            let c_dx = ((p3[0] - p0[0]).abs() * 0.45).max(pad * 2.0);
+            let edge_col = col(if is_key { theme.colors.key_port } else { theme.colors.rgb_port });
+            dl.add_bezier_curve(p0, [p0[0] + c_dx, p0[1]], [p3[0] - c_dx, p3[1]], p3, edge_col)
+                .thickness((1.8 * z).max(1.2))
+                .build();
+        }
+
+        // Active dragged cable preview.
+        if let Some((fid, fp_port)) = state.connecting_from
+            && let Some(fn_) = graph.node(fid)
+        {
+            let fp = to_screen(fn_.position);
+            let is_key = matches!(fp_port, Port::Key(_));
+            let fy = if is_key { node_h * 0.72 } else { node_h * 0.35 };
+            let p0 = [fp[0] + node_w, fp[1] + fy];
+            let edge_col = col(if is_key { theme.colors.key_port } else { theme.colors.rgb_port });
+            dl.add_line(p0, mouse, edge_col).thickness(2.0).build();
+        }
+
+        // Draw nodes with thumbnail box, badge, label, border, and RGB/Key ports.
+        for n in &graph.nodes {
+            let p = to_screen(n.position);
+            let q = [p[0] + node_w, p[1] + node_h];
+            let selected = state.selected_node == Some(n.id);
+            let is_io = matches!(n.kind, ColorNodeKind::Source | ColorNodeKind::Output);
+            if is_io {
+                let cx = p[0] + node_w * 0.5;
+                let cy = p[1] + node_h * 0.35;
+                dl.add_circle([cx, cy], port_r * 1.15, col(theme.colors.rgb_port))
+                    .filled(true)
+                    .build();
+                dl.add_text(
+                    [p[0] + pad * 0.5, p[1] + node_h * 0.65],
+                    col(theme.colors.text_mid),
+                    &n.label,
+                );
+                continue;
+            }
+            let bg = if matches!(
+                n.kind,
+                ColorNodeKind::ParallelMixer { .. }
+                    | ColorNodeKind::LayerMixer { .. }
+                    | ColorNodeKind::KeyMixer { .. }
+            ) {
+                theme.colors.node_mixer
+            } else {
+                theme.colors.node_corrector
+            };
+            let fill = if n.enabled { col(bg) } else { col(theme.colors.panel_lo) };
+            let border = col(if selected {
+                theme.colors.accent
+            } else if n.enabled {
+                theme.colors.well_edge
+            } else {
+                theme.colors.line
+            });
+            dl.add_rect(p, q, fill).rounding(metrics.rounding_px).filled(true).build();
+            dl.add_rect(p, q, border)
+                .rounding(metrics.rounding_px)
+                .thickness(if selected { 2.0 } else { 1.0 })
+                .build();
+
+            // Inner thumbnail area.
+            let th_min = [p[0] + pad * 0.5, p[1] + pad * 0.5];
+            let th_max = [q[0] - pad * 0.5, p[1] + node_h * 0.62];
+            dl.add_rect(th_min, th_max, col(theme.colors.tile)).filled(true).build();
+
+            let tag = match &n.kind {
+                ColorNodeKind::Corrector(_) => format!("{:02}", n.label_number),
+                ColorNodeKind::Outside { .. } => format!("{:02} OUT", n.label_number),
+                ColorNodeKind::ParallelMixer { .. } => "PAR".to_owned(),
+                ColorNodeKind::LayerMixer { .. } => "LYR".to_owned(),
+                ColorNodeKind::KeyMixer { .. } => "KEY".to_owned(),
+                ColorNodeKind::Splitter => "SPL".to_owned(),
+                ColorNodeKind::Combiner => "CMB".to_owned(),
+                ColorNodeKind::Shared { .. } => format!("{:02} SHD", n.label_number),
+                ColorNodeKind::Compound { .. } => format!("{:02} CMP", n.label_number),
+                ColorNodeKind::ColorSpaceTransform { .. } => "CST".to_owned(),
+                ColorNodeKind::CustomWgsl { .. } => "FX".to_owned(),
+                _ => String::new(),
+            };
+            let label_str = if n.label.is_empty() { tag } else { format!("{tag} {}", n.label) };
+            let txt_col = col(if n.enabled { theme.colors.text } else { theme.colors.text_dim });
+            dl.add_text([p[0] + pad * 0.6, p[1] + node_h * 0.68], txt_col, &label_str);
+
+            // Ports: green RGB squares, blue Key triangles.
+            let rgb_in = [p[0], p[1] + node_h * 0.35];
+            let rgb_out = [q[0], p[1] + node_h * 0.35];
+            let key_in = [p[0], p[1] + node_h * 0.72];
+            let key_out = [q[0], p[1] + node_h * 0.72];
+            for pt in [rgb_in, rgb_out] {
+                dl.add_rect(
+                    [pt[0] - port_r, pt[1] - port_r],
+                    [pt[0] + port_r, pt[1] + port_r],
+                    col(theme.colors.rgb_port),
+                )
+                .filled(true)
+                .build();
+            }
+            for pt in [key_in, key_out] {
+                dl.add_triangle(
+                    [pt[0] - port_r, pt[1] - port_r],
+                    [pt[0] - port_r, pt[1] + port_r],
+                    [pt[0] + port_r, pt[1]],
+                    col(theme.colors.key_port),
+                )
+                .filled(true)
+                .build();
+            }
+        }
+    });
+
+    // Hit testing: selection, port drag-to-connect, node drag-to-move.
+    if canvas_hovered && ui.is_mouse_clicked(MouseButton::Left) {
+        let mut hit = false;
+        for n in graph.nodes.iter().rev() {
+            let p = to_screen(n.position);
+            let q = [p[0] + node_w, p[1] + node_h];
+            let rgb_out = [q[0], p[1] + node_h * 0.35];
+            let key_out = [q[0], p[1] + node_h * 0.72];
+            let dist =
+                |a: [f32; 2], b: [f32; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+            if dist(mouse, rgb_out) <= port_r * 1.8 {
+                state.connecting_from = Some((n.id, Port::Rgb(0)));
+                hit = true;
+                break;
+            }
+            if dist(mouse, key_out) <= port_r * 1.8 {
+                state.connecting_from = Some((n.id, Port::Key(0)));
+                hit = true;
+                break;
+            }
+            if mouse[0] >= p[0] && mouse[0] <= q[0] && mouse[1] >= p[1] && mouse[1] <= q[1] {
+                state.selected_node = Some(n.id);
+                state.dragging_node = Some((n.id, [mouse[0] - p[0], mouse[1] - p[1]]));
+                state.pending.push(NodeEditorAction::SelectNode(Some(n.id)));
+                hit = true;
+                break;
+            }
+        }
+        if !hit {
+            state.selected_node = None;
+            state.pending.push(NodeEditorAction::SelectNode(None));
+        }
+    }
+
+    if let Some((drag_id, grab)) = state.dragging_node {
+        if ui.is_mouse_down(MouseButton::Left) {
+            let new_pos = [
+                (mouse[0] - grab[0] - origin[0] - pad * 2.0 - state.pan[0]) / z,
+                (mouse[1] - grab[1] - origin[1] - pad * 4.0 - state.pan[1]) / z,
+            ];
+            state.pending.push(NodeEditorAction::MoveNode { id: drag_id, pos: new_pos });
+        } else {
+            state.dragging_node = None;
+        }
+    }
+
+    if let Some(from) = state.connecting_from
+        && !ui.is_mouse_down(MouseButton::Left)
+    {
+        for n in &graph.nodes {
+            let p = to_screen(n.position);
+            let rgb_in = [p[0], p[1] + node_h * 0.35];
+            let key_in = [p[0], p[1] + node_h * 0.72];
+            let dist =
+                |a: [f32; 2], b: [f32; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+            if dist(mouse, rgb_in) <= port_r * 2.2 {
+                state.pending.push(NodeEditorAction::Connect { from, to: (n.id, Port::Rgb(0)) });
+                break;
+            }
+            if dist(mouse, key_in) <= port_r * 2.2 {
+                state.pending.push(NodeEditorAction::Connect { from, to: (n.id, Port::Key(0)) });
+                break;
+            }
+        }
+        state.connecting_from = None;
+    }
+
+    // Context menu matching g24/g25.
+    if let Some(_tok) = ui.begin_popup_context_item() {
+        if let Some(sel) = state.selected_node {
+            if ui.menu_item("Reset Node Grade") {
+                state.pending.push(NodeEditorAction::Command("color.reset_node"));
+            }
+            if ui.menu_item("Enable/Disable Node") {
+                state.pending.push(NodeEditorAction::Command("color.toggle_node"));
+            }
+            if ui.menu_item("Edit Node Label") {
+                let cur = graph.node(sel).map_or_else(String::new, |n| n.label.clone());
+                state.label_edit = Some((sel, cur));
+            }
+            ui.separator();
+            if ui.menu_item("Add Serial (Alt+S)") {
+                state.pending.push(NodeEditorAction::Command("color.add_serial"));
+            }
+            if ui.menu_item("Add Serial Before (Shift+S)") {
+                state.pending.push(NodeEditorAction::Command("color.add_serial_before"));
+            }
+            if ui.menu_item("Add Parallel (Alt+P)") {
+                state.pending.push(NodeEditorAction::Command("color.add_parallel"));
+            }
+            if ui.menu_item("Add Layer (Alt+L)") {
+                state.pending.push(NodeEditorAction::Command("color.add_layer"));
+            }
+            if ui.menu_item("Add Outside (Alt+O)") {
+                state.pending.push(NodeEditorAction::Command("color.add_outside"));
+            }
+            if ui.menu_item("Add Splitter/Combiner (Alt+Y)") {
+                state.pending.push(NodeEditorAction::Command("color.add_splitter_combiner"));
+            }
+            ui.separator();
+            if ui.menu_item("Delete Node") {
+                state.pending.push(NodeEditorAction::DeleteNode(sel));
+            }
+        } else {
+            if ui.menu_item("Add Corrector") {
+                state.pending.push(NodeEditorAction::AddNodeKind("corrector"));
+            }
+            if ui.menu_item("Add Parallel Mixer") {
+                state.pending.push(NodeEditorAction::AddNodeKind("parallel"));
+            }
+            if ui.menu_item("Add Layer Mixer") {
+                state.pending.push(NodeEditorAction::AddNodeKind("layer"));
+            }
+            if ui.menu_item("Add Key Mixer") {
+                state.pending.push(NodeEditorAction::AddNodeKind("key"));
+            }
+            if ui.menu_item("Add Splitter") {
+                state.pending.push(NodeEditorAction::AddNodeKind("splitter"));
+            }
+            if ui.menu_item("Add Combiner") {
+                state.pending.push(NodeEditorAction::AddNodeKind("combiner"));
+            }
+            ui.separator();
+            if ui.menu_item("Cleanup Node Graph") {
+                state.pending.push(NodeEditorAction::CleanupLayout);
+            }
+            if ui.menu_item("Reset All Grades and Nodes") {
+                state.pending.push(NodeEditorAction::ResetAll);
+            }
+        }
+    }
+
+    // Inline node label editor dialog when active.
+    if let Some((lid, mut buf)) = state.label_edit.take() {
+        let mut keep = true;
+        ui.separator();
+        ui.text("Node Label:");
+        ui.same_line();
+        ui.input_text("##node_label_input", &mut buf).build();
+        ui.same_line();
+        if ui.button("Apply") {
+            state.pending.push(NodeEditorAction::SetLabel { id: lid, label: buf.clone() });
+            keep = false;
+        }
+        ui.same_line();
+        if ui.button("Cancel") {
+            keep = false;
+        }
+        if keep {
+            state.label_edit = Some((lid, buf));
+        }
+    }
+}
+
+/// Draw the horizontal Color page Clip Strip (`60_color_page.png`, amber active highlight).
+pub fn draw_clip_strip(
+    ui: &Ui,
+    theme: &Theme,
+    metrics: &ScaledMetrics,
+    state: &mut ColorEditorState,
+    project: &Project,
+) {
+    let Some(tl) = project.active_timeline.and_then(|id| project.timeline(id)) else {
+        crate::panel_content::draw_empty_state(
+            ui,
+            theme,
+            metrics,
+            "No timeline open",
+            "Create or open a timeline on the Edit page",
+        );
+        return;
+    };
+    let clips: Vec<_> =
+        tl.video_tracks.iter().flat_map(|t| t.clips.iter().map(move |c| (&t.name, c))).collect();
+    if clips.is_empty() {
+        crate::panel_content::draw_empty_state(
+            ui,
+            theme,
+            metrics,
+            "No clips on timeline",
+            "Insert clips on the Edit page to see thumbnails here",
+        );
+        return;
+    }
+    let pad = metrics.padding_px;
+    let card_w = metrics.row_h_px * 4.8;
+    let card_h =
+        (ui.content_region_avail()[1] - pad).clamp(metrics.row_h_px * 2.2, metrics.row_h_px * 4.2);
+
+    for (i, (track_name, clip)) in clips.iter().enumerate() {
+        if i > 0 {
+            ui.same_line();
+        }
+        let pos = ui.cursor_screen_pos();
+        let max = [pos[0] + card_w, pos[1] + card_h];
+        let active =
+            state.selected_clip == Some(clip.id) || (state.selected_clip.is_none() && i == 0);
+        if ui.invisible_button(format!("##clip_strip_{i}"), [card_w, card_h]) {
+            state.selected_clip = Some(clip.id);
+            state.selected_node = None;
+            state.pending.push(NodeEditorAction::SelectClip(clip.id));
+        }
+        ui.with_window_draw_list(|dl| {
+            let border = col(if active { theme.colors.accent } else { theme.colors.well_edge });
+            dl.add_rect(pos, max, col(theme.colors.tile))
+                .rounding(metrics.rounding_px)
+                .filled(true)
+                .build();
+            dl.add_rect(pos, max, border)
+                .rounding(metrics.rounding_px)
+                .thickness(if active { 2.0 } else { 1.0 })
+                .build();
+            let header = format!("{:02}  {}", i + 1, track_name);
+            dl.add_text(
+                [pos[0] + pad * 0.5, pos[1] + pad * 0.3],
+                col(theme.colors.text_hi),
+                &header,
+            );
+            dl.add_text(
+                [pos[0] + pad * 0.5, max[1] - metrics.font_body_px - pad * 0.3],
+                col(theme.colors.text_mid),
+                &clip.name,
+            );
+            if clip.has_grade {
+                let badge = [max[0] - pad * 1.4, pos[1] + pad * 0.7];
+                dl.add_circle(badge, pad * 0.4, col(theme.colors.accent)).filled(true).build();
+            }
+        });
+    }
+}

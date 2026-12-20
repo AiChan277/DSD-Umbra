@@ -18,6 +18,7 @@ pub mod i18n;
 pub mod icons;
 pub mod inspector;
 pub mod menus;
+pub mod node_editor;
 pub mod pages;
 pub mod panel_content;
 pub mod panels;

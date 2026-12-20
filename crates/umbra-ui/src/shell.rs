@@ -1009,9 +1009,274 @@ impl UiShellState {
         self.audio.dropped
     }
 
+    /// Immutable panel state (used by scripting queries).
+    #[must_use]
+    pub fn panel_content(&self) -> &crate::panel_content::PanelContentState {
+        &self.panel_content
+    }
+
     /// Panel state of Media Storage, Media Pool and Metadata (selection, picks, views).
     pub fn panel_content_mut(&mut self) -> &mut crate::panel_content::PanelContentState {
         &mut self.panel_content
+    }
+
+    /// Run one undoable Color page node graph edit (M4-04).
+    fn run_color_edit(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(
+            &mut umbra_core::color_graph::NodeGraph,
+            Option<umbra_core::ids::ColorNodeId>,
+        ) -> umbra_core::CoreResult<Option<umbra_core::ids::ColorNodeId>>,
+    ) -> Result<String, String> {
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let owner = self
+            .panel_content
+            .color
+            .active_owner(project)
+            .ok_or_else(|| "no clip or timeline available to grade".to_owned())?;
+        let before = project.grades.clone();
+        let before_has_grade: Vec<(umbra_core::ids::ClipId, bool)> = project
+            .timelines
+            .iter()
+            .flat_map(|t| {
+                t.video_tracks.iter().flat_map(|tr| tr.clips.iter().map(|c| (c.id, c.has_grade)))
+            })
+            .collect();
+        let mut working = project.clone();
+        let graph = umbra_core::color_edit::ensure_grade_graph_mut(&mut working, owner);
+        let selected = self.panel_content.color.selected_node;
+        let next_sel = f(graph, selected).map_err(|e| e.to_string())?;
+        let after = working.grades;
+        let after_has_grade: Vec<(umbra_core::ids::ClipId, bool)> = working
+            .timelines
+            .iter()
+            .flat_map(|t| {
+                t.video_tracks.iter().flat_map(|tr| tr.clips.iter().map(|c| (c.id, c.has_grade)))
+            })
+            .collect();
+        let cmd = ColorGradeEdit {
+            label: label.to_owned(),
+            before,
+            after,
+            before_has_grade,
+            after_has_grade,
+        };
+        self.project_undo.execute(project, Box::new(cmd)).map_err(|e| e.to_string())?;
+        if let Some(sel) = next_sel {
+            self.panel_content.color.selected_node = Some(sel);
+        }
+        Ok(label.to_owned())
+    }
+
+    fn run_color_command(&mut self, id: &str) -> Result<String, String> {
+        use umbra_core::color_edit as ce;
+        use umbra_core::color_graph::{ColorNodeKind, WindowShape};
+        match id {
+            "color.add_serial" => self.run_color_edit("Add Serial Node", |g, sel| {
+                ce::add_serial(g, sel, ColorNodeKind::Corrector(Box::default())).map(Some)
+            }),
+            "color.add_serial_before" => self.run_color_edit("Add Serial Before", |g, sel| {
+                ce::add_serial_before(g, sel).map(Some)
+            }),
+            "color.append_node" => {
+                self.run_color_edit("Append Node", |g, _| ce::append_node(g).map(Some))
+            }
+            "color.add_parallel" => self.run_color_edit("Add Parallel Node", |g, sel| {
+                ce::add_parallel_or_layer(g, sel, false).map(Some)
+            }),
+            "color.add_layer" => self.run_color_edit("Add Layer Node", |g, sel| {
+                ce::add_parallel_or_layer(g, sel, true).map(Some)
+            }),
+            "color.add_outside" => {
+                self.run_color_edit("Add Outside Node", |g, sel| ce::add_outside(g, sel).map(Some))
+            }
+            "color.add_splitter_combiner" => self
+                .run_color_edit("Add Splitter/Combiner", |g, sel| {
+                    ce::add_splitter_combiner(g, sel).map(Some)
+                }),
+            "color.add_serial_cpw" => {
+                self.run_color_edit("Add Serial + Circle Window", |g, sel| {
+                    ce::add_serial_window(
+                        g,
+                        sel,
+                        WindowShape::Circle {
+                            center: [0.5, 0.5],
+                            size: [0.25, 0.25],
+                            rotate_deg: 0.0,
+                            soft_inside: 0.05,
+                            soft_outside: 0.05,
+                        },
+                        "Circle",
+                    )
+                    .map(Some)
+                })
+            }
+            "color.add_serial_lpw" => {
+                self.run_color_edit("Add Serial + Linear Window", |g, sel| {
+                    ce::add_serial_window(
+                        g,
+                        sel,
+                        WindowShape::Linear {
+                            center: [0.5, 0.5],
+                            size: [0.4, 0.4],
+                            rotate_deg: 0.0,
+                            soft: [0.05; 4],
+                        },
+                        "Linear",
+                    )
+                    .map(Some)
+                })
+            }
+            "color.add_serial_ppw" => {
+                self.run_color_edit("Add Serial + Polygon Window", |g, sel| {
+                    ce::add_serial_window(
+                        g,
+                        sel,
+                        WindowShape::Polygon {
+                            points: vec![[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]],
+                            soft_inside: 0.05,
+                            soft_outside: 0.05,
+                        },
+                        "Polygon",
+                    )
+                    .map(Some)
+                })
+            }
+            "color.add_serial_pcw" => self.run_color_edit("Add Serial + Curve Window", |g, sel| {
+                ce::add_serial_window(
+                    g,
+                    sel,
+                    WindowShape::Curve {
+                        points: vec![
+                            [[0.3, 0.5], [0.3, 0.35], [0.3, 0.65]],
+                            [[0.7, 0.5], [0.7, 0.65], [0.7, 0.35]],
+                        ],
+                        soft_inside: 0.05,
+                        soft_outside: 0.05,
+                    },
+                    "Curve",
+                )
+                .map(Some)
+            }),
+            "color.toggle_node" => self.run_color_edit("Toggle Node", |g, sel| {
+                let _ = ce::toggle_node(g, sel)?;
+                Ok(sel)
+            }),
+            "color.toggle_all_nodes" => self.run_color_edit("Toggle All Nodes", |g, sel| {
+                let _ = ce::toggle_all_nodes(g);
+                Ok(sel)
+            }),
+            "color.reset_node" => self.run_color_edit("Reset Node", |g, sel| {
+                ce::reset_node(g, sel)?;
+                Ok(sel)
+            }),
+            "color.prev_node" | "color.next_node" => {
+                let delta = if id == "color.prev_node" { -1 } else { 1 };
+                let Some(project) = self.current_project() else {
+                    return Err("no project is open".to_owned());
+                };
+                let owner = self
+                    .panel_content
+                    .color
+                    .active_owner(project)
+                    .ok_or_else(|| "no clip selected".to_owned())?;
+                if let Some(g) = ce::grade_graph(project, &owner) {
+                    self.panel_content.color.selected_node =
+                        ce::step_selected_node(g, self.panel_content.color.selected_node, delta);
+                }
+                Ok(id.to_owned())
+            }
+            other => Err(format!("color command not implemented: {other}")),
+        }
+    }
+
+    fn apply_node_editor_action(
+        &mut self,
+        action: crate::node_editor::NodeEditorAction,
+    ) -> Result<(), String> {
+        use crate::node_editor::NodeEditorAction;
+        use umbra_core::color_edit as ce;
+        use umbra_core::color_graph::ColorNodeKind;
+        use umbra_core::timeline::CompositeMode;
+        match action {
+            NodeEditorAction::Command(cmd) => {
+                let _ = self.dispatch_command(cmd);
+                Ok(())
+            }
+            NodeEditorAction::SelectClip(cid) => {
+                self.panel_content.color.selected_clip = Some(cid);
+                Ok(())
+            }
+            NodeEditorAction::SelectNode(nid) => {
+                self.panel_content.color.selected_node = nid;
+                Ok(())
+            }
+            NodeEditorAction::SetLevel(lvl) => {
+                self.panel_content.color.level = lvl;
+                self.panel_content.color.selected_node = None;
+                Ok(())
+            }
+            NodeEditorAction::MoveNode { id, pos } => {
+                if let Some((_, p)) = self.current_project.as_mut()
+                    && let Some(owner) = self.panel_content.color.active_owner(p)
+                {
+                    let g = ce::ensure_grade_graph_mut(p, owner);
+                    if let Some(n) = g.nodes.iter_mut().find(|n| n.id == id) {
+                        n.position = pos;
+                    }
+                }
+                Ok(())
+            }
+            NodeEditorAction::Connect { from, to } => self
+                .run_color_edit("Connect Nodes", |g, sel| {
+                    ce::connect_ports(g, from, to)?;
+                    Ok(sel)
+                })
+                .map(|_| ()),
+            NodeEditorAction::DeleteNode(id) => self
+                .run_color_edit("Delete Node", |g, _| {
+                    ce::delete_node(g, id)?;
+                    Ok(None)
+                })
+                .map(|_| ()),
+            NodeEditorAction::SetLabel { id, label } => self
+                .run_color_edit("Edit Node Label", |g, sel| {
+                    if let Some(n) = g.nodes.iter_mut().find(|n| n.id == id) {
+                        n.label = label;
+                    }
+                    Ok(sel)
+                })
+                .map(|_| ()),
+            NodeEditorAction::CleanupLayout => self
+                .run_color_edit("Cleanup Node Graph", |g, sel| {
+                    ce::cleanup_layout(g);
+                    Ok(sel)
+                })
+                .map(|_| ()),
+            NodeEditorAction::ResetAll => self
+                .run_color_edit("Reset All Grades", |g, _| {
+                    *g = umbra_core::color_graph::NodeGraph::default_clip_graph();
+                    Ok(None)
+                })
+                .map(|_| ()),
+            NodeEditorAction::AddNodeKind(kind) => {
+                let k = match kind {
+                    "parallel" => ColorNodeKind::ParallelMixer { inputs: 2 },
+                    "layer" => ColorNodeKind::LayerMixer {
+                        modes: vec![CompositeMode::Normal, CompositeMode::Normal],
+                    },
+                    "key" => ColorNodeKind::KeyMixer { ops: vec![] },
+                    "splitter" => ColorNodeKind::Splitter,
+                    "combiner" => ColorNodeKind::Combiner,
+                    _ => ColorNodeKind::Corrector(Box::default()),
+                };
+                self.run_color_edit("Add Node", |g, sel| ce::add_serial(g, sel, k).map(Some))
+                    .map(|_| ())
+            }
+        }
     }
 
     /// Run one undoable Media Pool edit on the open project.
@@ -2726,6 +2991,16 @@ impl UiShellState {
                     return CommandOutcome::Failed { id: spec.id, message };
                 }
             },
+            id if id.starts_with("color.") => match self.run_color_command(id) {
+                Ok(label) => {
+                    self.last_command_status = Some((label, false));
+                    return CommandOutcome::Executed(spec.id);
+                }
+                Err(message) => {
+                    self.last_command_status = Some((message.clone(), true));
+                    return CommandOutcome::Failed { id: spec.id, message };
+                }
+            },
             "app.save" => {
                 if let Err(e) = self.save_current_project() {
                     let message = format!("Save failed: {e}");
@@ -3070,6 +3345,11 @@ impl UiShellState {
                 Ok(label) => (label, false),
                 Err(e) => (e, true),
             });
+        }
+        for action in std::mem::take(&mut self.panel_content.color.pending) {
+            if let Err(e) = self.apply_node_editor_action(action) {
+                self.last_command_status = Some((e, true));
+            }
         }
         if self.active_page == Page::Photo {
             self.update_photo_preview(ui.is_mouse_down(MouseButton::Left));
@@ -5046,6 +5326,54 @@ fn dock_node_to_layout(
                 dock_node_to_layout(b, page, keys)?,
             ))
         }
+    }
+}
+
+/// Undoable Color page grade snapshot command (`M4-04`).
+#[derive(Debug)]
+struct ColorGradeEdit {
+    label: String,
+    before: Vec<(umbra_core::color_graph::GradeOwner, umbra_core::color_graph::Grade)>,
+    after: Vec<(umbra_core::color_graph::GradeOwner, umbra_core::color_graph::Grade)>,
+    before_has_grade: Vec<(umbra_core::ids::ClipId, bool)>,
+    after_has_grade: Vec<(umbra_core::ids::ClipId, bool)>,
+}
+
+impl umbra_core::command::Command for ColorGradeEdit {
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+
+    fn apply(&mut self, project: &mut umbra_core::project::Project) -> umbra_core::CoreResult<()> {
+        project.grades = self.after.clone();
+        for &(cid, flag) in &self.after_has_grade {
+            for tl in &mut project.timelines {
+                for t in &mut tl.video_tracks {
+                    if let Some(c) = t.clips.iter_mut().find(|c| c.id == cid) {
+                        c.has_grade = flag;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn revert(&mut self, project: &mut umbra_core::project::Project) -> umbra_core::CoreResult<()> {
+        project.grades = self.before.clone();
+        for &(cid, flag) in &self.before_has_grade {
+            for tl in &mut project.timelines {
+                for t in &mut tl.video_tracks {
+                    if let Some(c) = t.clips.iter_mut().find(|c| c.id == cid) {
+                        c.has_grade = flag;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

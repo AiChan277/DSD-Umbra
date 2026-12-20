@@ -291,6 +291,14 @@ pub(crate) fn render_panel_body(
         ui.child_window("##photo_album").size([0.0, 0.0]).build(|| {
             crate::photo_page::draw_album(ui, theme, &mut content.photo, &p.media_pool);
         });
+    } else if panel == Panel::NodeGraph
+        && let Some(p) = project
+    {
+        crate::node_editor::draw_node_editor(ui, theme, metrics, &mut content.color, p);
+    } else if panel == Panel::ClipStrip
+        && let Some(p) = project
+    {
+        crate::node_editor::draw_clip_strip(ui, theme, metrics, &mut content.color, p);
     } else if panel == Panel::SyncBin
         && let Some(p) = project
     {
