@@ -1242,6 +1242,41 @@ impl UiShellState {
                 };
                 Ok(id.to_owned())
             }
+            "color.grab_still" => {
+                let Some(proj) = self.current_project() else {
+                    return Err("no project open".to_owned());
+                };
+                let Some(owner) = self.panel_content.color.active_owner(proj) else {
+                    return Err("no active clip or timeline to grab still from".to_owned());
+                };
+                let frame = self.panel_content.record.position;
+                let n = self.panel_content.color.gallery.stills.len() + 1;
+                let label = format!("Still {n:02}");
+                let snap = umbra_core::gallery::GalleryStore::capture_snapshot(
+                    proj, &owner, frame, &label,
+                );
+                let album = self
+                    .panel_content
+                    .color
+                    .gallery
+                    .albums
+                    .get(self.panel_content.color.gallery_album)
+                    .cloned()
+                    .unwrap_or_else(|| "Stills 1".to_owned());
+                let still = umbra_core::gallery::GalleryStill {
+                    id: format!("still_{n:04}"),
+                    label,
+                    album,
+                    frame,
+                    exr_path: None,
+                    ron_path: None,
+                    snapshot: snap,
+                };
+                let idx = self.panel_content.color.gallery.push_still(still);
+                self.panel_content.color.selected_still = Some(idx);
+                self.panel_content.color.grab_still_pending = true;
+                Ok(id.to_owned())
+            }
             "color.split_wipe" => {
                 let vt = &mut self.panel_content.color.viewer_tools;
                 vt.wipe_enabled = !vt.wipe_enabled;
@@ -1272,6 +1307,30 @@ impl UiShellState {
         match action {
             NodeEditorAction::Command(cmd) => {
                 let _ = self.dispatch_command(cmd);
+                Ok(())
+            }
+            NodeEditorAction::ApplyStill { index, append } => {
+                let Some(still) = self.panel_content.color.gallery.stills.get(index).cloned()
+                else {
+                    return Err("still index out of bounds".to_owned());
+                };
+                let mode = if append {
+                    umbra_core::gallery::ApplyGradeMode::Append
+                } else {
+                    umbra_core::gallery::ApplyGradeMode::Replace
+                };
+                self.run_color_edit(
+                    if append { "Append Still Grade" } else { "Apply Still Grade" },
+                    |g, _| umbra_core::gallery::apply_grade_to_graph(g, &still.snapshot, mode),
+                )
+                .map(|_| ())
+            }
+            NodeEditorAction::WipeStill(index) => {
+                if index >= self.panel_content.color.gallery.stills.len() {
+                    return Err("still index out of bounds".to_owned());
+                }
+                self.panel_content.color.wipe_still_index = Some(index);
+                self.panel_content.color.viewer_tools.wipe_enabled = true;
                 Ok(())
             }
             NodeEditorAction::SelectClip(cid) => {
@@ -6621,6 +6680,7 @@ mod tests {
                         "color.bypass_all" => {
                             shell.panel_content.color.bypass_all != color_bypass_before
                         }
+                        "color.grab_still" => !shell.panel_content.color.gallery.stills.is_empty(),
                         "color.highlight"
                         | "color.highlight_bw"
                         | "color.split_wipe"

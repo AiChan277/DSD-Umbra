@@ -23,6 +23,7 @@ pub mod color_graph;
 pub mod command;
 pub mod edit;
 pub mod error;
+pub mod gallery;
 pub mod ids;
 pub mod interchange;
 pub mod io;

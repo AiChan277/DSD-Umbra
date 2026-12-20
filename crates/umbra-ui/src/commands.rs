@@ -210,12 +210,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     spec("color.bypass_all", "Bypass all grades", "Color", ACTIVE),
     spec("color.highlight", "Highlight (qualifier view)", "Color", ACTIVE),
     spec("color.highlight_bw", "Highlight black and white", "Color", ACTIVE),
-    spec(
-        "color.grab_still",
-        "Grab still",
-        "Color",
-        until("M5-07", "Gallery still capture wired in M5-07"),
-    ),
+    spec("color.grab_still", "Grab still", "Color", ACTIVE),
     spec("color.split_wipe", "Toggle split-screen wipe", "Color", ACTIVE),
     spec("color.enhanced_viewer", "Enhanced viewer", "Color", ACTIVE),
     spec("color.unmix", "Unmix clip layer", "Color", ACTIVE),

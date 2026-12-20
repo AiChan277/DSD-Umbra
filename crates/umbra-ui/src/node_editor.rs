@@ -64,6 +64,11 @@ pub enum NodeEditorAction {
     },
     AutoBalance,
     AddNodeKind(&'static str),
+    ApplyStill {
+        index: usize,
+        append: bool,
+    },
+    WipeStill(usize),
 }
 
 /// Display-only Highlight mode on the Color viewer (`SPEC_COLOR 12.3`, M4-11).
@@ -177,6 +182,69 @@ impl Default for ColorViewerToolsState {
     }
 }
 
+/// Draw the Color page Gallery panel (Albums, Stills, PowerGrades, Memories, Wipe; M5-07).
+/// Zero literal hex colours outside `Theme` (HR-07).
+pub fn draw_gallery_panel(
+    ui: &Ui,
+    theme: &Theme,
+    state: &mut ColorEditorState,
+    _project: Option<&Project>,
+) {
+    if ui.small_button("Grab Still") {
+        state.pending.push(NodeEditorAction::Command("color.grab_still"));
+    }
+    ui.same_line();
+    if let Some(sel) = state.selected_still
+        && sel < state.gallery.stills.len()
+    {
+        if ui.small_button("Apply") {
+            state.pending.push(NodeEditorAction::ApplyStill { index: sel, append: false });
+        }
+        ui.same_line();
+        if ui.small_button("Append") {
+            state.pending.push(NodeEditorAction::ApplyStill { index: sel, append: true });
+        }
+        ui.same_line();
+        if ui.small_button("Wipe") {
+            state.pending.push(NodeEditorAction::WipeStill(sel));
+        }
+    }
+    ui.separator();
+    let album_name = state
+        .gallery
+        .albums
+        .get(state.gallery_album)
+        .cloned()
+        .unwrap_or_else(|| "Stills 1".to_owned());
+    ui.text(format!("Album: {album_name} ({})", state.gallery.stills.len()));
+    let stills = state.gallery.stills_in_album(&album_name);
+    if stills.is_empty() {
+        let _c = ui
+            .push_style_color(dear_imgui_rs::StyleColor::Text, theme.colors.text_dim.to_rgba_f32());
+        ui.text("No stills grabbed yet (Ctrl+Alt+G)");
+    } else {
+        for (idx, s) in stills {
+            let selected = state.selected_still == Some(idx);
+            let bg = if selected { theme.colors.accent } else { theme.colors.tile };
+            let _c = ui.push_style_color(dear_imgui_rs::StyleColor::Button, bg.to_rgba_f32());
+            if ui.button(format!("{} [f{}]##st_{idx}", s.label, s.frame)) {
+                state.selected_still = Some(idx);
+            }
+        }
+    }
+    ui.separator();
+    ui.text("Memories");
+    for (slot, mem) in state.gallery.memories.iter().enumerate() {
+        let occ = mem.is_some();
+        let bg = if occ { theme.colors.accent } else { theme.colors.well };
+        let _c = ui.push_style_color(dear_imgui_rs::StyleColor::Button, bg.to_rgba_f32());
+        let _ = ui.small_button(format!("{}##mem_{slot}", slot + 1));
+        if slot + 1 < umbra_core::gallery::MEMORY_SLOT_COUNT {
+            ui.same_line();
+        }
+    }
+}
+
 /// Draw the compact Color viewer tools strip (bypass, highlight, wipe, split, enhanced, unmix).
 pub fn draw_color_viewer_toolbar(ui: &Ui, theme: &Theme, state: &mut ColorEditorState) {
     let toggle = |label: &str, active: bool| -> bool {
@@ -268,6 +336,11 @@ pub struct ColorEditorState {
     pub scopes: crate::scopes_panel::ScopesPanelState,
     pub viewer_tools: ColorViewerToolsState,
     pub bypass_all: bool,
+    pub gallery: umbra_core::gallery::GalleryStore,
+    pub gallery_album: usize,
+    pub selected_still: Option<usize>,
+    pub wipe_still_index: Option<usize>,
+    pub grab_still_pending: bool,
     pub pending: Vec<NodeEditorAction>,
 }
 
@@ -286,6 +359,11 @@ impl Default for ColorEditorState {
             scopes: crate::scopes_panel::ScopesPanelState::default(),
             viewer_tools: ColorViewerToolsState::default(),
             bypass_all: false,
+            gallery: umbra_core::gallery::GalleryStore::default(),
+            gallery_album: 0,
+            selected_still: None,
+            wipe_still_index: None,
+            grab_still_pending: false,
             pending: Vec::new(),
         }
     }
