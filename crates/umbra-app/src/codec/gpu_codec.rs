@@ -100,6 +100,23 @@ struct FdctUniform {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PackRgbaUniform {
+    dst_w: u32,
+    dst_h: u32,
+    cw: u32,
+    is_444: u32,
+    base_y_u32: u32,
+    base_cb_u32: u32,
+    base_cr_u32: u32,
+    row_y_u32: u32,
+    row_c_u32: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+}
+
+#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, Pod, Zeroable)]
 pub struct FdctBlockMeta {
     pub unused: u32,
@@ -132,11 +149,13 @@ pub struct DecodedCodecGpuPlanes {
 
 struct CachedPipelines {
     bgl: Arc<wgpu::BindGroupLayout>,
+    pack_bgl: Arc<wgpu::BindGroupLayout>,
     prores_dequant: Arc<wgpu::ComputePipeline>,
     dnx_dequant: Arc<wgpu::ComputePipeline>,
     idct8x8: Arc<wgpu::ComputePipeline>,
     fdct8x8: Arc<wgpu::ComputePipeline>,
     prores_slice_bits: Arc<wgpu::ComputePipeline>,
+    prores_pack_rgba: Arc<wgpu::ComputePipeline>,
 }
 
 /// Persistent GPU codec state reusing host & device buffers across frames (`R-10`, `ME-8`).
@@ -145,6 +164,7 @@ pub struct GpuCodecContext {
     pipelines: Option<CachedPipelines>,
     uniform_dequant: Option<GpuBuffer>,
     uniform_dct: Option<GpuBuffer>,
+    uniform_pack: Option<GpuBuffer>,
     packed_levels_buf: Option<(u64, GpuBuffer)>,
     metas_buf: Option<(u64, GpuBuffer)>,
     coeffs_buf: Option<(u64, GpuBuffer)>,
@@ -237,29 +257,75 @@ impl GpuCodecContext {
                 bind_group_layouts: &[Some(&bgl)],
                 immediate_size: 0,
             });
-            let mut mk = |rel_path: &str| -> Result<Arc<wgpu::ComputePipeline>, GpuError> {
+            let pack_bgl =
+                Arc::new(device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("umbra-codec-pack-bgl"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                    ],
+                }));
+            let pack_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("umbra-codec-pack-pl"),
+                bind_group_layouts: &[Some(&pack_bgl)],
+                immediate_size: 0,
+            });
+            let mut mk = |rel_path: &str,
+                          layout: &wgpu::PipelineLayout|
+             -> Result<Arc<wgpu::ComputePipeline>, GpuError> {
                 let (_, module) = shaders.get_or_compile_module(device, rel_path)?;
                 Ok(Arc::new(device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some(rel_path),
-                    layout: Some(&pl),
+                    layout: Some(layout),
                     module: &module,
                     entry_point: Some("main"),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     cache: None,
                 })))
             };
-            let prores_dequant = mk("codec/prores_dequant.wgsl")?;
-            let dnx_dequant = mk("codec/dnx_dequant.wgsl")?;
-            let idct8x8 = mk("codec/idct8x8.wgsl")?;
-            let fdct8x8 = mk("codec/fdct8x8.wgsl")?;
-            let prores_slice_bits = mk("codec/prores_slice_bits.wgsl")?;
+            let prores_dequant = mk("codec/prores_dequant.wgsl", &pl)?;
+            let dnx_dequant = mk("codec/dnx_dequant.wgsl", &pl)?;
+            let idct8x8 = mk("codec/idct8x8.wgsl", &pl)?;
+            let fdct8x8 = mk("codec/fdct8x8.wgsl", &pl)?;
+            let prores_slice_bits = mk("codec/prores_slice_bits.wgsl", &pl)?;
+            let prores_pack_rgba = mk("codec/prores_pack_rgba.wgsl", &pack_pl)?;
             self.pipelines = Some(CachedPipelines {
                 bgl,
+                pack_bgl,
                 prores_dequant,
                 dnx_dequant,
                 idct8x8,
                 fdct8x8,
                 prores_slice_bits,
+                prores_pack_rgba,
             });
         }
         self.pipelines
@@ -313,6 +379,17 @@ impl GpuCodecContext {
                 MemPool::Codec,
                 &wgpu::BufferDescriptor {
                     label: Some("umbra-codec-u-dct"),
+                    size: 256,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            ));
+        }
+        if self.uniform_pack.is_none() {
+            self.uniform_pack = Some(gpu.alloc_buffer(
+                MemPool::Codec,
+                &wgpu::BufferDescriptor {
+                    label: Some("umbra-codec-u-pack"),
                     size: 256,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
@@ -741,6 +818,45 @@ impl GpuCodecContext {
     where
         I: IntoIterator<Item = &'f prores::Frame>,
     {
+        let mut iter = frames.into_iter().map(|f| Ok(ProresFrameInput::Borrowed(f)));
+        self.encode_prores_impl(gpu, shaders, &mut || iter.next().transpose(), cfg, &mut |pkt| {
+            sink(pkt);
+            Ok(())
+        })
+    }
+
+    /// Streaming variant of [`Self::encode_prores_frames`] that acquires one owned
+    /// [`prores::Frame`] at a time so multi-second 1080p/4K Deliver runs stay bounded in memory
+    /// while preserving full GPU + T4 frame pipelining.
+    pub fn encode_prores_stream<F, S>(
+        &mut self,
+        gpu: &GpuDevice,
+        shaders: &mut ShaderCache,
+        mut next_frame: F,
+        cfg: &prores::EncoderConfig,
+        mut sink: S,
+    ) -> Result<usize, String>
+    where
+        F: FnMut() -> Result<Option<prores::Frame>, String>,
+        S: FnMut(Vec<u8>) -> Result<(), String>,
+    {
+        self.encode_prores_impl(
+            gpu,
+            shaders,
+            &mut || next_frame().map(|opt| opt.map(ProresFrameInput::Owned)),
+            cfg,
+            &mut sink,
+        )
+    }
+
+    fn encode_prores_impl<'f>(
+        &mut self,
+        gpu: &GpuDevice,
+        shaders: &mut ShaderCache,
+        next_frame: &mut dyn FnMut() -> Result<Option<ProresFrameInput<'f>>, String>,
+        cfg: &prores::EncoderConfig,
+        sink: &mut dyn FnMut(Vec<u8>) -> Result<(), String>,
+    ) -> Result<usize, String> {
         type Written = (Result<Vec<u8>, String>, Vec<[f32; 64]>);
         std::thread::scope(|scope| {
             let mut in_flight: Option<std::thread::ScopedJoinHandle<'_, Written>> = None;
@@ -751,14 +867,14 @@ impl GpuCodecContext {
                 let (packet, blocks) =
                     handle.join().map_err(|_| "ProRes slice writer panicked".to_string())?;
                 ctx.encode_dct_host = blocks;
-                sink(packet?);
+                sink(packet?)?;
                 Ok(())
             };
-            for frame in frames {
+            while let Some(frame_in) = next_frame()? {
                 // While the previous frame is written, its blocks are away: the GPU stage fills
                 // the spare buffer.
                 std::mem::swap(&mut self.encode_dct_host, &mut self.encode_dct_spare);
-                let stage = self.prores_gpu_stage(gpu, shaders, frame, cfg);
+                let stage = self.prores_gpu_stage(gpu, shaders, frame_in.as_ref(), cfg);
                 let blocks = std::mem::take(&mut self.encode_dct_host);
                 self.encode_dct_host = std::mem::take(&mut self.encode_dct_spare);
                 if let Some(handle) = in_flight.take() {
@@ -768,9 +884,16 @@ impl GpuCodecContext {
                     self.encode_dct_spare = std::mem::replace(&mut self.encode_dct_host, spare);
                 }
                 let (total_blocks, plan) = stage?;
-                let alpha = frame.alpha.as_deref();
-                let depth = frame.bit_depth;
+                let depth = frame_in.as_ref().bit_depth;
                 in_flight = Some(scope.spawn(move || {
+                    let alpha_owned;
+                    let alpha = match frame_in {
+                        ProresFrameInput::Borrowed(f) => f.alpha.as_deref(),
+                        ProresFrameInput::Owned(f) => {
+                            alpha_owned = f.alpha;
+                            alpha_owned.as_deref()
+                        }
+                    };
                     let packet = prores::write_from_dct_blocks(
                         cfg,
                         &blocks[..total_blocks],
@@ -792,20 +915,46 @@ impl GpuCodecContext {
         })
     }
 
-    /// GPU half of a ProRes encode: pack the planes, run `fdct8x8` (FDCT blocks land in
-    /// `encode_dct_host`) and, when the frame fits one chunk, choose the slice quantisers from
-    /// GPU slice bit counts. Returns the block count and the quantiser plan.
-    fn prores_gpu_stage(
+    /// Zero-readback GPU half of a ProRes encode directly from a rendered `Rgba32Float` display
+    /// texture view (`M7-15`). Packs BT.709 10-bit Y/Cb/Cr on GPU, runs `fdct8x8`, and runs GPU
+    /// slice bit counting without copying RGBA pixels back to the host.
+    pub fn prores_gpu_stage_from_rgba_view(
         &mut self,
         gpu: &GpuDevice,
         shaders: &mut ShaderCache,
-        frame: &prores::Frame,
+        view: &wgpu::TextureView,
         cfg: &prores::EncoderConfig,
     ) -> Result<(usize, Option<prores::SlicePlan>), String> {
-        let chroma = cfg.profile.chroma();
-        if frame.chroma != chroma {
-            return Err(format!("chroma mismatch: expected {chroma:?}, got {:?}", frame.chroma));
+        let (total_blocks, plane_spec) = self.prepare_prores_encode_layout(cfg);
+        self.finish_prores_gpu_stage(
+            gpu,
+            shaders,
+            cfg,
+            total_blocks,
+            &plane_spec,
+            10,
+            true,
+            Some(view),
+        )
+    }
+
+    /// Take ownership of the most recent GPU FDCT block buffer for background T4 slice coding.
+    pub fn take_encode_dct_host(&mut self) -> Vec<[f32; 64]> {
+        std::mem::take(&mut self.encode_dct_host)
+    }
+
+    /// Return a recycled FDCT block buffer so subsequent GPU readbacks avoid allocation (`ME-8`).
+    pub fn return_encode_dct_host(&mut self, buf: Vec<[f32; 64]>) {
+        if self.encode_dct_host.capacity() < buf.capacity() {
+            self.encode_dct_host = buf;
         }
+    }
+
+    fn prepare_prores_encode_layout(
+        &mut self,
+        cfg: &prores::EncoderConfig,
+    ) -> (usize, PlanePackSpec) {
+        let chroma = cfg.profile.chroma();
         let w = cfg.width;
         let h = cfg.height;
         let chroma444 = chroma == ChromaFormat::Yuv444;
@@ -864,8 +1013,26 @@ impl GpuCodecContext {
             }
             self.encode_layout_key = Some(key);
         }
+        (total_blocks, PlanePackSpec::unpadded_even(w, h, cw, h))
+    }
 
-        let plane_spec = PlanePackSpec::unpadded_even(w, h, cw, h);
+    /// GPU half of a ProRes encode: pack the planes, run `fdct8x8` (FDCT blocks land in
+    /// `encode_dct_host`) and, when the frame fits one chunk, choose the slice quantisers from
+    /// GPU slice bit counts. Returns the block count and the quantiser plan.
+    fn prores_gpu_stage(
+        &mut self,
+        gpu: &GpuDevice,
+        shaders: &mut ShaderCache,
+        frame: &prores::Frame,
+        cfg: &prores::EncoderConfig,
+    ) -> Result<(usize, Option<prores::SlicePlan>), String> {
+        let chroma = cfg.profile.chroma();
+        if frame.chroma != chroma {
+            return Err(format!("chroma mismatch: expected {chroma:?}, got {:?}", frame.chroma));
+        }
+        let w = cfg.width;
+        let cw = chroma.chroma_width(w);
+        let (total_blocks, plane_spec) = self.prepare_prores_encode_layout(cfg);
         pack_three_planes_u16(
             &plane_spec,
             width_and_slice(w, &frame.y),
@@ -873,18 +1040,38 @@ impl GpuCodecContext {
             width_and_slice(cw, &frame.cr),
             &mut self.encode_packed_host,
         );
+        self.finish_prores_gpu_stage(
+            gpu,
+            shaders,
+            cfg,
+            total_blocks,
+            &plane_spec,
+            frame.bit_depth,
+            frame.alpha.is_none(),
+            None,
+        )
+    }
 
-        let scale = 2f32.powi(12 - i32::from(frame.bit_depth));
-        // Rate control counts slice bits on the GPU from the coefficients fdct8x8 leaves in
-        // `coeffs_buf` when the whole frame fits one chunk; the first round is recorded with the
-        // FDCT itself. Frames with alpha and larger frames use the CPU rate control of the
-        // T4 writer.
-        let gpu_counting = frame.alpha.is_none()
-            && total_blocks <= CHUNK_BLOCKS
-            && self.upload_slice_ranges(gpu, cfg);
+    #[allow(clippy::too_many_arguments)]
+    fn finish_prores_gpu_stage(
+        &mut self,
+        gpu: &GpuDevice,
+        shaders: &mut ShaderCache,
+        cfg: &prores::EncoderConfig,
+        total_blocks: usize,
+        plane_spec: &PlanePackSpec,
+        bit_depth: u8,
+        no_alpha: bool,
+        rgba_view: Option<&wgpu::TextureView>,
+    ) -> Result<(usize, Option<prores::SlicePlan>), String> {
+        let scale = 2f32.powi(12 - i32::from(bit_depth));
+        let gpu_counting =
+            no_alpha && total_blocks <= CHUNK_BLOCKS && self.upload_slice_ranges(gpu, cfg);
         self.slice_bits_precount = None;
         self.slice_bits_pending = gpu_counting.then(prores::first_counter_candidates);
-        self.run_fdct(gpu, shaders, &plane_spec, 0, scale, 2048.0, 0)?;
+        self.run_fdct_with_rgba_view(
+            gpu, shaders, plane_spec, 0, scale, 2048.0, 0, cfg, rgba_view,
+        )?;
         if !gpu_counting {
             return Ok((total_blocks, None));
         }
@@ -1529,6 +1716,26 @@ impl GpuCodecContext {
         in_bias: f32,
         max_code: u32,
     ) -> Result<(), String> {
+        let dummy =
+            prores::EncoderConfig::new(prores::Profile::Hq, plane_spec.w[0], plane_spec.h[0]);
+        self.run_fdct_with_rgba_view(
+            gpu, shaders, plane_spec, bit_shift, in_scale, in_bias, max_code, &dummy, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_fdct_with_rgba_view(
+        &mut self,
+        gpu: &GpuDevice,
+        shaders: &mut ShaderCache,
+        plane_spec: &PlanePackSpec,
+        bit_shift: u32,
+        in_scale: f32,
+        in_bias: f32,
+        max_code: u32,
+        cfg: &prores::EncoderConfig,
+        rgba_view: Option<&wgpu::TextureView>,
+    ) -> Result<(), String> {
         let total_blocks = self.encode_metas_host.len();
         if total_blocks == 0 {
             return Err("empty FDCT block list".to_owned());
@@ -1580,12 +1787,46 @@ impl GpuCodecContext {
         };
         let pipelines = self.pipelines.as_ref().ok_or("missing codec pipelines")?;
         let u_dct = self.uniform_dct.as_ref().ok_or("missing dct uniform")?;
+        let u_pack = self.uniform_pack.as_ref().ok_or("missing pack uniform")?;
         let (_, in_buf) = self.planes_io_buf.as_ref().ok_or("missing in buf")?;
         let (_, metas_buf) = self.metas_buf.as_ref().ok_or("missing metas buf")?;
         let (_, coeffs_buf) = self.coeffs_buf.as_ref().ok_or("missing coeffs buf")?;
         let (_, rb_buf) = self.readback_buf.as_ref().ok_or("missing rb buf")?;
 
-        gpu.queue().write_buffer(in_buf, 0, bytemuck::cast_slice(&self.encode_packed_host));
+        let pack_dispatch = if let Some(view) = rgba_view {
+            let is_444 = cfg.profile.chroma() == ChromaFormat::Yuv444;
+            let pack_u = PackRgbaUniform {
+                dst_w: plane_spec.w[0],
+                dst_h: plane_spec.h[0],
+                cw: plane_spec.w[1],
+                is_444: u32::from(is_444),
+                base_y_u32: plane_spec.base_u32[0],
+                base_cb_u32: plane_spec.base_u32[1],
+                base_cr_u32: plane_spec.base_u32[2],
+                row_y_u32: plane_spec.row_u32[0],
+                row_c_u32: plane_spec.row_u32[1],
+                _pad0: 0,
+                _pad1: 0,
+                _pad2: 0,
+            };
+            gpu.queue().write_buffer(u_pack, 0, bytemuck::bytes_of(&pack_u));
+            let bg_pack = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("umbra-prores-pack-bg"),
+                layout: &pipelines.pack_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: u_pack.as_entire_binding() },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry { binding: 2, resource: in_buf.as_entire_binding() },
+                ],
+            });
+            Some((bg_pack, plane_spec.row_u32[1].div_ceil(8), plane_spec.h[0].div_ceil(8)))
+        } else {
+            gpu.queue().write_buffer(in_buf, 0, bytemuck::cast_slice(&self.encode_packed_host));
+            None
+        };
         gpu.queue().write_buffer(metas_buf, 0, bytemuck::cast_slice(&self.encode_metas_host));
 
         let bg_fdct = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1623,6 +1864,17 @@ impl GpuCodecContext {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("umbra-fdct-encode"),
             });
+            if chunk_start == 0
+                && let Some((ref bg_pack, pw_wg, ph_wg)) = pack_dispatch
+            {
+                let mut pp = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("prores_pack_rgba"),
+                    timestamp_writes: None,
+                });
+                pp.set_pipeline(&pipelines.prores_pack_rgba);
+                pp.set_bind_group(0, bg_pack, &[]);
+                pp.dispatch_workgroups(pw_wg, ph_wg, 1);
+            }
             let wg_x = (chunk_blocks as u32).min(GRID_STRIDE);
             let wg_y = (chunk_blocks as u32).div_ceil(GRID_STRIDE);
             {
@@ -1958,4 +2210,18 @@ fn readback_f32_blocks_into(
     drop(mapped);
     buf.unmap();
     Ok(())
+}
+
+enum ProresFrameInput<'f> {
+    Borrowed(&'f prores::Frame),
+    Owned(prores::Frame),
+}
+
+impl ProresFrameInput<'_> {
+    fn as_ref(&self) -> &prores::Frame {
+        match self {
+            Self::Borrowed(f) => f,
+            Self::Owned(f) => f,
+        }
+    }
 }

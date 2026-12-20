@@ -37,6 +37,7 @@ struct OcioEvalResult;
 struct Model3dBackendInfo;
 struct FfiModelSummary;
 struct FfiOzzCheck;
+struct FfiModelAnimCheck;
 struct Rgb;
 struct DxgiMemorySegment;
 struct DxgiAdapterMemoryInfo;
@@ -248,6 +249,7 @@ OcioEvalResult ocio_eval_cpu(rust::Str config,
 Model3dBackendInfo model3d_backend_info();
 FfiModelSummary import_model_summary(rust::Str path);
 FfiOzzCheck verify_ozz_runtime_ffi();
+FfiModelAnimCheck verify_model_ozz_playback_ffi(rust::Str path, std::int32_t clip_index);
 // Throws (-> Rust Err) on malformed LUT text.
 std::unique_ptr<CubeLutHandle> parse_cube_lut(rust::Str text);
 ProcessMemoryInfo process_memory_info();

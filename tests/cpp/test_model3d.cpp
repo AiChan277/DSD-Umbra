@@ -68,3 +68,40 @@ UMBRA_TEST(model3d_assimp_imports_obj_cube) {
     CHECK(r.value.skeleton.size() >= 1);
     CHECK(r.value.meshes[0].indices.size() == 36);
 }
+
+UMBRA_TEST(model3d_split_channel_unequal_key_counts) {
+    const auto info = umbra::model3d::backend_info();
+    if (!info.ozz_enabled) return;
+
+    umbra::model3d::ModelAsset asset;
+    umbra::model3d::Joint root;
+    root.name = "root";
+    root.parent = -1;
+    asset.skeleton.push_back(root);
+
+    umbra::model3d::AnimationClip clip;
+    clip.name = "unequal";
+    clip.duration_sec = 2.0f;
+    // 2 translation keys spanning 0..2s.
+    clip.t_keys.push_back({0, 0.f, {0.f, 0.f, 0.f}});
+    clip.t_keys.push_back({0, 2.f, {4.f, 0.f, 0.f}});
+    // 3 rotation keys at 0, 0.5, 2.0s (different timestamps and count than t_keys / s_keys).
+    clip.r_keys.push_back({0, 0.f, {0.f, 0.f, 0.f, 1.f}});
+    clip.r_keys.push_back({0, 0.5f, {0.f, 0.f, std::sqrt(0.5f), std::sqrt(0.5f)}});  // +90 deg Z
+    clip.r_keys.push_back({0, 2.f, {0.f, 0.f, std::sqrt(0.5f), std::sqrt(0.5f)}});
+    // 1 constant scale key.
+    clip.s_keys.push_back({0, 0.f, {2.f, 2.f, 2.f}});
+    asset.clips.push_back(clip);
+
+    // At ratio=0.25 (t=0.5s): T=(1,0,0), R=90deg Z, S=(2,2,2).
+    const auto sampled = umbra::model3d::sample_ozz_pose(asset, 0, 0.25f);
+    CHECK(sampled.is_ok());
+    const auto& m = sampled.value.skin_matrices[0];
+    // Compare against expected TRS matrix within ozz f16 quantized keyframe tolerance (1e-3).
+    CHECK(std::abs(m[0] - 0.f) <= 1e-3f);
+    CHECK(std::abs(m[1] - 2.f) <= 1e-3f);
+    CHECK(std::abs(m[4] - (-2.f)) <= 1e-3f);
+    CHECK(std::abs(m[5] - 0.f) <= 1e-3f);
+    CHECK(std::abs(m[12] - 1.f) <= 5e-4f);
+    CHECK(std::abs(m[13] - 0.f) <= 5e-4f);
+}

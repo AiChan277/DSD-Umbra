@@ -432,6 +432,17 @@ mod bridge {
         message: String,
     }
 
+    #[derive(Debug, Clone, Default)]
+    struct FfiModelAnimCheck {
+        ok: bool,
+        max_ref_error: f32,
+        pose_motion_delta: f32,
+        joint_count: u32,
+        anim_count: u32,
+        sample_count: u32,
+        message: String,
+    }
+
     #[derive(Debug, Clone, Copy, PartialEq)]
     struct Rgb {
         r: f32,
@@ -650,6 +661,7 @@ mod bridge {
         fn model3d_backend_info() -> Model3dBackendInfo;
         fn import_model_summary(path: &str) -> FfiModelSummary;
         fn verify_ozz_runtime_ffi() -> FfiOzzCheck;
+        fn verify_model_ozz_playback_ffi(path: &str, clip_index: i32) -> FfiModelAnimCheck;
         fn parse_cube_lut(text: &str) -> Result<UniquePtr<CubeLutHandle>>;
 
         fn apply_tetrahedral(self: &CubeLutHandle, input: Rgb) -> Rgb;
@@ -681,7 +693,7 @@ mod bridge {
 pub use bridge::{
     AudioInfo, ColorBackendInfo, DecodedAudioBlock, DecodedVideoFrame, DxgiAdapterMemoryInfo,
     DxgiMemorySegment, FfiEncodeSummary, FfiEncodedVideoPacket, FfiJoinSegmentsSummary,
-    FfiModelSummary, FfiOzzCheck, FfiSharedDeviceDesc, FfiVulkanFrameSnapshot,
+    FfiModelAnimCheck, FfiModelSummary, FfiOzzCheck, FfiSharedDeviceDesc, FfiVulkanFrameSnapshot,
     FfiVulkanQueueFamily, FramePlane, MediaBackendInfo, MediaPoolStats, MediaReaderStats,
     Model3dBackendInfo, ProbeResult, ProcessMemoryInfo, ProxyTranscodeOptions,
     ProxyTranscodeResult, Rgb,
@@ -763,6 +775,13 @@ pub fn import_model_summary(path: &str) -> Result<FfiModelSummary, FfiError> {
 #[must_use]
 pub fn verify_ozz_runtime() -> FfiOzzCheck {
     bridge::verify_ozz_runtime_ffi()
+}
+
+/// Import a 3D model, sample its clip across the timeline via `ozz-animation`, and compare skin
+/// matrices against analytic channel interpolation (`VG-STG-009`, `A7-18`).
+#[must_use]
+pub fn verify_model_ozz_playback(path: &str, clip_index: i32) -> FfiModelAnimCheck {
+    bridge::verify_model_ozz_playback_ffi(path, clip_index)
 }
 
 /// A parsed `.cube` LUT evaluated by the C++ reference implementation.

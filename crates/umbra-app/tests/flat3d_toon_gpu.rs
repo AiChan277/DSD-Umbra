@@ -128,3 +128,98 @@ fn toon_glb_gpu_matches_cpu_and_outline_pass() {
         assert!(raw_px.iter().filter(|p| p[3] > 0.5).count() > 500);
     }
 }
+
+fn ensure_khronos_glb(name: &str, url: &str, expected_sha256: &str) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-media/gltf");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(name);
+    let verify_sha = |p: &PathBuf| -> Option<String> {
+        let bytes = std::fs::read(p).ok()?;
+        let got = format!("{:X}", Sha256::digest(&bytes));
+        (got == expected_sha256).then_some(got)
+    };
+    if path.is_file() && verify_sha(&path).is_some() {
+        return Ok(path);
+    }
+    let tmp = dir.join(format!("{name}.part"));
+    let _ = std::fs::remove_file(&tmp);
+    let status = std::process::Command::new("curl.exe")
+        .args(["-fsSL", url, "-o"])
+        .arg(&tmp)
+        .status()
+        .map_err(|e| format!("spawn curl.exe for {name}: {e}"))?;
+    if !status.success() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("curl.exe download of {url} exited with {status}"));
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| format!("rename {}: {e}", path.display()))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let got = format!("{:X}", Sha256::digest(&bytes));
+    if got != expected_sha256 {
+        return Err(format!("{name} SHA-256 mismatch: expected {expected_sha256}, got {got}"));
+    }
+    Ok(path)
+}
+
+#[test]
+fn stage_vg_stg_009_gltf_fox_and_cesium_man_animate() {
+    let info = umbra_ffi::model3d_backend_info();
+    if !info.assimp_enabled || !info.ozz_enabled {
+        eprintln!(
+            "skipping VG-STG-009 glTF ozz check: assimp_enabled={}, ozz_enabled={}",
+            info.assimp_enabled, info.ozz_enabled
+        );
+        return;
+    }
+
+    let cases = [
+        (
+            "Fox.glb",
+            "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Fox/glTF-Binary/Fox.glb",
+            "D97044E701822BAC5A62696459B27D7B375AADA5DE8574ED4362EDBBA94771F7",
+            19_u32,
+        ),
+        (
+            "CesiumMan.glb",
+            "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CesiumMan/glTF-Binary/CesiumMan.glb",
+            "B7001EAEEA8254BD44773BCD247E78696D94169388FBB2A1800FC69434E777D9",
+            19_u32,
+        ),
+    ];
+
+    for (name, url, sha, min_bones) in cases {
+        let path = ensure_khronos_glb(name, url, sha).expect("ensure glTF asset");
+        let path_str = path.to_string_lossy();
+        let summary =
+            umbra_ffi::import_model_summary(&path_str).expect("import glTF model summary");
+        assert!(
+            summary.bone_count >= min_bones,
+            "{name}: expected >= {min_bones} bones, got {}",
+            summary.bone_count
+        );
+        assert!(
+            !summary.animation_names.is_empty(),
+            "{name}: expected >= 1 animation clip, got none"
+        );
+        let chk = umbra_ffi::verify_model_ozz_playback(&path_str, 0);
+        assert!(chk.ok, "{name}: ozz playback check failed: {}", chk.message);
+        assert_eq!(chk.sample_count, 5, "{name}: expected 5 pose samples");
+        assert!(
+            chk.pose_motion_delta > 0.05,
+            "{name}: skeleton did not animate across clip (motion delta = {})",
+            chk.pose_motion_delta
+        );
+        let rel_err = chk.max_ref_error / chk.pose_motion_delta.max(1.0);
+        eprintln!(
+            "[VG-STG-009 {name}] joints={} anims={} motion_delta={:.4} max_ref_error={:.6} rel={:.6}",
+            chk.joint_count, chk.anim_count, chk.pose_motion_delta, chk.max_ref_error, rel_err
+        );
+        // `ozz` stores quantized f16/smallest-3 tracks (~5e-4 relative across centimeter chains).
+        assert!(
+            rel_err <= 1e-3,
+            "{name}: ozz joint palette relative error {rel_err:.6} exceeded 1e-3 (abs={:.6})",
+            chk.max_ref_error
+        );
+    }
+}

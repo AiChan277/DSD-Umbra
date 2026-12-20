@@ -1076,28 +1076,26 @@ fn run_headless_deliver(
         .find(|p| p.id == preset_id)
         .ok_or_else(|| anyhow::anyhow!("unknown preset '{preset_id}'"))?;
     let mut project = umbra_core::io::load(project_path)?;
-    if let Some(name) = timeline_name
-        && let Some(idx) = project.timelines.iter().position(|t| t.name == name)
-    {
-        project.timelines.swap(0, idx);
-    }
-    let tl = project.timelines.first().ok_or_else(|| anyhow::anyhow!("project has no timeline"))?;
+    let tl_id = umbra_app::deliver_queue::select_project_timeline(&mut project, timeline_name)
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let tl =
+        project.timeline(tl_id).ok_or_else(|| anyhow::anyhow!("project has no timeline"))?.clone();
     let width = if preset.width > 0 { preset.width } else { project.settings.timeline_width };
     let height = if preset.height > 0 { preset.height } else { project.settings.timeline_height };
-    let fps = project.settings.frame_rate;
+    let fps = tl.frame_rate;
     let total_frames = tl.duration().max(1);
     let base_dir = project_path.parent();
 
     if preset.container == "wav" {
-        let samples = (total_frames as f64 * 48_000.0 * fps.den as f64 / fps.num.max(1) as f64)
-            .round() as usize;
-        umbra_app::deliver_queue::write_wav_pcm24_atomic(
-            out,
-            48_000,
-            2,
-            &vec![0.0_f32; samples * 2],
+        let (interleaved, _) = umbra_app::deliver_queue::mix_timeline_audio_interleaved_48k(
+            &project,
+            &tl,
+            total_frames,
+            base_dir,
         )
         .map_err(|e| anyhow::anyhow!(e))?;
+        umbra_app::deliver_queue::write_wav_pcm24_atomic(out, 48_000, 2, &interleaved)
+            .map_err(|e| anyhow::anyhow!(e))?;
         println!("delivered {} (wav) -> {}", project_path.display(), out.display());
         return Ok(ExitCode::SUCCESS);
     }
@@ -1107,42 +1105,93 @@ fn run_headless_deliver(
     let mut renderer = render_gpu::GpuRenderer::new(&gpu_cfg, shaders_dir)?;
 
     if preset.container == "exr_seq" || preset.container == "png_seq" {
-        let _ = std::fs::create_dir_all(out);
-        for f in 0..total_frames {
-            let img = match renderer.render_frame(&project, f, base_dir) {
-                Ok(i) => i,
-                Err(render_ref::RenderError::Unsupported(w)) => {
-                    eprintln!("unsupported: {w}");
-                    return Ok(ExitCode::from(EXIT_UNSUPPORTED));
-                }
-                Err(e) => return Err(anyhow::anyhow!("{e}")),
-            };
-            let ext = if preset.container == "exr_seq" { "exr" } else { "png" };
-            let fp = out.join(format!("frame_{f:04}.{ext}"));
-            let tmp = out.join(format!("frame_{f:04}.{ext}.part"));
-            if ext == "png" {
-                img.save(&tmp)?;
-            } else {
-                let (iw, ih) = img.dimensions();
-                let mut f16_px = Vec::with_capacity((iw * ih * 4) as usize);
-                for p in img.pixels() {
-                    f16_px.push(half::f16::from_f32(f32::from(p[0]) / 255.0));
-                    f16_px.push(half::f16::from_f32(f32::from(p[1]) / 255.0));
-                    f16_px.push(half::f16::from_f32(f32::from(p[2]) / 255.0));
-                    f16_px.push(half::f16::from_f32(f32::from(p[3]) / 255.0));
-                }
-                umbra_app::image_seq::write_exr_rgba(
-                    &fp,
-                    iw as usize,
-                    ih as usize,
-                    umbra_app::image_seq::ExrCompression::Zip16,
-                    None,
-                    &umbra_app::image_seq::ExrPixels::Half(f16_px),
-                )
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-                continue;
+        std::fs::create_dir_all(out)?;
+        let is_exr = preset.container == "exr_seq";
+        let chrom = match project.settings.color_science {
+            umbra_core::project::ColorScience::UmbraManaged => {
+                Some(umbra_app::image_seq::ExrChromaticities::uwg())
             }
-            std::fs::rename(&tmp, &fp)?;
+            umbra_core::project::ColorScience::AcesCct => {
+                Some(umbra_app::image_seq::ExrChromaticities::aces_ap1())
+            }
+            umbra_core::project::ColorScience::Unmanaged => None,
+        };
+        let batch_size =
+            std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get).clamp(2, 8);
+        let mut f = 0_i64;
+        while f < total_frames {
+            let end = (f + batch_size as i64).min(total_frames);
+            let mut frames = Vec::with_capacity((end - f) as usize);
+            for idx in f..end {
+                let rendered = if is_exr {
+                    renderer.render_frame_scene_linear_rgba32f(&project, idx, base_dir, true)
+                } else {
+                    renderer.render_frame_rgba32f_with_alpha(&project, idx, base_dir)
+                };
+                let (rw, rh, px_raw) = match rendered {
+                    Ok(v) => v,
+                    Err(render_ref::RenderError::Unsupported(w)) => {
+                        eprintln!("unsupported: {w}");
+                        return Ok(ExitCode::from(EXIT_UNSUPPORTED));
+                    }
+                    Err(e) => return Err(anyhow::anyhow!("{e}")),
+                };
+                frames.push((idx, rw, rh, px_raw));
+            }
+            let write_res: Result<(), String> = std::thread::scope(|s| {
+                let mut handles = Vec::with_capacity(frames.len());
+                for (idx, rw, rh, px_raw) in frames {
+                    handles.push(s.spawn(move || -> Result<(), String> {
+                        let pixels = umbra_app::deliver_queue::resize_rgba32f_bilinear(
+                            &px_raw, rw, rh, width, height,
+                        );
+                        if is_exr {
+                            let fp = out.join(format!("frame_{idx:04}.exr"));
+                            let mut f16_px = Vec::with_capacity(pixels.len() * 4);
+                            for px in pixels {
+                                f16_px.push(half::f16::from_f32(px[0]));
+                                f16_px.push(half::f16::from_f32(px[1]));
+                                f16_px.push(half::f16::from_f32(px[2]));
+                                f16_px.push(half::f16::from_f32(px[3]));
+                            }
+                            umbra_app::image_seq::write_exr_rgba(
+                                &fp,
+                                width as usize,
+                                height as usize,
+                                umbra_app::image_seq::ExrCompression::Zip16,
+                                chrom,
+                                &umbra_app::image_seq::ExrPixels::Half(f16_px),
+                            )
+                            .map_err(|e| e.to_string())
+                        } else {
+                            let fp = out.join(format!("frame_{idx:04}.png"));
+                            let mut bytes = Vec::with_capacity(pixels.len() * 4);
+                            for px in pixels {
+                                bytes
+                                    .push((f64::from(px[0]).clamp(0.0, 1.0) * 255.0).round() as u8);
+                                bytes
+                                    .push((f64::from(px[1]).clamp(0.0, 1.0) * 255.0).round() as u8);
+                                bytes
+                                    .push((f64::from(px[2]).clamp(0.0, 1.0) * 255.0).round() as u8);
+                                bytes
+                                    .push((f64::from(px[3]).clamp(0.0, 1.0) * 255.0).round() as u8);
+                            }
+                            let png = umbra_app::image_seq::PngImage {
+                                width,
+                                height,
+                                pixels: umbra_app::image_seq::PngPixels::Rgba8(bytes),
+                            };
+                            umbra_app::image_seq::write_png(&fp, &png).map_err(|e| e.to_string())
+                        }
+                    }));
+                }
+                for h in handles {
+                    h.join().map_err(|_| "image sequence worker panicked".to_owned())??;
+                }
+                Ok(())
+            });
+            write_res.map_err(|e| anyhow::anyhow!("{e}"))?;
+            f = end;
         }
         println!("delivered {total_frames} frames -> {}", out.display());
         return Ok(ExitCode::SUCCESS);
@@ -1151,6 +1200,20 @@ fn run_headless_deliver(
     let spec = preset
         .to_encode_spec(out, width, height, fps.num, fps.den)
         .map_err(|e| anyhow::anyhow!(e))?;
+    let audio_mix = if spec.audio_codec != umbra_ffi::AudioEncodeCodec::None {
+        let (interleaved, total_samples) =
+            umbra_app::deliver_queue::mix_timeline_audio_interleaved_48k(
+                &project,
+                &tl,
+                total_frames,
+                base_dir,
+            )
+            .map_err(|e| anyhow::anyhow!(e))?;
+        Some((umbra_app::deliver_queue::interleaved_stereo_to_planar(&interleaved), total_samples))
+    } else {
+        None
+    };
+
     let mut writer = match umbra_ffi::MediaWriter::open(&spec) {
         Ok(w) => w,
         Err(umbra_ffi::FfiError::Native { status: umbra_ffi::Status::Unsupported, message }) => {
@@ -1160,49 +1223,164 @@ fn run_headless_deliver(
         Err(e) => return Err(anyhow::anyhow!("{e}")),
     };
     let t0 = std::time::Instant::now();
-    for f in 0..total_frames {
-        let img = match renderer.render_frame(&project, f, base_dir) {
-            Ok(i) => i,
-            Err(render_ref::RenderError::Unsupported(w)) => {
-                eprintln!("unsupported: {w}");
-                return Ok(ExitCode::from(EXIT_UNSUPPORTED));
+    if preset.video_codec == "prores" {
+        let (profile, with_alpha) = match preset.profile.as_str() {
+            "4444" => (umbra_app::codec::prores::Profile::P4444, true),
+            "4444xq" | "4444 xq" => (umbra_app::codec::prores::Profile::P4444Xq, true),
+            "proxy" => (umbra_app::codec::prores::Profile::Proxy, false),
+            "lt" => (umbra_app::codec::prores::Profile::Lt, false),
+            "standard" | "422" => (umbra_app::codec::prores::Profile::Standard, false),
+            _ => (umbra_app::codec::prores::Profile::Hq, false),
+        };
+        let mut enc_cfg = umbra_app::codec::prores::EncoderConfig::new(profile, width, height);
+        enc_cfg.encode_alpha = with_alpha;
+        let mut gpu_codec = umbra_app::codec::gpu_codec::GpuCodecContext::new();
+        if !with_alpha {
+            type Written = (Result<Vec<u8>, String>, Vec<[f32; 64]>);
+            let exit_early: Option<ExitCode> =
+                std::thread::scope(|scope| -> anyhow::Result<Option<ExitCode>> {
+                    let mut in_flight: Option<std::thread::ScopedJoinHandle<'_, Written>> = None;
+                    let mut aborted: Option<ExitCode> = None;
+                    for f in 0..total_frames {
+                        let stage_res = match renderer.with_rendered_frame_view(
+                            &project,
+                            f,
+                            base_dir,
+                            true,
+                            false,
+                            |gpu, shaders, view| {
+                                let st = gpu_codec
+                                    .prores_gpu_stage_from_rgba_view(gpu, shaders, view, &enc_cfg);
+                                let blocks = gpu_codec.take_encode_dct_host();
+                                (st, blocks)
+                            },
+                        ) {
+                            Ok(v) => v,
+                            Err(render_ref::RenderError::Unsupported(w)) => {
+                                eprintln!("unsupported: {w}");
+                                aborted = Some(ExitCode::from(EXIT_UNSUPPORTED));
+                                break;
+                            }
+                            Err(e) => return Err(anyhow::anyhow!("{e}")),
+                        };
+                        if let Some(handle) = in_flight.take() {
+                            let (pkt_res, ret_blocks) = handle
+                                .join()
+                                .map_err(|_| anyhow::anyhow!("ProRes slice writer panicked"))?;
+                            gpu_codec.return_encode_dct_host(ret_blocks);
+                            let pkt = pkt_res.map_err(|e| anyhow::anyhow!("{e}"))?;
+                            writer.write_encoded_video_packet(&pkt, true)?;
+                        }
+                        let (stage, blocks) = stage_res;
+                        let (total_blocks, plan) = stage.map_err(|e| anyhow::anyhow!("{e}"))?;
+                        let cfg_ref = &enc_cfg;
+                        in_flight = Some(scope.spawn(move || {
+                            let pkt = umbra_app::codec::prores::write_from_dct_blocks(
+                                cfg_ref,
+                                &blocks[..total_blocks],
+                                None,
+                                10,
+                                plan,
+                            )
+                            .map_err(|e| e.to_string());
+                            (pkt, blocks)
+                        }));
+                    }
+                    if let Some(handle) = in_flight.take() {
+                        let (pkt_res, ret_blocks) = handle
+                            .join()
+                            .map_err(|_| anyhow::anyhow!("ProRes slice writer panicked"))?;
+                        gpu_codec.return_encode_dct_host(ret_blocks);
+                        if aborted.is_none() {
+                            let pkt = pkt_res.map_err(|e| anyhow::anyhow!("{e}"))?;
+                            writer.write_encoded_video_packet(&pkt, true)?;
+                        }
+                    }
+                    Ok(aborted)
+                })?;
+            if let Some(code) = exit_early {
+                return Ok(code);
             }
-            Err(e) => return Err(anyhow::anyhow!("{e}")),
-        };
-        let resized = if img.width() == width && img.height() == height {
-            img
         } else {
-            image::imageops::resize(&img, width, height, image::imageops::FilterType::CatmullRom)
-        };
-        let (pix_fmt, planes, data) = if preset.bit_depth >= 10 {
-            let (pl, d) = umbra_app::deliver_queue::pack_rgba8_to_yuv422p10le(
-                resized.as_raw(),
-                width,
-                height,
-            );
-            ("yuv422p10le", pl, d)
-        } else {
-            let (pl, d) =
-                umbra_app::deliver_queue::pack_rgba8_to_yuv420p(resized.as_raw(), width, height);
-            ("yuv420p", pl, d)
-        };
-        writer.write_video_frame(width, height, pix_fmt, &planes, &data)?;
+            const PRORES_BATCH: i64 = 16;
+            let mut start = 0_i64;
+            while start < total_frames {
+                let end = (start + PRORES_BATCH).min(total_frames);
+                let mut batch = Vec::with_capacity((end - start) as usize);
+                for f in start..end {
+                    let (rw, rh, px_raw) =
+                        match renderer.render_frame_rgba32f_with_alpha(&project, f, base_dir) {
+                            Ok(v) => v,
+                            Err(render_ref::RenderError::Unsupported(w)) => {
+                                eprintln!("unsupported: {w}");
+                                return Ok(ExitCode::from(EXIT_UNSUPPORTED));
+                            }
+                            Err(e) => return Err(anyhow::anyhow!("{e}")),
+                        };
+                    let pixels = umbra_app::deliver_queue::resize_rgba32f_bilinear(
+                        &px_raw, rw, rh, width, height,
+                    );
+                    let frame = umbra_app::deliver_queue::rgba32f_to_prores_frame(
+                        &pixels, width, height, profile, true,
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                    batch.push(frame);
+                }
+                let (gpu, shaders) = renderer.gpu_and_shaders();
+                let mut pkt_err: Option<anyhow::Error> = None;
+                gpu_codec
+                    .encode_prores_frames(gpu, shaders, &batch, &enc_cfg, &mut |pkt| {
+                        if pkt_err.is_none()
+                            && let Err(e) = writer.write_encoded_video_packet(&pkt, true)
+                        {
+                            pkt_err = Some(e.into());
+                        }
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                if let Some(e) = pkt_err {
+                    return Err(e);
+                }
+                start = end;
+            }
+        }
+    } else {
+        for f in 0..total_frames {
+            let (rw, rh, px_raw) = match renderer.render_frame_rgba32f(&project, f, base_dir) {
+                Ok(v) => v,
+                Err(render_ref::RenderError::Unsupported(w)) => {
+                    eprintln!("unsupported: {w}");
+                    return Ok(ExitCode::from(EXIT_UNSUPPORTED));
+                }
+                Err(e) => return Err(anyhow::anyhow!("{e}")),
+            };
+            let pixels =
+                umbra_app::deliver_queue::resize_rgba32f_bilinear(&px_raw, rw, rh, width, height);
+            let (pix_fmt, planes, data) = if preset.bit_depth >= 10 {
+                let (pl, d) =
+                    umbra_app::deliver_queue::pack_rgba32f_to_yuv422p10le(&pixels, width, height);
+                ("yuv422p10le", pl, d)
+            } else {
+                let (pl, d) =
+                    umbra_app::deliver_queue::pack_rgba32f_to_yuv420p(&pixels, width, height);
+                ("yuv420p", pl, d)
+            };
+            writer.write_video_frame(width, height, pix_fmt, &planes, &data)?;
+        }
     }
-    if spec.audio_codec != umbra_ffi::AudioEncodeCodec::None {
-        let spf = (48_000.0 * fps.den as f64 / fps.num.max(1) as f64).round() as usize;
-        let total_s = spf * total_frames as usize;
-        let _ =
-            writer.write_audio_planar_f32(48_000, 2, total_s as u32, &vec![0.0_f32; total_s * 2]);
+    if let Some((planar, total_s)) = audio_mix {
+        writer.write_audio_planar_f32(48_000, 2, total_s as u32, &planar)?;
     }
     let summary = writer.finish()?;
     let elapsed = t0.elapsed().as_secs_f64().max(1e-6);
     let rt_x = (total_frames as f64 * fps.den as f64 / fps.num.max(1) as f64) / elapsed;
+    let enc_label =
+        if preset.video_codec == "prores" { "gpu-prores" } else { &summary.video_encoder };
     println!(
         "delivered {} frames ({:.2}x realtime) -> {} ({})",
         summary.frames_encoded,
         rt_x,
         out.display(),
-        summary.video_encoder
+        enc_label
     );
     Ok(ExitCode::SUCCESS)
 }

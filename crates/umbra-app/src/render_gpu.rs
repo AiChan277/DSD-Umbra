@@ -234,10 +234,105 @@ impl GpuRenderer {
                 let r = (f64::from(px[0]).clamp(0.0, 1.0) * 255.0).round() as u8;
                 let g = (f64::from(px[1]).clamp(0.0, 1.0) * 255.0).round() as u8;
                 let b = (f64::from(px[2]).clamp(0.0, 1.0) * 255.0).round() as u8;
-                img.put_pixel(x, y, Rgba([r, g, b, 255]));
+                let a = (f64::from(px[3]).clamp(0.0, 1.0) * 255.0).round() as u8;
+                img.put_pixel(x, y, Rgba([r, g, b, a]));
             }
         }
         Ok(img)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn build_frame_graph(
+        &mut self,
+        project: &Project,
+        frame: i64,
+        base_dir: Option<&Path>,
+        apply_display: bool,
+        transparent_bg: bool,
+    ) -> Result<(u32, u32, RenderGraph, VirtualImageId), RenderError> {
+        let _ = self.poll_budget_and_recover()?;
+        let plan = prepare_frame_plan(project, frame)?;
+        let (w, h) = (plan.width, plan.height);
+        let bg = if transparent_bg { [0.0, 0.0, 0.0, 0.0] } else { [0.0, 0.0, 0.0, 1.0] };
+
+        let mut graph = RenderGraph::new();
+        graph.set_forced_tiles(self.forced_tiles);
+        self.pool.begin_frame();
+        let build_res = (|| -> Result<VirtualImageId, RenderError> {
+            let acc = add_scene_passes(
+                &self.gpu,
+                self.shared_hw.as_ref(),
+                &mut self.pool,
+                &mut graph,
+                project,
+                &plan,
+                frame,
+                base_dir,
+                bg,
+                &mut self.frames_copied_cpu,
+            )?;
+            if !apply_display {
+                return Ok(acc);
+            }
+
+            let out_img = graph.create_image(ImageDesc::rgba32f(w, h, "display_out"))?;
+            match &plan.output {
+                ResolvedOutput::Analytic(xf) => {
+                    add_csc_pass_with_mode(
+                        &mut graph,
+                        acc,
+                        out_img,
+                        "output_csc",
+                        xf.matrix,
+                        [0.0, xf.transfer.shader_id() as f32, 0.0, xf.ref_white_nits as f32],
+                        xf.shader_mode(),
+                    )?;
+                }
+                ResolvedOutput::Ocio { view, .. } => {
+                    let src_space = ocio_working_linear_space(plan.color_science);
+                    enqueue_ocio_lut_pass(
+                        &self.gpu,
+                        &mut graph,
+                        acc,
+                        out_img,
+                        "output_ocio_lut",
+                        &plan.ocio_config,
+                        src_space,
+                        view,
+                        true,
+                    )?;
+                }
+            }
+            Ok(out_img)
+        })();
+        match build_res {
+            Ok(out_img) => Ok((w, h, graph, out_img)),
+            Err(e) => {
+                self.pool.end_frame();
+                Err(e)
+            }
+        }
+    }
+
+    fn readback_frame(
+        &mut self,
+        project: &Project,
+        frame: i64,
+        base_dir: Option<&Path>,
+        apply_display: bool,
+        transparent_bg: bool,
+    ) -> Result<(u32, u32, Vec<[f32; 4]>), RenderError> {
+        let (w, h, graph, out_img) =
+            self.build_frame_graph(project, frame, base_dir, apply_display, transparent_bg)?;
+        let res = graph.execute_and_readback_rgba32f(
+            &self.gpu,
+            &mut self.pool,
+            &mut self.shaders,
+            out_img,
+        );
+        self.pool.end_frame();
+        self.last_tiles = graph.last_tile_count();
+        Ok((w, h, res?))
     }
 
     /// Render `frame` and read back the display-encoded `Rgba32Float` pixels, row-major.
@@ -247,74 +342,73 @@ impl GpuRenderer {
         frame: i64,
         base_dir: Option<&Path>,
     ) -> Result<(u32, u32, Vec<[f32; 4]>), RenderError> {
-        let _ = self.poll_budget_and_recover()?;
-        let plan = prepare_frame_plan(project, frame)?;
-        let (w, h) = (plan.width, plan.height);
+        self.readback_frame(project, frame, base_dir, true, false)
+    }
 
-        let mut graph = RenderGraph::new();
-        graph.set_forced_tiles(self.forced_tiles);
-        self.pool.begin_frame();
-        let build_res = (|| -> Result<VirtualImageId, RenderError> {
-            let acc = add_scene_passes(
-                &self.gpu,
-                self.shared_hw.as_ref(),
-                &mut self.pool,
-                &mut graph,
-                project,
-                &plan,
-                frame,
-                base_dir,
-                &mut self.frames_copied_cpu,
-            )?;
+    /// Render `frame` over transparent background (`alpha = 0` where uncovered) with display
+    /// encoding for RGBA PNG and ProRes 4444 delivery (`A7-03`).
+    pub fn render_frame_rgba32f_with_alpha(
+        &mut self,
+        project: &Project,
+        frame: i64,
+        base_dir: Option<&Path>,
+    ) -> Result<(u32, u32, Vec<[f32; 4]>), RenderError> {
+        self.readback_frame(project, frame, base_dir, true, true)
+    }
 
-            let out_img = graph.create_image(ImageDesc::rgba32f(w, h, "display_out"))?;
-            match &plan.output {
-                ResolvedOutput::Analytic(xf) => {
-                    add_csc_pass_with_mode(
-                        &mut graph,
-                        acc,
-                        out_img,
-                        "output_csc",
-                        xf.matrix,
-                        [0.0, xf.transfer.shader_id() as f32, 0.0, xf.ref_white_nits as f32],
-                        xf.shader_mode(),
-                    )?;
-                }
-                ResolvedOutput::Ocio { view, .. } => {
-                    let src_space = ocio_working_linear_space(plan.color_science);
-                    enqueue_ocio_lut_pass(
-                        &self.gpu,
-                        &mut graph,
-                        acc,
-                        out_img,
-                        "output_ocio_lut",
-                        &plan.ocio_config,
-                        src_space,
-                        view,
-                        true,
-                    )?;
-                }
-            }
-            Ok(out_img)
-        })();
-        let out_img = match build_res {
-            Ok(id) => id,
+    /// Render `frame` in working scene-linear `Rgba32Float` (premultiplied RGBA, before display
+    /// output transform) for OpenEXR half/float image sequences (`A7-03`, `R-11`).
+    pub fn render_frame_scene_linear_rgba32f(
+        &mut self,
+        project: &Project,
+        frame: i64,
+        base_dir: Option<&Path>,
+        transparent_bg: bool,
+    ) -> Result<(u32, u32, Vec<[f32; 4]>), RenderError> {
+        self.readback_frame(project, frame, base_dir, false, transparent_bg)
+    }
+
+    /// Access the active GPU device and shader cache so GPU encoders reuse the session cache.
+    pub fn gpu_and_shaders(&mut self) -> (&GpuDevice, &mut ShaderCache) {
+        (&self.gpu, &mut self.shaders)
+    }
+
+    /// Execute `frame` into the texture pool (zero host RGBA readback) and invoke `consume` with
+    /// the pooled output [`wgpu::TextureView`] before releasing it (`M7-15`).
+    pub fn with_rendered_frame_view<R, F>(
+        &mut self,
+        project: &Project,
+        frame: i64,
+        base_dir: Option<&Path>,
+        apply_display: bool,
+        transparent_bg: bool,
+        consume: F,
+    ) -> Result<R, RenderError>
+    where
+        F: FnOnce(&GpuDevice, &mut ShaderCache, &wgpu::TextureView) -> R,
+    {
+        let (_, _, graph, out_img) =
+            self.build_frame_graph(project, frame, base_dir, apply_display, transparent_bg)?;
+        let handle = match graph.execute(&self.gpu, &mut self.pool, &mut self.shaders, out_img) {
+            Ok(h) => h,
             Err(e) => {
                 self.pool.end_frame();
-                return Err(e);
+                return Err(e.into());
             }
         };
-
-        let res = graph.execute_and_readback_rgba32f(
-            &self.gpu,
-            &mut self.pool,
-            &mut self.shaders,
-            out_img,
-        );
+        let res = self
+            .pool
+            .get(handle)
+            .map(|tex| consume(&self.gpu, &mut self.shaders, &tex.view))
+            .ok_or_else(|| {
+                RenderError::Gpu(umbra_gpu::error::GpuError::InvalidGraph(
+                    "missing pooled render output texture".to_owned(),
+                ))
+            });
+        self.pool.release(handle);
         self.pool.end_frame();
         self.last_tiles = graph.last_tile_count();
-        let pixels = res?;
-        Ok((w, h, pixels))
+        res
     }
 
     /// Execute `frame` on GPU without copying the frame back to host RAM (playback bench).
@@ -324,61 +418,8 @@ impl GpuRenderer {
         frame: i64,
         base_dir: Option<&Path>,
     ) -> Result<(), RenderError> {
-        let _ = self.poll_budget_and_recover()?;
-        let plan = prepare_frame_plan(project, frame)?;
-        let (w, h) = (plan.width, plan.height);
-        let mut graph = RenderGraph::new();
-        graph.set_forced_tiles(self.forced_tiles);
-        self.pool.begin_frame();
-        let build_res = (|| -> Result<VirtualImageId, RenderError> {
-            let acc = add_scene_passes(
-                &self.gpu,
-                self.shared_hw.as_ref(),
-                &mut self.pool,
-                &mut graph,
-                project,
-                &plan,
-                frame,
-                base_dir,
-                &mut self.frames_copied_cpu,
-            )?;
-            let out_img = graph.create_image(ImageDesc::rgba32f(w, h, "display_out"))?;
-            match &plan.output {
-                ResolvedOutput::Analytic(xf) => {
-                    add_csc_pass_with_mode(
-                        &mut graph,
-                        acc,
-                        out_img,
-                        "output_csc",
-                        xf.matrix,
-                        [0.0, xf.transfer.shader_id() as f32, 0.0, xf.ref_white_nits as f32],
-                        xf.shader_mode(),
-                    )?;
-                }
-                ResolvedOutput::Ocio { view, .. } => {
-                    let src_space = ocio_working_linear_space(plan.color_science);
-                    enqueue_ocio_lut_pass(
-                        &self.gpu,
-                        &mut graph,
-                        acc,
-                        out_img,
-                        "output_ocio_lut",
-                        &plan.ocio_config,
-                        src_space,
-                        view,
-                        true,
-                    )?;
-                }
-            }
-            Ok(out_img)
-        })();
-        let out_img = match build_res {
-            Ok(id) => id,
-            Err(e) => {
-                self.pool.end_frame();
-                return Err(e);
-            }
-        };
+        let (_, _, graph, out_img) =
+            self.build_frame_graph(project, frame, base_dir, true, false)?;
         let res = graph.execute(&self.gpu, &mut self.pool, &mut self.shaders, out_img);
         self.pool.end_frame();
         let _ = res?;
@@ -400,11 +441,12 @@ fn add_scene_passes(
     plan: &FramePlan<'_>,
     frame: i64,
     base_dir: Option<&Path>,
+    background: [f32; 4],
     frames_copied_cpu: &mut u64,
 ) -> Result<VirtualImageId, RenderError> {
     let mut ctx =
         SceneCtx { gpu, shared_hw, pool, graph, project, base_dir, frames_copied_cpu, next: 0 };
-    let mut acc = ctx.stack(&plan.stack, frame, (plan.width, plan.height), [0.0, 0.0, 0.0, 1.0])?;
+    let mut acc = ctx.stack(&plan.stack, frame, (plan.width, plan.height), background)?;
     if let Some(tl_id) = project.active_timeline
         && let Some(tl_grade) = crate::color_graph_gpu::timeline_level_grade(project, tl_id)
     {
@@ -1760,6 +1802,7 @@ impl ViewerGpuSession {
             &plan,
             frame,
             None,
+            [0.0, 0.0, 0.0, 1.0],
             &mut dummy_copied,
         ) {
             Ok(id) => id,
@@ -1790,6 +1833,7 @@ impl ViewerGpuSession {
             &plan,
             frame,
             None,
+            [0.0, 0.0, 0.0, 1.0],
             &mut dummy_copied,
         ) {
             Ok(id) => id,

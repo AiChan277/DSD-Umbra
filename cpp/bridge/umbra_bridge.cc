@@ -999,6 +999,14 @@ FfiOzzCheck verify_ozz_runtime_ffi() {
     return FfiOzzCheck{c.ok, c.max_error, c.joint_count, rust::String(c.message)};
 }
 
+FfiModelAnimCheck verify_model_ozz_playback_ffi(rust::Str path, std::int32_t clip_index) {
+    const auto c = umbra::model3d::verify_model_ozz_playback(
+        std::string_view(path.data(), path.size()), clip_index);
+    return FfiModelAnimCheck{c.ok,          c.max_ref_error, c.pose_motion_delta,
+                             c.joint_count, c.anim_count,    c.sample_count,
+                             rust::String(c.message)};
+}
+
 std::unique_ptr<CubeLutHandle> parse_cube_lut(rust::Str text) {
     auto r = umbra::color::parse_cube(std::string_view(text.data(), text.size()));
     if (!r.is_ok()) {

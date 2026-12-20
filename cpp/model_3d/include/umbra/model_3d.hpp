@@ -46,6 +46,24 @@ struct Joint {
     std::array<float, 3> rest_s{1.f, 1.f, 1.f};
 };
 
+struct TranslationKey {
+    std::int32_t joint = -1;
+    float time_sec = 0.f;
+    std::array<float, 3> v{};
+};
+
+struct RotationKey {
+    std::int32_t joint = -1;
+    float time_sec = 0.f;
+    std::array<float, 4> v{0.f, 0.f, 0.f, 1.f};  // xyzw
+};
+
+struct ScaleKey {
+    std::int32_t joint = -1;
+    float time_sec = 0.f;
+    std::array<float, 3> v{1.f, 1.f, 1.f};
+};
+
 struct AnimationKey {
     std::int32_t joint = -1;
     float time_sec = 0.f;
@@ -58,6 +76,9 @@ struct AnimationClip {
     std::string name;
     float duration_sec = 0.f;
     std::vector<AnimationKey> keys;
+    std::vector<TranslationKey> t_keys;
+    std::vector<RotationKey> r_keys;
+    std::vector<ScaleKey> s_keys;
 };
 
 struct ModelAsset {
@@ -81,6 +102,16 @@ struct OzzCheckResult {
     bool ok = false;
     float max_error = 0.f;
     std::uint32_t joint_count = 0;
+    std::string message;
+};
+
+struct ModelAnimVerifyResult {
+    bool ok = false;
+    float max_ref_error = 0.f;
+    float pose_motion_delta = 0.f;
+    std::uint32_t joint_count = 0;
+    std::uint32_t anim_count = 0;
+    std::uint32_t sample_count = 0;
     std::string message;
 };
 
@@ -110,5 +141,10 @@ struct BackendInfo {
 
 // Deterministic ozz runtime verification against analytic transforms (`1e-5` tol, M7-08).
 [[nodiscard]] OzzCheckResult verify_ozz_runtime();
+
+// Import a 3D model, build its ozz skeleton & clip, sample across the timeline, and compare
+// skinning matrices against analytic TRS channel evaluation (`VG-STG-009`, `A7-18`).
+[[nodiscard]] ModelAnimVerifyResult verify_model_ozz_playback(std::string_view path,
+                                                              std::int32_t clip_index);
 
 }  // namespace umbra::model3d
