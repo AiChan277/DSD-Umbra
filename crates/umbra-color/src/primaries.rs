@@ -258,31 +258,42 @@ fn lgg(x: f32, gamma: f32, lift: f32, gain: f32) -> f32 {
 /// Evaluate the Primaries palette on one pixel (grading-space RGB).
 #[must_use]
 pub fn apply(p: &Primaries, rgb: [f32; 3], weights: LumaWeights) -> [f32; 3] {
-    let ch = [
-        (p.lift.r, p.gamma.r, p.gain.r),
-        (p.lift.g, p.gamma.g, p.gain.g),
-        (p.lift.b, p.gamma.b, p.gain.b),
-    ];
-
-    // (a) per-channel with master applied equally (YRGB, lum_mix = 100)
-    let equal: [f32; 3] = std::array::from_fn(|c| {
-        let (l, g, k) = ch[c];
-        lgg(rgb[c], g + p.gamma.y, l + p.lift.y, k * p.gain.y)
-    });
-    // (b) per-channel without master, master applied to luma only (lum_mix = 0)
-    let chroma_only: [f32; 3] = std::array::from_fn(|c| {
-        let (l, g, k) = ch[c];
-        lgg(rgb[c], g, l, k)
-    });
-    let y0 = weights.luma(chroma_only);
-    let y1 = lgg(y0, p.gamma.y, p.lift.y, p.gain.y);
-    let lum_only = chroma_only.map(|v| v + (y1 - y0));
-    let mix = (p.lum_mix / 100.0).clamp(0.0, 1.0);
-    let mut out: [f32; 3] = std::array::from_fn(|c| lum_only[c] + mix * (equal[c] - lum_only[c]));
+    let lgg_neutral = p.lift == umbra_core::color_graph::Rgby::splat(0.0)
+        && p.gamma == umbra_core::color_graph::Rgby::splat(0.0)
+        && p.gain == umbra_core::color_graph::Rgby::splat(1.0);
+    let mut out = if lgg_neutral {
+        rgb
+    } else {
+        let ch = [
+            (p.lift.r, p.gamma.r, p.gain.r),
+            (p.lift.g, p.gamma.g, p.gain.g),
+            (p.lift.b, p.gamma.b, p.gain.b),
+        ];
+        // (a) per-channel with master applied equally (YRGB, lum_mix = 100)
+        let equal: [f32; 3] = std::array::from_fn(|c| {
+            let (l, g, k) = ch[c];
+            lgg(rgb[c], g + p.gamma.y, l + p.lift.y, k * p.gain.y)
+        });
+        // (b) per-channel without master, master applied to luma only (lum_mix = 0)
+        let chroma_only: [f32; 3] = std::array::from_fn(|c| {
+            let (l, g, k) = ch[c];
+            lgg(rgb[c], g, l, k)
+        });
+        let y0 = weights.luma(chroma_only);
+        let y1 = lgg(y0, p.gamma.y, p.lift.y, p.gain.y);
+        let lum_only = chroma_only.map(|v| v + (y1 - y0));
+        let mix = (p.lum_mix / 100.0).clamp(0.0, 1.0);
+        std::array::from_fn(|c| lum_only[c] + mix * (equal[c] - lum_only[c]))
+    };
 
     // Contrast / pivot, then Offset (Log stage; per channel, no Lum Mix)
     for (c, v) in out.iter_mut().enumerate() {
-        *v = (*v - p.pivot) * p.contrast + p.pivot + p.offset[c];
+        let cv = if p.contrast == 1.0 { *v } else { (*v - p.pivot) * p.contrast + p.pivot };
+        *v = cv + p.offset[c];
+    }
+
+    if p.hue == 50.0 && p.saturation == 50.0 {
+        return out;
     }
 
     // Hue rotation + saturation in Y'CbCr

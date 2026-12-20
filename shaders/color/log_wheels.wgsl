@@ -44,7 +44,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     if (!in_bounds(id)) { return; }
     let px = load_src(vec2i(id.xy));
     var c = px.rgb;
-    c = (c - vec3f(L.ranges.w)) * L.ranges.z + vec3f(L.ranges.w);
+    if (L.ranges.z != 1.0) {
+        c = (c - vec3f(L.ranges.w)) * L.ranges.z + vec3f(L.ranges.w);
+    }
     var o: vec3f;
     for (var i = 0; i < 3; i = i + 1) {
         let w = zone_weights(c[i]);

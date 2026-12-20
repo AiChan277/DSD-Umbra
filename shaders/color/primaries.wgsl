@@ -28,27 +28,37 @@ fn lgg(x: f32, gamma: f32, lift: f32, gain: f32) -> f32 {
 
 fn primaries(rgb: vec3f) -> vec3f {
     let k = P.luma_k.xyz;
-    var equal: vec3f;
-    var chroma_only: vec3f;
-    for (var c = 0; c < 3; c = c + 1) {
-        equal[c] = lgg(rgb[c], P.gamma[c] + P.gamma.w, P.lift[c] + P.lift.w, P.gain[c] * P.gain.w);
-        chroma_only[c] = lgg(rgb[c], P.gamma[c], P.lift[c], P.gain[c]);
+    let lgg_neutral = all(P.lift == vec4f(0.0)) && all(P.gamma == vec4f(0.0)) && all(P.gain == vec4f(1.0));
+    var out = rgb;
+    if (!lgg_neutral) {
+        var equal: vec3f;
+        var chroma_only: vec3f;
+        for (var c = 0; c < 3; c = c + 1) {
+            equal[c] = lgg(rgb[c], P.gamma[c] + P.gamma.w, P.lift[c] + P.lift.w, P.gain[c] * P.gain.w);
+            chroma_only[c] = lgg(rgb[c], P.gamma[c], P.lift[c], P.gain[c]);
+        }
+        let y0 = luma(chroma_only, k);
+        let y1 = lgg(y0, P.gamma.w, P.lift.w, P.gain.w);
+        let lum_only = chroma_only + vec3f(y1 - y0);
+        let m = clamp(P.misc.x / 100.0, 0.0, 1.0);
+        out = lum_only + m * (equal - lum_only);
     }
-    let y0 = luma(chroma_only, k);
-    let y1 = lgg(y0, P.gamma.w, P.lift.w, P.gain.w);
-    let lum_only = chroma_only + vec3f(y1 - y0);
-    let m = clamp(P.misc.x / 100.0, 0.0, 1.0);
-    var out = lum_only + m * (equal - lum_only);
 
     let contrast = P.cphs.x;
     let pivot = P.cphs.y;
-    if (P.misc.y > 0.5 && contrast > 1.0) {
-        let d = out - vec3f(pivot);
-        out = vec3f(pivot) + d * contrast / (vec3f(1.0) + abs(d) * (contrast - 1.0));
-    } else {
-        out = (out - vec3f(pivot)) * contrast + vec3f(pivot);
+    if (contrast != 1.0) {
+        if (P.misc.y > 0.5 && contrast > 1.0) {
+            let d = out - vec3f(pivot);
+            out = vec3f(pivot) + d * contrast / (vec3f(1.0) + abs(d) * (contrast - 1.0));
+        } else {
+            out = (out - vec3f(pivot)) * contrast + vec3f(pivot);
+        }
     }
     out = out + P.offset.xyz;
+
+    if (P.cphs.w == 50.0 && P.cphs.z == 50.0) {
+        return out;
+    }
 
     let ycc = to_ycbcr(out, k);
     let angle = ((P.cphs.w - 50.0) / 50.0) * 3.14159265358979;

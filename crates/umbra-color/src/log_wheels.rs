@@ -62,7 +62,7 @@ pub fn is_neutral(l: &LogWheels) -> bool {
 pub fn apply(l: &LogWheels, rgb: [f32; 3], contrast: f32, pivot: f32) -> [f32; 3] {
     let mut out = [0.0; 3];
     for c in 0..3 {
-        let v = (rgb[c] - pivot) * contrast + pivot;
+        let v = if contrast == 1.0 { rgb[c] } else { (rgb[c] - pivot) * contrast + pivot };
         let w = zone_weights_soft(v, l.low_range, l.high_range, l.low_soft, l.high_soft);
         out[c] = v + w[0] * l.shadow[c] + w[1] * l.midtone[c] + w[2] * l.highlight[c] + l.offset[c];
     }
