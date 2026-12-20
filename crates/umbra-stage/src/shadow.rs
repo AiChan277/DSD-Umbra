@@ -283,7 +283,7 @@ pub fn apply_penumbra_cpu(
 #[inline]
 fn hash2_01(x: u32, y: u32, seed: u32) -> f32 {
     let h = noise::hash_u32(x ^ noise::hash_u32(y ^ noise::hash_u32(seed)));
-    h as f32 / 4_294_967_295.0
+    ((h >> 8) as f32) * (1.0 / 16_777_216.0)
 }
 
 /// CPU twin of `shaders/stage/shadow_screen.wgsl` for one lamp.

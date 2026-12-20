@@ -28,12 +28,13 @@ struct OutSample {{
 }};
 
 @group(0) @binding(0) var<storage, read_write> out_buf: array<OutSample>;
+@group(0) @binding(1) var<storage, read> t_buf: array<f32>;
 
 @compute @workgroup_size(64, 1, 1)
 fn cs_main(@builtin(global_invocation_id) id: vec3u) {{
     let i = id.x;
     if (i >= {N}u) {{ return; }}
-    let t = f32(i) * 0.0371 - 12.5;
+    let t = t_buf[i];
     out_buf[i] = OutSample(
         hash_u32(i * 17u + 3u),
         value_noise(t, 42u),
@@ -77,10 +78,24 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {{
             mapped_at_creation: false,
         },
     );
+    let t_vals: Vec<f32> = (0..N).map(|i| i as f32 * 0.0371 - 12.5).collect();
+    let t_buf = gpu.alloc_buffer(
+        MemPool::RenderGraph,
+        &wgpu::BufferDescriptor {
+            label: Some("vg-stg-002-t"),
+            size: (N * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        },
+    );
+    gpu.queue().write_buffer(&t_buf, 0, bytemuck::cast_slice(&t_vals));
     let bg = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("vg-stg-002-bg"),
         layout: &pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: out_buf.as_entire_binding() }],
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: out_buf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: t_buf.as_entire_binding() },
+        ],
     });
 
     let mut enc = gpu.device().create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -115,7 +130,13 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {{
         let cpu_vn = noise::value_noise(t, 42);
         let cpu_fbm = noise::fbm(t, 4, 7);
         assert_eq!(gpu_h, cpu_h, "VG-STG-002 hash mismatch at {i}");
-        max_vn = max_vn.max((gpu_vn - cpu_vn).abs());
+        let e_vn = (gpu_vn - cpu_vn).abs();
+        if e_vn > 1e-7 {
+            panic!(
+                "VG-STG-002 value_noise mismatch at i={i} t={t}: gpu={gpu_vn} cpu={cpu_vn} err={e_vn}"
+            );
+        }
+        max_vn = max_vn.max(e_vn);
         max_fbm = max_fbm.max((gpu_fbm - cpu_fbm).abs());
     }
     assert!(max_vn <= 1e-7, "VG-STG-002 value_noise max err {max_vn} > 1e-7");

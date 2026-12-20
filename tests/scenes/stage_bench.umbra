@@ -1,0 +1,705 @@
+UmbraFile(
+    magic: "UMBRA",
+    format_version: 1,
+    project: Project(
+        id: "00000000000000000000000001",
+        name: "stage_bench",
+        settings: ProjectSettings(
+            timeline_width: 1920,
+            timeline_height: 1080,
+            pixel_aspect: Rational(
+                num: 1,
+                den: 1,
+            ),
+            frame_rate: Rational(
+                num: 24,
+                den: 1,
+            ),
+            audio_sample_rate: 48000,
+            color_science: UmbraManaged,
+            output_space: Rec709Gamma24,
+            ocio_config: "builtin://umbra-studio-v1",
+            color_management: ColorManagement(
+                output_drt: r#None,
+                gamut_mapping: r#None,
+                working_luminance_nits: 1000.0,
+                adaptation: 9.0,
+                process_node_luts_in: GradingSpace,
+            ),
+            proxy_preset: "prores_proxy_half",
+            proxy_mode: Off,
+            cache_root: None,
+            image_scaling: ImageScaling(
+                mismatched_resolution: ScaleEntireImageToFit,
+                resize_filter: Sharper,
+            ),
+            general: GeneralOptions(
+                timeline_start_timecode: "01:00:00:00",
+                use_embedded_timecode: true,
+                assist_reel_names: false,
+            ),
+            capture_playback: CapturePlayback(
+                render_cache: Smart,
+                show_all_frames: false,
+            ),
+        ),
+        media_pool: MediaPool(
+            bins: [],
+            items: [],
+        ),
+        timelines: [
+            Timeline(
+                id: "00000000000000000000000002",
+                name: "Main",
+                frame_rate: Rational(
+                    num: 24,
+                    den: 1,
+                ),
+                start_timecode_frame: 0,
+                video_tracks: [
+                    Track(
+                        id: "00000000000000000000000003",
+                        kind: Video,
+                        name: "V1",
+                        enabled: true,
+                        locked: false,
+                        muted: false,
+                        solo: false,
+                        output_bus: None,
+                        clips: [
+                            Clip(
+                                id: "0000000000000000000000000A",
+                                name: "bg",
+                                source: Generator(Gradient(
+                                    from: (0.08, 0.12, 0.2, 1.0),
+                                    to: (0.22, 0.16, 0.12, 1.0),
+                                    angle_deg: 0.0,
+                                )),
+                                range: FrameRange(
+                                    start: 0,
+                                    duration: 720,
+                                ),
+                                source_in: 0,
+                                speed: Constant(Rational(
+                                    num: 1,
+                                    den: 1,
+                                )),
+                                retime: Nearest,
+                                enabled: true,
+                                opacity: 1.0,
+                                composite: Normal,
+                                transform: ClipTransform(
+                                    position: (0.0, 0.0),
+                                    scale: (1.0, 1.0),
+                                    rotation_deg: 0.0,
+                                    anchor: (0.0, 0.0),
+                                    crop_ltrb: (0.0, 0.0, 0.0, 0.0),
+                                    flip_h: false,
+                                    flip_v: false,
+                                    crop_softness: 0.0,
+                                ),
+                                gain_db: 0.0,
+                                link_group: None,
+                                has_grade: false,
+                                effects: [],
+                            ),
+                        ],
+                        auto_select: true,
+                    ),
+                    Track(
+                        id: "00000000000000000000000005",
+                        kind: Video,
+                        name: "V2",
+                        enabled: true,
+                        locked: false,
+                        muted: false,
+                        solo: false,
+                        output_bus: None,
+                        clips: [
+                            Clip(
+                                id: "0000000000000000000000000B",
+                                name: "mid",
+                                source: Generator(Solid(
+                                    rgba: (0.18, 0.2, 0.24, 0.6),
+                                )),
+                                range: FrameRange(
+                                    start: 0,
+                                    duration: 720,
+                                ),
+                                source_in: 0,
+                                speed: Constant(Rational(
+                                    num: 1,
+                                    den: 1,
+                                )),
+                                retime: Nearest,
+                                enabled: true,
+                                opacity: 0.6,
+                                composite: Normal,
+                                transform: ClipTransform(
+                                    position: (0.0, 0.0),
+                                    scale: (1.0, 1.0),
+                                    rotation_deg: 0.0,
+                                    anchor: (0.0, 0.0),
+                                    crop_ltrb: (0.0, 0.0, 0.0, 0.0),
+                                    flip_h: false,
+                                    flip_v: false,
+                                    crop_softness: 0.0,
+                                ),
+                                gain_db: 0.0,
+                                link_group: None,
+                                has_grade: false,
+                                effects: [],
+                            ),
+                        ],
+                        auto_select: true,
+                    ),
+                    Track(
+                        id: "00000000000000000000000006",
+                        kind: Video,
+                        name: "V3",
+                        enabled: true,
+                        locked: false,
+                        muted: false,
+                        solo: false,
+                        output_bus: None,
+                        clips: [
+                            Clip(
+                                id: "0000000000000000000000000C",
+                                name: "stage",
+                                source: Stage("00000000000000000000000068"),
+                                range: FrameRange(
+                                    start: 0,
+                                    duration: 720,
+                                ),
+                                source_in: 0,
+                                speed: Constant(Rational(
+                                    num: 1,
+                                    den: 1,
+                                )),
+                                retime: Nearest,
+                                enabled: true,
+                                opacity: 1.0,
+                                composite: Normal,
+                                transform: ClipTransform(
+                                    position: (0.0, 0.0),
+                                    scale: (1.0, 1.0),
+                                    rotation_deg: 0.0,
+                                    anchor: (0.0, 0.0),
+                                    crop_ltrb: (0.0, 0.0, 0.0, 0.0),
+                                    flip_h: false,
+                                    flip_v: false,
+                                    crop_softness: 0.0,
+                                ),
+                                gain_db: 0.0,
+                                link_group: None,
+                                has_grade: false,
+                                effects: [],
+                            ),
+                        ],
+                        auto_select: true,
+                    ),
+                ],
+                audio_tracks: [
+                    Track(
+                        id: "00000000000000000000000004",
+                        kind: Audio,
+                        name: "A1",
+                        enabled: true,
+                        locked: false,
+                        muted: false,
+                        solo: false,
+                        output_bus: None,
+                        clips: [],
+                        auto_select: true,
+                    ),
+                ],
+                subtitle_tracks: [],
+                markers: [],
+                in_point: None,
+                out_point: None,
+            ),
+        ],
+        active_timeline: Some("00000000000000000000000002"),
+        stage_scenes: [
+            StageScene(
+                root: "00000000000000000000000068",
+                name: "stage_bench",
+                resolution: (1920, 1080),
+                active_camera: Some("00000000000000000000000069"),
+                nodes: [
+                    SceneNode(
+                        id: "00000000000000000000000068",
+                        name: "root",
+                        parent: None,
+                        transform: Transform3(
+                            position: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            rotation_deg: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            scale: (Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            )),
+                            anchor: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                        ),
+                        visible: true,
+                        locked: false,
+                        kind: Group,
+                    ),
+                    SceneNode(
+                        id: "00000000000000000000000069",
+                        name: "cam",
+                        parent: None,
+                        transform: Transform3(
+                            position: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            rotation_deg: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            scale: (Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            )),
+                            anchor: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                        ),
+                        visible: true,
+                        locked: false,
+                        kind: Camera(Camera(
+                            focal_length_mm: Anim(
+                                value: 35.0,
+                                curve: None,
+                            ),
+                            sensor_width_mm: 24.89,
+                            f_stop: Anim(
+                                value: 4.0,
+                                curve: None,
+                            ),
+                            focus_distance_cm: Anim(
+                                value: 200.0,
+                                curve: None,
+                            ),
+                            dof_enabled: false,
+                            shake: CameraShake(
+                                enabled: false,
+                                amplitude_cm: 0.0,
+                                rotation_deg: 0.0,
+                                frequency_hz: 1.0,
+                                seed: 1,
+                            ),
+                        )),
+                    ),
+                    SceneNode(
+                        id: "0000000000000000000000006A",
+                        name: "screen",
+                        parent: Some("00000000000000000000000068"),
+                        transform: Transform3(
+                            position: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: -180.0,
+                                curve: None,
+                            )),
+                            rotation_deg: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            scale: (Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            )),
+                            anchor: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                        ),
+                        visible: true,
+                        locked: false,
+                        kind: Diffuser(Diffuser(
+                            size_cm: (200.0, 112.5),
+                            transmittance: Anim(
+                                value: 0.55,
+                                curve: None,
+                            ),
+                            scatter_sigma_cm: Anim(
+                                value: 0.3,
+                                curve: None,
+                            ),
+                            sss_tint: (1.0, 0.97, 0.92),
+                            weave_strength: Anim(
+                                value: 0.04,
+                                curve: None,
+                            ),
+                            weave_pitch_mm: 0.6,
+                            wrinkle_cm: Anim(
+                                value: 0.0,
+                                curve: None,
+                            ),
+                            seed: 1,
+                        )),
+                    ),
+                    SceneNode(
+                        id: "0000000000000000000000006B",
+                        name: "layer_bg",
+                        parent: Some("00000000000000000000000068"),
+                        transform: Transform3(
+                            position: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: -350.0,
+                                curve: None,
+                            )),
+                            rotation_deg: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            scale: (Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            )),
+                            anchor: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                        ),
+                        visible: true,
+                        locked: false,
+                        kind: Layer(
+                            media: None,
+                            size_cm: (320.0, 180.0),
+                            composite: Normal,
+                            opacity: Anim(
+                                value: 1.0,
+                                curve: None,
+                            ),
+                            casts_shadow: false,
+                            receives_light: false,
+                            mattes: [],
+                        ),
+                    ),
+                    SceneNode(
+                        id: "0000000000000000000000006C",
+                        name: "puppet_fg",
+                        parent: Some("00000000000000000000000068"),
+                        transform: Transform3(
+                            position: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: -205.0,
+                                curve: None,
+                            )),
+                            rotation_deg: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            scale: (Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            )),
+                            anchor: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                        ),
+                        visible: true,
+                        locked: false,
+                        kind: Layer(
+                            media: None,
+                            size_cm: (90.0, 90.0),
+                            composite: Normal,
+                            opacity: Anim(
+                                value: 1.0,
+                                curve: None,
+                            ),
+                            casts_shadow: true,
+                            receives_light: false,
+                            mattes: [],
+                        ),
+                    ),
+                    SceneNode(
+                        id: "0000000000000000000000006D",
+                        name: "lamp",
+                        parent: Some("00000000000000000000000068"),
+                        transform: Transform3(
+                            position: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: -260.0,
+                                curve: None,
+                            )),
+                            rotation_deg: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            scale: (Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            )),
+                            anchor: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                        ),
+                        visible: true,
+                        locked: false,
+                        kind: Light(Light(
+                            kind: Point,
+                            radius_cm: Anim(
+                                value: 1.5,
+                                curve: None,
+                            ),
+                            area_size_cm: (Anim(
+                                value: 3.0,
+                                curve: None,
+                            ), Anim(
+                                value: 3.0,
+                                curve: None,
+                            )),
+                            angular_diameter_deg: Anim(
+                                value: 0.53,
+                                curve: None,
+                            ),
+                            temperature_k: Anim(
+                                value: 3200.0,
+                                curve: None,
+                            ),
+                            gel_rgb: (1.0, 1.0, 1.0),
+                            intensity: Anim(
+                                value: 1.2,
+                                curve: None,
+                            ),
+                            spot_inner_deg: Anim(
+                                value: 25.0,
+                                curve: None,
+                            ),
+                            spot_outer_deg: Anim(
+                                value: 40.0,
+                                curve: None,
+                            ),
+                            flicker: Flicker(
+                                enabled: false,
+                                amount: 0.15,
+                                frequency_hz: 7.0,
+                                octaves: 3,
+                                position_jitter_cm: 0.4,
+                                seed: 1,
+                            ),
+                            casts_shadows: true,
+                        )),
+                    ),
+                    SceneNode(
+                        id: "0000000000000000000000006E",
+                        name: "fog",
+                        parent: None,
+                        transform: Transform3(
+                            position: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            rotation_deg: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            scale: (Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            )),
+                            anchor: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                        ),
+                        visible: true,
+                        locked: false,
+                        kind: Atmosphere(
+                            density: Anim(
+                                value: 0.0005,
+                                curve: None,
+                            ),
+                            height_falloff: 0.004,
+                            color: (0.55, 0.68, 0.9),
+                            anisotropy_g: 0.6,
+                            god_rays: false,
+                        ),
+                    ),
+                ],
+                post: [],
+            ),
+        ],
+        grades: [],
+        curves: {},
+        composites: [],
+    ),
+)

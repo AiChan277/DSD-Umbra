@@ -104,7 +104,8 @@ impl AtmospherePreset {
 #[inline]
 fn hg_exact(cos_t: f32, g: f32) -> f32 {
     let g2 = g * g;
-    (1.0 - g2) / (12.566_371 * (1.0 + g2 - 2.0 * g * cos_t).max(1e-4).powf(1.5))
+    let d = (1.0 + g2 - 2.0 * g * cos_t).max(1e-4);
+    (1.0 - g2) / (12.566_371 * d * d.sqrt())
 }
 
 /// Compute per-pixel fog transmittance `T` matching `shaders/stage/atmosphere_fog.wgsl`.
@@ -126,7 +127,11 @@ pub fn fog_transmittance_px(
     let k = fog.height_falloff.max(1e-8);
     let base = fog.rho0 * (-k * (fog.cam_y_cm - fog.base_y_cm)).exp();
     let kv = k * v.y * d;
-    let tau = if kv.abs() < 1e-5 { base * d } else { base * (1.0 - (-kv).exp()) / (k * v.y) };
+    let tau = if kv.abs() < 1e-2 {
+        base * d * (1.0 - kv * (0.5 - kv * (0.166_666_67 - kv * 0.041_666_668)))
+    } else {
+        base * (1.0 - (-kv).exp()) / (k * v.y)
+    };
     let t = (-tau.max(0.0)).exp();
     let sun_dir = Vec3::from_array(fog.sun_dir_view);
     let phase = hg_exact(v.dot(sun_dir), fog.anisotropy_g);

@@ -17,6 +17,8 @@ pub const NAMES: &[&str] = &[
     "compound_nested",
     "transitions",
     "text_title",
+    "wayang_two_lamps_colored",
+    "stage_bench",
 ];
 
 fn base(name: &str) -> (Project, Timeline) {
@@ -318,6 +320,338 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
                 "V3",
                 clip(12, "caption", caption, FrameRange::new(0, 24)),
             )?);
+        }
+        // M6 gate row 3: two-lamp coloured wayang kulit shadow-puppet scene (1800 K flicker + 5600 K).
+        "wayang_two_lamps_colored" => {
+            use umbra_core::ids::SceneNodeId;
+            use umbra_core::scene::{
+                Anim, Camera, CameraShake, Diffuser, Flicker, Light, LightKind, SceneNode,
+                SceneNodeKind, StageScene, Transform3,
+            };
+            use umbra_core::timeline::CompositeMode;
+            p.settings.timeline_width = 256;
+            p.settings.timeline_height = 144;
+            let root = SceneNodeId::from_u128(100);
+            let cam = SceneNodeId::from_u128(101);
+            let diff = SceneNodeId::from_u128(102);
+            let pup = SceneNodeId::from_u128(103);
+            let lamp_a = SceneNodeId::from_u128(104);
+            let lamp_b = SceneNodeId::from_u128(105);
+            let scene = StageScene {
+                root,
+                name: "wayang_two_lamps_colored".into(),
+                resolution: [256, 144],
+                active_camera: Some(cam),
+                post: Vec::new(),
+                nodes: vec![
+                    SceneNode {
+                        id: root,
+                        name: "root".into(),
+                        parent: None,
+                        transform: Transform3::default(),
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Group,
+                    },
+                    SceneNode {
+                        id: cam,
+                        name: "cam".into(),
+                        parent: None,
+                        transform: Transform3::default(),
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Camera(Box::new(Camera {
+                            focal_length_mm: Anim::fixed(35.0),
+                            sensor_width_mm: 24.89,
+                            f_stop: Anim::fixed(4.0),
+                            focus_distance_cm: Anim::fixed(180.0),
+                            dof_enabled: false,
+                            shake: CameraShake {
+                                enabled: false,
+                                amplitude_cm: 0.0,
+                                rotation_deg: 0.0,
+                                frequency_hz: 1.0,
+                                seed: 1,
+                            },
+                        })),
+                    },
+                    SceneNode {
+                        id: diff,
+                        name: "kelir".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-120.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Diffuser(Box::new(Diffuser {
+                            size_cm: [200.0, 112.5],
+                            transmittance: Anim::fixed(0.55),
+                            scatter_sigma_cm: Anim::fixed(0.3),
+                            sss_tint: [1.0, 0.97, 0.92],
+                            weave_strength: Anim::fixed(0.04),
+                            weave_pitch_mm: 0.6,
+                            wrinkle_cm: Anim::fixed(0.0),
+                            seed: 7,
+                        })),
+                    },
+                    SceneNode {
+                        id: pup,
+                        name: "wayang_hero".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-145.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Layer {
+                            media: None,
+                            size_cm: [80.0, 80.0],
+                            composite: CompositeMode::Normal,
+                            opacity: Anim::fixed(1.0),
+                            casts_shadow: true,
+                            receives_light: false,
+                            mattes: Vec::new(),
+                        },
+                    },
+                    SceneNode {
+                        id: lamp_a,
+                        name: "blencong".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(-28.0), Anim::fixed(5.0), Anim::fixed(-190.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Light(Box::new(Light {
+                            kind: LightKind::Point,
+                            radius_cm: Anim::fixed(1.5),
+                            area_size_cm: [Anim::fixed(3.0), Anim::fixed(3.0)],
+                            angular_diameter_deg: Anim::fixed(0.53),
+                            temperature_k: Anim::fixed(1800.0),
+                            gel_rgb: [1.0, 1.0, 1.0],
+                            intensity: Anim::fixed(1.35),
+                            spot_inner_deg: Anim::fixed(25.0),
+                            spot_outer_deg: Anim::fixed(40.0),
+                            flicker: Flicker {
+                                enabled: true,
+                                amount: 0.15,
+                                frequency_hz: 7.0,
+                                octaves: 3,
+                                position_jitter_cm: 0.4,
+                                seed: 7,
+                            },
+                            casts_shadows: true,
+                        })),
+                    },
+                    SceneNode {
+                        id: lamp_b,
+                        name: "cool_fill".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(36.0), Anim::fixed(8.0), Anim::fixed(-215.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Light(Box::new(Light {
+                            kind: LightKind::Point,
+                            radius_cm: Anim::fixed(0.6),
+                            area_size_cm: [Anim::fixed(1.2), Anim::fixed(1.2)],
+                            angular_diameter_deg: Anim::fixed(0.53),
+                            temperature_k: Anim::fixed(5600.0),
+                            gel_rgb: [1.0, 1.0, 1.0],
+                            intensity: Anim::fixed(0.75),
+                            spot_inner_deg: Anim::fixed(25.0),
+                            spot_outer_deg: Anim::fixed(40.0),
+                            flicker: Flicker::default(),
+                            casts_shadows: true,
+                        })),
+                    },
+                ],
+            };
+            p.stage_scenes.push(scene);
+            let mut sc = Clip::new("wayang", ClipSource::Stage(root), FrameRange::new(0, 72));
+            sc.id = ClipId::from_u128(10);
+            tl.video_tracks[0].insert_clip(sc)?;
+        }
+        // M6 gate row 4: 1080p 24p, 3 video tracks + 2 Stage layers with penumbra and fog.
+        "stage_bench" => {
+            use umbra_core::ids::SceneNodeId;
+            use umbra_core::scene::{
+                Anim, Camera, CameraShake, Diffuser, Flicker, Light, LightKind, SceneNode,
+                SceneNodeKind, StageScene, Transform3,
+            };
+            use umbra_core::timeline::CompositeMode;
+            p.settings.timeline_width = 1920;
+            p.settings.timeline_height = 1080;
+            let root = SceneNodeId::from_u128(200);
+            let cam = SceneNodeId::from_u128(201);
+            let diff = SceneNodeId::from_u128(202);
+            let l1 = SceneNodeId::from_u128(203);
+            let l2 = SceneNodeId::from_u128(204);
+            let lamp = SceneNodeId::from_u128(205);
+            let atm = SceneNodeId::from_u128(206);
+            p.stage_scenes.push(StageScene {
+                root,
+                name: "stage_bench".into(),
+                resolution: [1920, 1080],
+                active_camera: Some(cam),
+                post: Vec::new(),
+                nodes: vec![
+                    SceneNode {
+                        id: root,
+                        name: "root".into(),
+                        parent: None,
+                        transform: Transform3::default(),
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Group,
+                    },
+                    SceneNode {
+                        id: cam,
+                        name: "cam".into(),
+                        parent: None,
+                        transform: Transform3::default(),
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Camera(Box::new(Camera {
+                            focal_length_mm: Anim::fixed(35.0),
+                            sensor_width_mm: 24.89,
+                            f_stop: Anim::fixed(4.0),
+                            focus_distance_cm: Anim::fixed(200.0),
+                            dof_enabled: false,
+                            shake: CameraShake {
+                                enabled: false,
+                                amplitude_cm: 0.0,
+                                rotation_deg: 0.0,
+                                frequency_hz: 1.0,
+                                seed: 1,
+                            },
+                        })),
+                    },
+                    SceneNode {
+                        id: diff,
+                        name: "screen".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-180.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Diffuser(Box::new(Diffuser {
+                            size_cm: [200.0, 112.5],
+                            transmittance: Anim::fixed(0.55),
+                            scatter_sigma_cm: Anim::fixed(0.3),
+                            sss_tint: [1.0, 0.97, 0.92],
+                            weave_strength: Anim::fixed(0.04),
+                            weave_pitch_mm: 0.6,
+                            wrinkle_cm: Anim::fixed(0.0),
+                            seed: 1,
+                        })),
+                    },
+                    SceneNode {
+                        id: l1,
+                        name: "layer_bg".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-350.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Layer {
+                            media: None,
+                            size_cm: [320.0, 180.0],
+                            composite: CompositeMode::Normal,
+                            opacity: Anim::fixed(1.0),
+                            casts_shadow: false,
+                            receives_light: false,
+                            mattes: Vec::new(),
+                        },
+                    },
+                    SceneNode {
+                        id: l2,
+                        name: "puppet_fg".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-205.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Layer {
+                            media: None,
+                            size_cm: [90.0, 90.0],
+                            composite: CompositeMode::Normal,
+                            opacity: Anim::fixed(1.0),
+                            casts_shadow: true,
+                            receives_light: false,
+                            mattes: Vec::new(),
+                        },
+                    },
+                    SceneNode {
+                        id: lamp,
+                        name: "lamp".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-260.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Light(Box::new(Light {
+                            kind: LightKind::Point,
+                            radius_cm: Anim::fixed(1.5),
+                            area_size_cm: [Anim::fixed(3.0), Anim::fixed(3.0)],
+                            angular_diameter_deg: Anim::fixed(0.53),
+                            temperature_k: Anim::fixed(3200.0),
+                            gel_rgb: [1.0, 1.0, 1.0],
+                            intensity: Anim::fixed(1.2),
+                            spot_inner_deg: Anim::fixed(25.0),
+                            spot_outer_deg: Anim::fixed(40.0),
+                            flicker: Flicker::default(),
+                            casts_shadows: true,
+                        })),
+                    },
+                    SceneNode {
+                        id: atm,
+                        name: "fog".into(),
+                        parent: None,
+                        transform: Transform3::default(),
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Atmosphere {
+                            density: Anim::fixed(0.0005),
+                            height_falloff: 0.004,
+                            color: [0.55, 0.68, 0.9],
+                            anisotropy_g: 0.6,
+                            god_rays: false,
+                        },
+                    },
+                ],
+            });
+            tl.video_tracks[0].insert_clip(clip(
+                10,
+                "bg",
+                gradient([0.08, 0.12, 0.2, 1.0], [0.22, 0.16, 0.12, 1.0], 0.0),
+                FrameRange::new(0, 720),
+            ))?;
+            let mut v2_c = clip(
+                11,
+                "mid",
+                Generator::Solid { rgba: [0.18, 0.2, 0.24, 0.6] },
+                FrameRange::new(0, 720),
+            );
+            v2_c.opacity = 0.6;
+            tl.video_tracks.push(track(5, "V2", v2_c)?);
+            let mut sc = Clip::new("stage", ClipSource::Stage(root), FrameRange::new(0, 720));
+            sc.id = ClipId::from_u128(12);
+            tl.video_tracks.push(track(6, "V3", sc)?);
         }
         other => anyhow::bail!("unknown test scene '{other}' (known: {})", NAMES.join(", ")),
     }

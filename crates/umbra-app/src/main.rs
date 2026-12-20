@@ -148,6 +148,9 @@ struct Cli {
     /// Benchmark all five GPU video scopes at 1080p 60 Hz (`VG-CLR-008`, M4-10) for `--seconds`.
     #[arg(long)]
     scope_bench: bool,
+    /// Benchmark real-time 1080p 24p playback of a Stage timeline scene (M6 gate row 4).
+    #[arg(long, value_name = "SCENE")]
+    playback_bench: Option<PathBuf>,
     /// Duration in seconds for `--decode-bench`, `--av-sync-test`, and `--scope-bench`.
     #[arg(long, default_value_t = 5.0)]
     seconds: f64,
@@ -270,6 +273,41 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             eprintln!("scope-bench FAIL: p95_ms={:.3} exceeds 2.0 ms (VG-CLR-008)", report.p95_ms);
             Ok(ExitCode::FAILURE)
         };
+    }
+    if let Some(ref scene_path) = cli.playback_bench {
+        let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
+        let gpu_cfg = build_gpu_config(&cli)?;
+        let file = umbra_core::io::load(scene_path)?;
+        let base_dir = scene_path.parent().unwrap_or_else(|| Path::new("."));
+        let mut renderer = render_gpu::GpuRenderer::new(&gpu_cfg, shaders_dir)?;
+        let target_frames = (cli.seconds.max(1.0) * 24.0).round() as usize;
+        let budget_ms = 1000.0 / 24.0;
+        let mut times = Vec::with_capacity(target_frames);
+        let mut dropped = 0usize;
+        for f in 0..target_frames {
+            let t0 = std::time::Instant::now();
+            let _ = renderer.render_frame_rgba32f(&file, f as i64, Some(base_dir))?;
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            if ms > budget_ms {
+                dropped += 1;
+            }
+            times.push(ms);
+        }
+        times.sort_by(f64::total_cmp);
+        let n = times.len().max(1);
+        let p50 = times[n / 2];
+        let p95 = times[(n * 95) / 100];
+        let max_ms = times[n - 1];
+        println!(
+            "playback-bench: frames={} dropped={} budget_ms={:.3} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+            times.len(),
+            dropped,
+            budget_ms,
+            p50,
+            p95,
+            max_ms
+        );
+        return Ok(ExitCode::SUCCESS);
     }
     if cli.validate_shaders {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;

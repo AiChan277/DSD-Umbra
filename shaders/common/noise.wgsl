@@ -8,7 +8,7 @@ fn hash_u32(x: u32) -> u32 {
 }
 
 fn rand01(i: i32, seed: u32) -> f32 {
-    return f32(hash_u32(bitcast<u32>(i) ^ hash_u32(seed))) / 4294967295.0;
+    return f32(hash_u32(bitcast<u32>(i) ^ hash_u32(seed)) >> 8u) * (1.0 / 16777216.0);
 }
 
 fn value_noise(t: f32, seed: u32) -> f32 {
@@ -36,5 +36,5 @@ fn fbm(t: f32, octaves: u32, seed: u32) -> f32 {
 
 // 2D hash -> [0,1) for procedural textures (fabric weave, grain).
 fn hash2(p: vec2u, seed: u32) -> f32 {
-    return f32(hash_u32(p.x ^ hash_u32(p.y ^ hash_u32(seed)))) / 4294967295.0;
+    return f32(hash_u32(p.x ^ hash_u32(p.y ^ hash_u32(seed))) >> 8u) * (1.0 / 16777216.0);
 }

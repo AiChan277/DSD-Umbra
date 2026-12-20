@@ -38,7 +38,18 @@ fn despill(c: vec3f) -> vec3f {
     if (key.b > key.g && key.b > key.r) { ch = 2; }
     if (key.r > key.g && key.r > key.b) { ch = 0; }
     var o = c;
-    let others = vec2f(c[(ch + 1) % 3], c[(ch + 2) % 3]);
+    var dom = c.g;
+    var others = vec2f(c.b, c.r);
+    var lk = K.luma_k.y;
+    if (ch == 0) {
+        dom = c.r;
+        others = vec2f(c.g, c.b);
+        lk = K.luma_k.x;
+    } else if (ch == 2) {
+        dom = c.b;
+        others = vec2f(c.r, c.g);
+        lk = K.luma_k.z;
+    }
     var limit: f32;
     if (m == 0) { limit = (others.x + others.y) * 0.5; }
     else if (m == 1) { limit = (2.0 * others.x + others.y) / 3.0; }
@@ -51,9 +62,11 @@ fn despill(c: vec3f) -> vec3f {
         let dy = luma(c, K.luma_k.xyz) - luma(removed, K.luma_k.xyz);
         return removed + vec3f(dy * K.spill.y);
     }
-    let excess = max(c[ch] - limit, 0.0) * K.spill.x;
-    o[ch] = c[ch] - excess;
-    return o + vec3f(excess * K.spill.y * K.luma_k[ch]);
+    let excess = max(dom - limit, 0.0) * K.spill.x;
+    if (ch == 0) { o.r = c.r - excess; }
+    else if (ch == 1) { o.g = c.g - excess; }
+    else { o.b = c.b - excess; }
+    return o + vec3f(excess * K.spill.y * lk);
 }
 
 @compute @workgroup_size(8, 8, 1)
