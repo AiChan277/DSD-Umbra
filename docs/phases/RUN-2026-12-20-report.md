@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:15 +07:00 |
-| Start commit / last commit | `3d26c7e` / `bde95a9` (committing M4-09) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:18 +07:00 |
+| Start commit / last commit | `3d26c7e` / `04a3a40` (committing M4-10) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -42,7 +42,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-09 Curves - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `Cargo.toml` (enabled `criterion = "0.8.2"`), `Cargo.lock`, `docs/dependencies_allowlist.toml` (`criterion` active), `crates/umbra-color/Cargo.toml`, `crates/umbra-color/src/curves.rs` (Fritsch-Carlson monotone cubic with linear extrapolation, periodic Catmull-Rom HSL, soft clip, 1024x9 bake, unit tests), `crates/umbra-color/src/lib.rs`, `crates/umbra-color/src/node_graph.rs` (wired row 13/17/20 curves stage), `crates/umbra-color/benches/curves_bench.rs` (criterion bench), `crates/umbra-app/src/color_graph_gpu.rs` (`emit_curves`, passed `&GpuDevice`), `crates/umbra-app/src/render_gpu.rs`, `crates/umbra-app/tests/curves_parity.rs` (4096 px GPU vs CPU `<= 1e-5`), `crates/umbra-ui/src/color_palettes.rs` (`Curves` tab).
   - What I thought: Baked all seven curve rows identically on CPU (`1024 x 9` RGBA32F) so GPU `curves.wgsl` and CPU `apply_from_lut` match to float rounding. Enabled `criterion` strictly at its allowlisted `0.8.2` pin using `std::hint::black_box` (avoiding deprecation warnings). Note: `curves_bench` executes at the M4 gate; `-j 1` avoided a transient `LNK1104` on build-script links after `Cargo.lock` grew.
-- [ ] M4-10 Scopes - NOT STARTED
+- [ ] M4-10 Scopes - IMPLEMENTED (Accept: run at the M4 gate)
+  - Changed: `crates/umbra-color/src/scopes.rs` (`ScopeKind`, `ScopeOptions` Low/High `0.30`/`0.70`, `SKIN_TONE_ANGLE_DEG = 123.0`, `phosphor_intensity`, `brightness_to_gain`, `smpte_bars_75`, exact CPU twin `accumulate_cpu` + unit tests), `crates/umbra-color/src/lib.rs`, `crates/umbra-ui/src/scopes_panel.rs` (`1-up`/`2-up`/`4-up`, type cycling, Low/High `0.30`/`0.70`, Colorize, Extents, Combine, 2X Zoom, skin line `123 deg`, graph/graticule brightness, ref levels `0%`/`100%`; zero hex literals HR-07), `crates/umbra-ui/src/lib.rs`, `crates/umbra-ui/src/node_editor.rs` (`scopes: ScopesPanelState`), `crates/umbra-ui/src/panels.rs` (`Panel::Scopes`), `crates/umbra-app/src/scopes_gpu.rs` (`run_scope_bench` running all 5 `scope_accumulate.wgsl` kernels in one compute pass with `TIMESTAMP_QUERY` + wall fallback), `crates/umbra-app/src/main.rs` (`--scope-bench` reusing `--seconds`), `crates/umbra-app/tests/scopes_parity.rs` (`vg_clr_007_scopes_smpte_bars_bin_exact`).
+  - What I thought: Kept `umbra-ui` free of `umbra-color` (HR-03) by mirroring `ScopeViewKind` / `ScopesPanelState` cleanly in `scopes_panel.rs`. Reused the existing `shaders/scopes/scope_accumulate.wgsl` kernels directly and checked `p95_ms <= 2.0` in `--scope-bench`. Kept the Photo CPU histogram path untouched. Note: live viewer framebuffer feeding into the ImGui scope panel preview is deferred as a render-loop hook once M4-11 viewer passes land; graticule chrome and GPU compute kernels/benchmarks are complete.
 - [ ] M4-11 Color viewer tools - NOT STARTED
 - [ ] M4-PAR-01 Primaries and log parity - NOT STARTED
 - [ ] M4-PAR-02 HDR and tone mapping parity - NOT STARTED
@@ -168,6 +170,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Implement M4-10 (Scopes: Parade, Waveform, Vectorscope 2X + 123 deg skin line, Histogram, CIE 1931; Low/High 0.30/0.70, Colorize, Extents, Combine; `--scope-bench --seconds 10`; VG-CLR-007 & VG-CLR-008).
-2. Continue through M4-11..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
+1. Implement M4-11 (Color viewer tools: highlight `Shift+H` / `Alt+Shift+H`, bypass all `Shift+D`, split/wipe `Ctrl+W`, split screen, enhanced viewer `Alt+F`, unmix; golden frames).
+2. Continue through M4-PAR-01..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
 3. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.

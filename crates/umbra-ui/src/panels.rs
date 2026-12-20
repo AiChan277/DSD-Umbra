@@ -299,6 +299,8 @@ pub(crate) fn render_panel_body(
         && let Some(p) = project
     {
         crate::node_editor::draw_clip_strip(ui, theme, metrics, &mut content.color, p);
+    } else if panel == Panel::Scopes {
+        crate::scopes_panel::draw_scopes_panel(ui, theme, metrics, &mut content.color.scopes);
     } else if panel == Panel::ColorPalettes
         && let Some(p) = project
     {

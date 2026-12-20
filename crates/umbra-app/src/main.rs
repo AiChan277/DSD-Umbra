@@ -22,6 +22,7 @@ mod mem_report;
 mod render_gpu;
 mod render_ref;
 mod scenes;
+mod scopes_gpu;
 mod text;
 mod transitions;
 
@@ -144,7 +145,10 @@ struct Cli {
     /// Measure A/V sync on the audio output (VG-EDT-003, M3-10) for `--seconds`.
     #[arg(long)]
     av_sync_test: bool,
-    /// Duration in seconds for `--decode-bench` and `--av-sync-test` (default 5.0 s).
+    /// Benchmark all five GPU video scopes at 1080p 60 Hz (`VG-CLR-008`, M4-10) for `--seconds`.
+    #[arg(long)]
+    scope_bench: bool,
+    /// Duration in seconds for `--decode-bench`, `--av-sync-test`, and `--scope-bench`.
     #[arg(long, default_value_t = 5.0)]
     seconds: f64,
 
@@ -244,6 +248,28 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
     if cli.av_sync_test {
         return audio_out::av_sync_test(cli.seconds.max(1.0) as u32);
+    }
+    if cli.scope_bench {
+        let shaders_dir = resolve_shaders_dir(&cli.shaders)?;
+        let gpu_cfg = build_gpu_config(&cli)?;
+        let report =
+            scopes_gpu::run_scope_bench(cli.seconds.max(1.0) as u64, &gpu_cfg, &shaders_dir)?;
+        println!(
+            "scope-bench: adapter=\"{}\" backend={} frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3} timestamp_query={}",
+            report.adapter,
+            report.backend,
+            report.frames,
+            report.p50_ms,
+            report.p95_ms,
+            report.max_ms,
+            report.used_timestamp_query
+        );
+        return if report.p95_ms <= 2.0 {
+            Ok(ExitCode::SUCCESS)
+        } else {
+            eprintln!("scope-bench FAIL: p95_ms={:.3} exceeds 2.0 ms (VG-CLR-008)", report.p95_ms);
+            Ok(ExitCode::FAILURE)
+        };
     }
     if cli.validate_shaders {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;

@@ -78,6 +78,7 @@ pub struct ColorEditorState {
     pub connecting_from: Option<(ColorNodeId, Port)>,
     pub label_edit: Option<(ColorNodeId, String)>,
     pub palette_tab: crate::color_palettes::PaletteTab,
+    pub scopes: crate::scopes_panel::ScopesPanelState,
     pub bypass_all: bool,
     pub pending: Vec<NodeEditorAction>,
 }
@@ -94,6 +95,7 @@ impl Default for ColorEditorState {
             connecting_from: None,
             label_edit: None,
             palette_tab: crate::color_palettes::PaletteTab::default(),
+            scopes: crate::scopes_panel::ScopesPanelState::default(),
             bypass_all: false,
             pending: Vec::new(),
         }
