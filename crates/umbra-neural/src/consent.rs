@@ -10,10 +10,18 @@ pub struct ModelEntry {
     pub id: String,
     pub task: String,
     pub purpose: String,
+    #[serde(default)]
+    pub model_card_url: String,
     pub url: String,
     pub sha256: String,
     pub code_license: String,
     pub weight_license: String,
+    #[serde(default)]
+    pub training_data: String,
+    #[serde(default)]
+    pub requires_hf_account: bool,
+    #[serde(default)]
+    pub requires_voice_consent: bool,
     pub tile_overlap_px: u32,
     pub min_vram_mb: u32,
 }
@@ -23,10 +31,15 @@ pub struct ModelsManifest {
     pub models: Vec<ModelEntry>,
 }
 
-/// Verify that `code_license` and `weight_license` are permissive commercial-redistribution licences (`ADR-0008`).
+/// Verify that `code_license` and `weight_license` are open permissive commercial-redistribution
+/// licences (`ADR-0008`: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `CC0-1.0`, and
+/// `CC-BY-4.0` when attributed).
 #[must_use]
 pub fn is_commercial_license_allowed(lic: &str) -> bool {
-    matches!(lic.trim(), "MIT" | "Apache-2.0" | "BSD-2-Clause" | "BSD-3-Clause" | "CC0-1.0")
+    matches!(
+        lic.trim(),
+        "MIT" | "Apache-2.0" | "BSD-2-Clause" | "BSD-3-Clause" | "CC0-1.0" | "CC-BY-4.0"
+    )
 }
 
 /// Compute lowercase hex SHA-256 of downloaded model bytes.
@@ -105,13 +118,19 @@ mod tests {
             id: "test-seg".into(),
             task: "M9-03".into(),
             purpose: "seg".into(),
+            model_card_url: "https://example.invalid/card".into(),
             url: "https://example.invalid/m.onnx".into(),
             sha256: sha256_hex(good_bytes),
             code_license: "Apache-2.0".into(),
             weight_license: "Apache-2.0".into(),
+            training_data: "SA-V".into(),
+            requires_hf_account: false,
+            requires_voice_consent: false,
             tile_overlap_px: 32,
             min_vram_mb: 512,
         };
+        assert!(is_commercial_license_allowed("CC-BY-4.0"));
+        assert!(!is_commercial_license_allowed("GPL-3.0"));
         assert!(matches!(
             verify_model_download(&entry, false, good_bytes),
             Err(NeuralError::ConsentRequired(_))
@@ -151,7 +170,40 @@ mod tests {
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let manifest: ModelsManifest = toml::from_str(&text).map_err(|e| e.to_string())?;
         assert!(!manifest.models.is_empty());
+        let forbidden = [
+            "insightface",
+            "ultralytics",
+            "yolo",
+            "propainter",
+            "ast-audio-tag",
+            "sepformer",
+            "depth-anything-v2-base",
+            "depth-anything-v2-large",
+            "face-parsing",
+        ];
         for m in &manifest.models {
+            let id_low = m.id.to_ascii_lowercase();
+            let url_low = m.url.to_ascii_lowercase();
+            for bad in forbidden {
+                assert!(
+                    !id_low.contains(bad) && !url_low.contains(bad),
+                    "forbidden model token '{bad}' found in {}",
+                    m.id
+                );
+            }
+            assert!(!m.model_card_url.is_empty(), "model {} missing model_card_url", m.id);
+            assert!(!m.training_data.is_empty(), "model {} missing training_data", m.id);
+            assert!(m.url.starts_with("https://"), "model {} URL must be https", m.id);
+            if id_low.starts_with("sam2-") || id_low == "realesrgan-x2plus" {
+                assert!(url_low.ends_with(".onnx"), "model {} must point to ONNX weights", m.id);
+            }
+            if !m.requires_hf_account {
+                assert!(
+                    m.sha256.len() == 64 && m.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "model {} must have a pinned 64-hex SHA-256",
+                    m.id
+                );
+            }
             assert!(
                 is_commercial_license_allowed(&m.code_license),
                 "model {} code licence rejected: {}",
@@ -165,6 +217,43 @@ mod tests {
                 m.weight_license
             );
         }
+        for req_id in [
+            "whisper-base-en-encoder",
+            "sam2-tiny-encoder",
+            "sam2-tiny-decoder",
+            "rife-v4.25-lite",
+            "realesrgan-x2plus",
+            "depth-anything-v2-small",
+            "lama",
+            "panns-cnn14",
+            "yunet",
+            "sface",
+            "mediapipe-face-landmarker",
+            "transnetv2",
+            "rtdetr-r18vd",
+            "silero-vad",
+            "pyannote-seg-3",
+            "demucs-htdemucs",
+            "deepfilternet3",
+            "openvoice-v2",
+        ] {
+            assert!(
+                manifest.models.iter().any(|m| m.id == req_id),
+                "manifest missing required model {req_id}"
+            );
+        }
+        let openvoice = manifest
+            .models
+            .iter()
+            .find(|m| m.id == "openvoice-v2")
+            .ok_or_else(|| "missing openvoice-v2".to_owned())?;
+        assert!(openvoice.requires_voice_consent, "openvoice-v2 must require consent record");
+        let pyannote = manifest
+            .models
+            .iter()
+            .find(|m| m.id == "pyannote-seg-3")
+            .ok_or_else(|| "missing pyannote-seg-3".to_owned())?;
+        assert!(pyannote.requires_hf_account, "pyannote-seg-3 must be flagged requires_hf_account");
         Ok(())
     }
 }

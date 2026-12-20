@@ -220,22 +220,40 @@ Module map (FilmCraft path, size in lines of Rust, Umbra target, use):
 
 ### 3.4 Neural Engine model candidates (ADR-0008)
 
-Licences of code **and** weights must both permit commercial redistribution; re-verify at the start of
-M9-00 and record the model card URL and weight file SHA-256 in `assets/models/models.toml`.
+Open-source models only. Code **and** weight licences must permit commercial redistribution (`MIT`,
+`Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `CC0-1.0`, or attributed `CC-BY-4.0`); model-card URL,
+download URL, pinned SHA-256, and training-data licence provenance are recorded below and mirrored in
+`assets/models/models.toml`.
 
-| Model | Use | Code / weights licence (as published, to re-verify) |
-|---|---|---|
-| Whisper (OpenAI) | transcription, subtitles (M9-01) | MIT / MIT |
-| Segment Anything 2 (Meta) | Magic Mask (M9-03) | Apache-2.0 / Apache-2.0 |
-| Depth Anything V2 Small | Depth Map, Relight (M9-05) | Apache-2.0 / Apache-2.0 (Base and Large weights are CC BY-NC: forbidden) |
-| RIFE | Speed Warp (M9-04) | MIT / MIT |
-| Real-ESRGAN | Super Scale (M9-04) | BSD-3-Clause / BSD-3-Clause |
-| LaMa | Object Removal (M9-06) | Apache-2.0 / Apache-2.0 |
-| Demucs (htdemucs) | Voice Isolation (M9-14) | MIT / MIT |
-| Silero VAD | IntelliCut, Dialogue Leveler (M9-13, M9-14) | MIT / MIT |
-| YuNet (OpenCV Zoo) | face detection (M9-08) | MIT / MIT |
-| TransNetV2 | shot boundaries (M9-09) | MIT / MIT |
-| PANNs | audio classification (M9-07) | MIT / MIT |
+| ID | Task | Model card URL | Artifact URL | SHA-256 | Code / Weight licence | Training data provenance / notes |
+|---|---|---|---|---|---|---|
+| `whisper-base-en-encoder` | M9-01 | https://huggingface.co/openai/whisper-base.en | https://huggingface.co/onnx-community/whisper-base.en/resolve/main/onnx/encoder_model.onnx | `1cc86302d480b061452d348638064383ab41b6f3333ddd0e423532d14edaf535` | `MIT` / `Apache-2.0` | 680k hrs weakly supervised web audio |
+| `whisper-base-en-decoder` | M9-01 | https://huggingface.co/openai/whisper-base.en | https://huggingface.co/onnx-community/whisper-base.en/resolve/main/onnx/decoder_model_merged.onnx | `e98d168e2d82e7fb4fabcceabc4ec8ef986c864ddd5fc66ff3ef1410cd2c5cff` | `MIT` / `Apache-2.0` | 680k hrs weakly supervised web audio |
+| `sam2-tiny-encoder` | M9-03 | https://huggingface.co/vietanhdev/segment-anything-2-onnx-models | https://huggingface.co/vietanhdev/segment-anything-2-onnx-models/resolve/main/sam2_hiera_tiny.encoder.onnx | `4cc015ee18520e93f8c7ddfeaca7436039daaaaf19721b4b96a8810a805e82f7` | `Apache-2.0` / `Apache-2.0` | SA-1B / SA-V (`facebook/sam2-hiera-tiny`) |
+| `sam2-tiny-decoder` | M9-03 | https://huggingface.co/vietanhdev/segment-anything-2-onnx-models | https://huggingface.co/vietanhdev/segment-anything-2-onnx-models/resolve/main/sam2_hiera_tiny.decoder.onnx | `f5a4bd656c143899fb7f52d64ed81e6f6aeb37d477a0b6da50146ac7cf2187bf` | `Apache-2.0` / `Apache-2.0` | SA-1B / SA-V (`facebook/sam2-hiera-tiny`) |
+| `rife-v4.25-lite` | M9-04 | https://huggingface.co/t9749/rife-4.25-lite-onnx | https://huggingface.co/t9749/rife-4.25-lite-onnx/resolve/main/rife_v425lite.onnx | `702802d0862ab78f2d72133c6bc3768e7e89b81756f7cd51d1055a2fe3d06577` | `MIT` / `MIT` | **Flagged**: Vimeo90K (non-commercial dataset terms); `Practical-RIFE` MIT weights |
+| `realesrgan-x2plus` | M9-04 | https://huggingface.co/swyrocks/unfade-realesrgan-x2plus-onnx | https://huggingface.co/swyrocks/unfade-realesrgan-x2plus-onnx/resolve/main/realesrgan-x2plus.onnx | `4f17d96ebe9ece84257464c574d93a3cc3e7604da2097815e02952a1c84c1cb9` | `BSD-3-Clause` / `BSD-3-Clause` | **Flagged**: DF2K (DIV2K + Flickr2K) + OST (academic/non-commercial datasets); BSD-3-Clause weights |
+| `depth-anything-v2-small` | M9-05 | https://huggingface.co/onnx-community/depth-anything-v2-small | https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx | `afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c` | `Apache-2.0` / `Apache-2.0` | 595K synthetic labeled + 62M unlabeled images |
+| `lama` | M9-06 | https://huggingface.co/Carve/LaMa-ONNX | https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx | `1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6` | `Apache-2.0` / `Apache-2.0` | **Flagged**: Places2/Places365 (non-commercial research dataset terms); Apache-2.0 weights |
+| `panns-cnn14` | M9-07 | https://huggingface.co/Rukosenpa/soundwalker-panns-cnn14-onnx | https://huggingface.co/Rukosenpa/soundwalker-panns-cnn14-onnx/resolve/main/cnn14-wave-fp32.onnx | `b9dc11d2921ef2a58a2f3d2d18792e6dbfcdb316731001250f5f2943f573b4e0` | `MIT` / `CC-BY-4.0` | AudioSet (`CC-BY-4.0` metadata/Zenodo 3987831 weights, attribution required; 2048-d embedding export, classifier head at M9-07) |
+| `yunet` | M9-08 | https://huggingface.co/opencv/face_detection_yunet | https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` | `MIT` / `MIT` | **Flagged**: WIDER FACE (non-commercial research dataset terms); OpenCV Zoo MIT |
+| `sface` | M9-08 | https://huggingface.co/opencv/face_recognition_sface | https://huggingface.co/opencv/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` | `Apache-2.0` / `Apache-2.0` | **Flagged**: OpenCV Zoo card omits dataset; upstream `zhongyy/SFace` paper cites CASIA-WebFace/MS1MV2/VGGFace2 |
+| `mediapipe-face-landmarker` | M9-08 | https://huggingface.co/t9749/mediapipe-face-landmarker-onnx | https://huggingface.co/t9749/mediapipe-face-landmarker-onnx/resolve/main/face_landmarks_detector.onnx | `3cdfb2d9d9b3cfea1420e399e4a580b020083f91440ca68d3682bd0f2626a2e3` | `Apache-2.0` / `Apache-2.0` | Skin mask derived geometrically from 478 landmarks (no face-parsing model). Official `.task` bundle SHA `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff` |
+| `transnetv2` | M9-09 | https://huggingface.co/elya5/transnetv2 | https://huggingface.co/elya5/transnetv2/resolve/main/transnetv2.onnx | `c4d54a682bace32f25136ef83ca2c9d403e8f8193775efeb995172a0d95a8e0c` | `MIT` / `MIT` | Synthetic transitions over ClipShots / TRECVID IACC.3 (research corpora noted) |
+| `rtdetr-r18vd` | M9-10 | https://huggingface.co/PekingU/rtdetr_r18vd | https://huggingface.co/onnx-community/rtdetr_r18vd/resolve/main/onnx/model.onnx | `11843b02455cc24009aed24d4c40db721b1093be5ccd6bbe7b9c441abb1d0558` | `Apache-2.0` / `Apache-2.0` | COCO 2017 (`CC-BY-4.0` annotations, Flickr provenance) |
+| `silero-vad` | M9-13 | https://github.com/snakers4/silero-vad | https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx | `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31` | `MIT` / `MIT` | Silero public + internally compiled clean audio corpora |
+| `pyannote-seg-3` | M9-13 | https://huggingface.co/pyannote/segmentation-3.0 | https://huggingface.co/pyannote/segmentation-3.0/resolve/main/pytorch_model.bin | `VERIFY_AFTER_HF_GATED_DOWNLOAD_AND_ONNX_EXPORT` | `MIT` / `MIT` | **HF account gated** (`gated=auto`, 5,905,440 B): Licensor must accept card terms on Hugging Face, download, and export to ONNX; trains on AMI/DIHARD/VoxConverse/Ego4D |
+| `demucs-htdemucs` | M9-14 | https://huggingface.co/jackjiangxinfa/demucs-onnx | https://huggingface.co/jackjiangxinfa/demucs-onnx/resolve/main/model.onnx | `0cf9f378b3a736efacafe09b8c07aafbb3109568c274ffb7b963b540aa1978d2` | `MIT` / `Apache-2.0` | **Flagged**: MUSDB18-HQ (non-commercial research dataset) + internal stems |
+| `deepfilternet3` | M9-14 | https://huggingface.co/soniqo/DeepFilterNet3-ONNX | https://huggingface.co/soniqo/DeepFilterNet3-ONNX/resolve/main/deepfilter.onnx | `e1157049059434ae0d5857e32c812abea227b975e946b2eb64d001abbce156d3` | `MIT` / `MIT` | DNS-4 Challenge (`CC-BY-4.0`; paired alongside Demucs for M9-14) |
+| `openvoice-v2` | M9-15 | https://huggingface.co/myshell-ai/OpenVoiceV2 | https://huggingface.co/myshell-ai/OpenVoiceV2/resolve/main/converter/checkpoint.pth | `9652c27e92b6b2a91632590ac9962ef7ae2b712e5c5b7f4c34ec55ee2b37ab9e` | `MIT` / `MIT` | **Consent-gated (`VoiceModelConsent` required)**; MyShell internal corpus; ONNX conversion at M9-15 |
+
+**Explicitly forbidden models (`R-18`, `ADR-0008`, Licensor policy)**:
+- **InsightFace** (non-commercial pre-trained weights / restrictive license terms)
+- **Ultralytics YOLO** (AGPL-3.0)
+- **ProPainter** (non-commercial license)
+- **Depth Anything V2 Base / Large** (CC BY-NC)
+- Separate face-parsing models for `M9-08` (skin mask derived geometrically from MediaPipe Face Landmarker points)
+- `AST` and `SepFormer-WHAMR` (replaced by `PANNs CNN14` and `Demucs htdemucs` + `DeepFilterNet3`)
 
 ### 3.5 Hardware video and runtime sources (fetch at task time)
 

@@ -27,9 +27,13 @@ share Umbra's wgpu device and textures without copies.
 2. Models are not committed. `assets/models/models.toml` lists, per model, the download URL, SHA-256,
    size, licence of code and of weights, input sizes and the tile overlap. Models are downloaded on
    first use (with the user's consent in the UI) into the user data folder and verified.
-3. A model is admitted only when its code **and** weights licences permit commercial redistribution
-   (MIT, Apache-2.0, BSD); non-commercial or research-only weights are rejected even if the code is
-   permissive. The check is recorded in `docs/REFERENCES.md` section 3.4.
+3. A model is admitted only when it is open-source and its code **and** weights licences permit
+   commercial redistribution (`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `CC0-1.0`, and
+   `CC-BY-4.0` when attributed per `THIRD_PARTY_NOTICES.md`); non-commercial or research-only weights
+   are rejected even if the code is permissive. Forbidden: InsightFace, Ultralytics YOLO, ProPainter,
+   Depth Anything Base/Large, separate face-parsing models, AST, SepFormer-WHAMR. Training-data
+   licence provenance and full SHA-256 / model-card URLs are recorded in `docs/REFERENCES.md` §3.4
+   and `assets/models/models.toml`.
 4. Inference respects ME-9: tiles with overlap and feathered blending, lazy load, unload after the
    job, results cached per clip and parameters in the project's cache folder.
 5. Voice conversion ships only with voice models created with the documented consent of the voice

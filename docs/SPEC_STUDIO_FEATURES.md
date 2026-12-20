@@ -75,7 +75,7 @@ when **both its code and its weights** carry a licence that permits commercial r
 | DCTL (DaVinci Color Transform Language) | RM18 p.3395 | DCTL source translated to WGSL (subset parser: `transform` and `transition` kernels, built-in functions mapped), plus native WGSL user FX | M8-14 |
 | Alpha Matte Shrink and Grow | RM18 p.3412 | Morphological operations on keys | M8-13 |
 | Aperture Diffraction, Halation, Lens Flare, Lens Reflections | RM18 p.3420 to p.3429 | GPU light effects (FFT-based diffraction from aperture shape, halation as red-shifted bloom) | M8-15 |
-| Beauty, Face Refinement | RM18 p.3434, p.3444 | NE: face landmarks + skin segmentation, frequency-separation retouch | M9-08 |
+| Beauty, Face Refinement | RM18 p.3434, p.3444 | NE: face landmarks (skin mask derived geometrically from landmarks, no face-parsing model), frequency-separation retouch | M9-08 |
 | Depth Map (v1, v2), Relight | RM18 p.3440, p.3449, NF20 p.81 | NE: monocular depth; Relight uses depth-derived normals with virtual lights | M9-05 |
 | Automatic Dirt Removal, Dust Buster, Dead Pixel Fixer, Chromatic Aberration Removal, Deband, Deflicker, Frame Replacer, Patch Replacer | RM18 p.3458 to p.3477 | Classical restoration filters (temporal median with flow, CA radial alignment, debanding with dithered smoothing) | M8-16 |
 | Noise Reduction (Resolve FX) | RM18 p.3469 | Same engine as M8-11 | M8-11 |

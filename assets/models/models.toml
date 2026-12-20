@@ -1,70 +1,255 @@
 # DSD Umbra Neural Engine model manifest (ADR-0008, M9-00).
 # No model weights are committed to the repository. Models are downloaded on demand
 # only after explicit user consent and verified against pinned SHA-256 checksums.
-# Every admitted model MUST permit commercial redistribution for BOTH code and weights.
+# Every admitted model MUST be open-source and permit commercial redistribution for
+# BOTH code and weights. Forbidden: InsightFace, Ultralytics YOLO, ProPainter,
+# Depth Anything Base/Large, separate face-parsing models, AST, SepFormer-WHAMR.
 
 [[models]]
-id = "whisper-base-en"
+id = "whisper-base-en-encoder"
 task = "M9-01"
-purpose = "Speech recognition with word timestamps"
+purpose = "Speech recognition with word timestamps (audio encoder)"
+model_card_url = "https://huggingface.co/openai/whisper-base.en"
 url = "https://huggingface.co/onnx-community/whisper-base.en/resolve/main/onnx/encoder_model.onnx"
-sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+sha256 = "1cc86302d480b061452d348638064383ab41b6f3333ddd0e423532d14edaf535"
 code_license = "MIT"
-weight_license = "MIT"
+weight_license = "Apache-2.0"
+training_data = "680k hours weakly supervised web audio (OpenAI Whisper card; no extra redistribution restriction asserted on weights)"
 tile_overlap_px = 0
 min_vram_mb = 512
 
 [[models]]
-id = "sam2-tiny"
+id = "whisper-base-en-decoder"
+task = "M9-01"
+purpose = "Speech recognition with word timestamps (merged token decoder)"
+model_card_url = "https://huggingface.co/openai/whisper-base.en"
+url = "https://huggingface.co/onnx-community/whisper-base.en/resolve/main/onnx/decoder_model_merged.onnx"
+sha256 = "e98d168e2d82e7fb4fabcceabc4ec8ef986c864ddd5fc66ff3ef1410cd2c5cff"
+code_license = "MIT"
+weight_license = "Apache-2.0"
+training_data = "680k hours weakly supervised web audio (OpenAI Whisper card)"
+tile_overlap_px = 0
+min_vram_mb = 512
+
+[[models]]
+id = "sam2-tiny-encoder"
 task = "M9-03"
-purpose = "Promptable video segmentation (Magic Mask)"
-url = "https://huggingface.co/facebook/sam2-hiera-tiny/resolve/main/sam2_hiera_tiny.pt"
-sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+purpose = "Promptable video segmentation (Magic Mask image encoder ONNX)"
+model_card_url = "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models"
+url = "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models/resolve/main/sam2_hiera_tiny.encoder.onnx"
+sha256 = "4cc015ee18520e93f8c7ddfeaca7436039daaaaf19721b4b96a8810a805e82f7"
 code_license = "Apache-2.0"
 weight_license = "Apache-2.0"
+training_data = "SA-1B / SA-V (Meta Segment Anything 2; upstream checkpoint facebook/sam2-hiera-tiny Apache-2.0)"
 tile_overlap_px = 64
 min_vram_mb = 1024
 
 [[models]]
-id = "depth-anything-v2-small"
-task = "M9-05"
-purpose = "Monocular depth estimation (Small only; Base/Large forbidden as NC)"
-url = "https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf/resolve/main/model.safetensors"
-sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+id = "sam2-tiny-decoder"
+task = "M9-03"
+purpose = "Promptable video segmentation (Magic Mask prompt/mask decoder ONNX)"
+model_card_url = "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models"
+url = "https://huggingface.co/vietanhdev/segment-anything-2-onnx-models/resolve/main/sam2_hiera_tiny.decoder.onnx"
+sha256 = "f5a4bd656c143899fb7f52d64ed81e6f6aeb37d477a0b6da50146ac7cf2187bf"
 code_license = "Apache-2.0"
 weight_license = "Apache-2.0"
+training_data = "SA-1B / SA-V (Meta Segment Anything 2; upstream facebook/sam2-hiera-tiny Apache-2.0)"
+tile_overlap_px = 64
+min_vram_mb = 1024
+
+[[models]]
+id = "rife-v4.25-lite"
+task = "M9-04"
+purpose = "Speed Warp neural optical-flow frame interpolation"
+model_card_url = "https://huggingface.co/t9749/rife-4.25-lite-onnx"
+url = "https://huggingface.co/t9749/rife-4.25-lite-onnx/resolve/main/rife_v425lite.onnx"
+sha256 = "702802d0862ab78f2d72133c6bc3768e7e89b81756f7cd51d1055a2fe3d06577"
+code_license = "MIT"
+weight_license = "MIT"
+training_data = "Vimeo90K (non-commercial dataset terms noted in Practical-RIFE; MIT-licensed released weights)"
 tile_overlap_px = 64
 min_vram_mb = 768
 
 [[models]]
 id = "realesrgan-x2plus"
 task = "M9-04"
-purpose = "Super Scale 2x/3x/4x tiled super-resolution"
-url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth"
-sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+purpose = "Super Scale tiled neural super-resolution ONNX"
+model_card_url = "https://huggingface.co/swyrocks/unfade-realesrgan-x2plus-onnx"
+url = "https://huggingface.co/swyrocks/unfade-realesrgan-x2plus-onnx/resolve/main/realesrgan-x2plus.onnx"
+sha256 = "4f17d96ebe9ece84257464c574d93a3cc3e7604da2097815e02952a1c84c1cb9"
 code_license = "BSD-3-Clause"
 weight_license = "BSD-3-Clause"
+training_data = "DF2K (DIV2K + Flickr2K) + OST (non-commercial academic datasets noted; BSD-3-Clause weights)"
 tile_overlap_px = 32
 min_vram_mb = 1024
 
 [[models]]
-id = "ast-audio-tag"
+id = "depth-anything-v2-small"
+task = "M9-05"
+purpose = "Monocular depth estimation (Small only; Base/Large forbidden as CC-BY-NC)"
+model_card_url = "https://huggingface.co/onnx-community/depth-anything-v2-small"
+url = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx"
+sha256 = "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+code_license = "Apache-2.0"
+weight_license = "Apache-2.0"
+training_data = "595K synthetic labeled + 62M unlabeled images (depth-anything/Depth-Anything-V2-Small Apache-2.0)"
+tile_overlap_px = 64
+min_vram_mb = 768
+
+[[models]]
+id = "lama"
+task = "M9-06"
+purpose = "Object Removal still/clean-plate inpainting (open-source replacement; ProPainter forbidden)"
+model_card_url = "https://huggingface.co/Carve/LaMa-ONNX"
+url = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
+sha256 = "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"
+code_license = "Apache-2.0"
+weight_license = "Apache-2.0"
+training_data = "Places2 / Places365 (non-commercial research dataset terms noted; Apache-2.0 code/weights)"
+tile_overlap_px = 32
+min_vram_mb = 1024
+
+[[models]]
+id = "panns-cnn14"
 task = "M9-07"
-purpose = "Audio classification (dialogue, music, effects, ambience)"
-url = "https://huggingface.co/MIT/ast-finetuned-audioset-10-10-0.4593/resolve/main/model.safetensors"
-sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
-code_license = "BSD-3-Clause"
-weight_license = "BSD-3-Clause"
+purpose = "Audio classification and 2048-d AudioSet embeddings (replaces AST)"
+model_card_url = "https://huggingface.co/Rukosenpa/soundwalker-panns-cnn14-onnx"
+url = "https://huggingface.co/Rukosenpa/soundwalker-panns-cnn14-onnx/resolve/main/cnn14-wave-fp32.onnx"
+sha256 = "b9dc11d2921ef2a58a2f3d2d18792e6dbfcdb316731001250f5f2943f573b4e0"
+code_license = "MIT"
+weight_license = "CC-BY-4.0"
+training_data = "AudioSet (Google, CC-BY-4.0 metadata over YouTube audio; upstream Zenodo 3987831 CC-BY-4.0 weights)"
 tile_overlap_px = 0
 min_vram_mb = 512
 
 [[models]]
-id = "voice-iso-sep"
-task = "M9-14"
-purpose = "Voice Isolation speech/music source separation"
-url = "https://huggingface.co/speechbrain/sepformer-whamr/resolve/main/hyperparams.yaml"
-sha256 = "VERIFY_AT_CONSENT_DOWNLOAD"
+id = "yunet"
+task = "M9-08"
+purpose = "Face detection for people clustering and face ROI localization (NO InsightFace)"
+model_card_url = "https://huggingface.co/opencv/face_detection_yunet"
+url = "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx"
+sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+code_license = "MIT"
+weight_license = "MIT"
+training_data = "WIDER FACE (non-commercial research dataset terms noted; OpenCV Zoo MIT weights)"
+tile_overlap_px = 0
+min_vram_mb = 128
+
+[[models]]
+id = "sface"
+task = "M9-08"
+purpose = "Face embedding for people clustering (NO InsightFace)"
+model_card_url = "https://huggingface.co/opencv/face_recognition_sface"
+url = "https://huggingface.co/opencv/face_recognition_sface/resolve/main/face_recognition_sface_2021dec.onnx"
+sha256 = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
 code_license = "Apache-2.0"
 weight_license = "Apache-2.0"
+training_data = "Upstream zhongyy/SFace paper uses CASIA-WebFace/MS1MV2/VGGFace2 (research corpora); OpenCV Zoo card omits dataset"
+tile_overlap_px = 0
+min_vram_mb = 256
+
+[[models]]
+id = "mediapipe-face-landmarker"
+task = "M9-08"
+purpose = "478 3D face landmarks; skin mask derived geometrically from landmarks (no face-parsing model)"
+model_card_url = "https://huggingface.co/t9749/mediapipe-face-landmarker-onnx"
+url = "https://huggingface.co/t9749/mediapipe-face-landmarker-onnx/resolve/main/face_landmarks_detector.onnx"
+sha256 = "3cdfb2d9d9b3cfea1420e399e4a580b020083f91440ca68d3682bd0f2626a2e3"
+code_license = "Apache-2.0"
+weight_license = "Apache-2.0"
+training_data = "Google MediaPipe internal/synthetic captures (Apache-2.0); official bundle SHA 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+tile_overlap_px = 0
+min_vram_mb = 128
+
+[[models]]
+id = "transnetv2"
+task = "M9-09"
+purpose = "Shot boundary / scene cut detection"
+model_card_url = "https://huggingface.co/elya5/transnetv2"
+url = "https://huggingface.co/elya5/transnetv2/resolve/main/transnetv2.onnx"
+sha256 = "c4d54a682bace32f25136ef83ca2c9d403e8f8193775efeb995172a0d95a8e0c"
+code_license = "MIT"
+weight_license = "MIT"
+training_data = "Synthetic shot transitions over ClipShots / TRECVID IACC.3 (research corpora noted; MIT weights)"
+tile_overlap_px = 0
+min_vram_mb = 256
+
+[[models]]
+id = "rtdetr-r18vd"
+task = "M9-10"
+purpose = "Smart Reframe open-source object/saliency detector (NO Ultralytics YOLO)"
+model_card_url = "https://huggingface.co/PekingU/rtdetr_r18vd"
+url = "https://huggingface.co/onnx-community/rtdetr_r18vd/resolve/main/onnx/model.onnx"
+sha256 = "11843b02455cc24009aed24d4c40db721b1093be5ccd6bbe7b9c441abb1d0558"
+code_license = "Apache-2.0"
+weight_license = "Apache-2.0"
+training_data = "COCO 2017 (CC-BY-4.0 annotations over Flickr images; Apache-2.0 model card)"
+tile_overlap_px = 0
+min_vram_mb = 512
+
+[[models]]
+id = "silero-vad"
+task = "M9-13"
+purpose = "Voice activity detection (IntelliCut and Dialogue Leveler gate)"
+model_card_url = "https://github.com/snakers4/silero-vad"
+url = "https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.onnx"
+sha256 = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+code_license = "MIT"
+weight_license = "MIT"
+training_data = "Silero public & internally compiled clean speech/noise corpora (MIT)"
+tile_overlap_px = 0
+min_vram_mb = 64
+
+[[models]]
+id = "pyannote-seg-3"
+task = "M9-13"
+purpose = "Speaker diarisation segmentation (HF account + manual download/ONNX export required by Licensor)"
+model_card_url = "https://huggingface.co/pyannote/segmentation-3.0"
+url = "https://huggingface.co/pyannote/segmentation-3.0/resolve/main/pytorch_model.bin"
+sha256 = "VERIFY_AFTER_HF_GATED_DOWNLOAD_AND_ONNX_EXPORT"
+code_license = "MIT"
+weight_license = "MIT"
+training_data = "HF gated (requires Licensor HF login + access acceptance); pyannote 3.0 trains on AMI/VoxConverse/DIHARD/Ego4D/etc. (research terms)"
+requires_hf_account = true
+tile_overlap_px = 0
+min_vram_mb = 256
+
+[[models]]
+id = "demucs-htdemucs"
+task = "M9-14"
+purpose = "Voice Isolation speech/music source separation (replaces SepFormer-WHAMR)"
+model_card_url = "https://huggingface.co/jackjiangxinfa/demucs-onnx"
+url = "https://huggingface.co/jackjiangxinfa/demucs-onnx/resolve/main/model.onnx"
+sha256 = "0cf9f378b3a736efacafe09b8c07aafbb3109568c274ffb7b963b540aa1978d2"
+code_license = "MIT"
+weight_license = "Apache-2.0"
+training_data = "MUSDB18-HQ (non-commercial research/educational dataset) + extra stems (upstream facebookresearch/demucs MIT)"
+tile_overlap_px = 0
+min_vram_mb = 512
+
+[[models]]
+id = "deepfilternet3"
+task = "M9-14"
+purpose = "Low-latency speech denoising paired with Demucs in Voice Isolation"
+model_card_url = "https://huggingface.co/soniqo/DeepFilterNet3-ONNX"
+url = "https://huggingface.co/soniqo/DeepFilterNet3-ONNX/resolve/main/deepfilter.onnx"
+sha256 = "e1157049059434ae0d5857e32c812abea227b975e946b2eb64d001abbce156d3"
+code_license = "MIT"
+weight_license = "MIT"
+training_data = "DNS-4 Challenge (CC-BY-4.0 speech/noise; upstream Rikorose/DeepFilterNet MIT OR Apache-2.0)"
+tile_overlap_px = 0
+min_vram_mb = 128
+
+[[models]]
+id = "openvoice-v2"
+task = "M9-15"
+purpose = "Consent-gated Voice Convert only (refuses without VoiceModelConsent record; PyTorch ckpt -> ONNX at M9-15)"
+model_card_url = "https://huggingface.co/myshell-ai/OpenVoiceV2"
+url = "https://huggingface.co/myshell-ai/OpenVoiceV2/resolve/main/converter/checkpoint.pth"
+sha256 = "9652c27e92b6b2a91632590ac9962ef7ae2b712e5c5b7f4c34ec55ee2b37ab9e"
+code_license = "MIT"
+weight_license = "MIT"
+training_data = "MyShell multi-lingual internal voice dataset (closed corpus; MIT weights free for commercial use since Apr 2024)"
+requires_voice_consent = true
 tile_overlap_px = 0
 min_vram_mb = 512
