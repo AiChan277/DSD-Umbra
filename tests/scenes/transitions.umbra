@@ -19,6 +19,13 @@ UmbraFile(
             color_science: UmbraManaged,
             output_space: Rec709Gamma24,
             ocio_config: "builtin://umbra-studio-v1",
+            color_management: ColorManagement(
+                output_drt: r#None,
+                gamut_mapping: r#None,
+                working_luminance_nits: 1000.0,
+                adaptation: 9.0,
+                process_node_luts_in: GradingSpace,
+            ),
             proxy_preset: "prores_proxy_half",
             proxy_mode: Off,
             cache_root: None,
