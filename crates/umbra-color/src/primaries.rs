@@ -288,11 +288,15 @@ pub fn apply(p: &Primaries, rgb: [f32; 3], weights: LumaWeights) -> [f32; 3] {
 
     // Contrast / pivot, then Offset (Log stage; per channel, no Lum Mix)
     for (c, v) in out.iter_mut().enumerate() {
-        let cv = if p.contrast == 1.0 { *v } else { (*v - p.pivot) * p.contrast + p.pivot };
+        let cv = if p.contrast.to_bits() == 1.0_f32.to_bits() {
+            *v
+        } else {
+            (*v - p.pivot) * p.contrast + p.pivot
+        };
         *v = cv + p.offset[c];
     }
 
-    if p.hue == 50.0 && p.saturation == 50.0 {
+    if p.hue.to_bits() == 50.0_f32.to_bits() && p.saturation.to_bits() == 50.0_f32.to_bits() {
         return out;
     }
 
