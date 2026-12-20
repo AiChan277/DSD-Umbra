@@ -126,7 +126,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-03 Bones, FK and IK - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `crates/umbra-stage/src/rig.rs` (`JointLimit`, `evaluate_fk`, `solve_two_bone_ik` analytic law-of-cosines, `solve_fabrik` 16 iters `0.01 px`, `blend_fk_ik_angle_deg`, `wayang_arm_rig_template` + `VG-STG-008` unit tests).
   - What I thought: Blended FK/IK strictly in shortest-arc angle space so chains never collapse mid-blend, and enforced joint angle limits inside `evaluate_fk`.
-- [ ] M7-04 Rig editor UI - NOT STARTED
+- [~] M7-04 Rig editor UI - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-ui/src/rig_editor.rs` (`RigMode`, `RigEditorState`, `add_bone`, `bind_nearest`, `pose_bone`, `to_ron_pretty`, `draw_rig_editor` with zero literal hex colours `HR-07`), `crates/umbra-ui/src/lib.rs`, `crates/umbra-ui/src/panel_content.rs`, `crates/umbra-ui/src/script.rs` (`rig_add_bone`, `rig_bind`, `rig_pose_bone`, `rig_key_pose`, `rig_ron`), `tests/ui/rig_editor.rhai`.
+  - What I thought: Kept `umbra-ui::rig_editor` operating purely on `umbra-core::scene::Rig2d` and `Project::curves` to respect `HR-03` layering without linking `umbra-stage` into `umbra-ui`.
 - [ ] M7-05 Flattened 3D renderer - NOT STARTED
 - [ ] M7-06 Toon shading and outlines - NOT STARTED
 - [ ] M7-07 3D camera link - NOT STARTED

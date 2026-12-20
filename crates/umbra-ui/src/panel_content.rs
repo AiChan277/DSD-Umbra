@@ -60,6 +60,8 @@ pub struct PanelContentState {
     pub graph_editor: crate::graph_editor::GraphEditorState,
     /// Composite page node editor and Inspector state (M6-10).
     pub composite: crate::composite_page::CompositeState,
+    /// Stage 2D Rig Editor state (M7-04).
+    pub rig_editor: crate::rig_editor::RigEditorState,
     /// Inspector changes of this frame (M3-13), applied by the shell.
     pub pending_inspector: Vec<crate::inspector::InspectorAction>,
     /// Timeline (record) transport: playhead, JKL and the timeline In/Out (M3-04).

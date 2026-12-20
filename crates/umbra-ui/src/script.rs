@@ -47,6 +47,11 @@ enum Request {
     CompConnect(String, String, u8),
     CompArrange,
     CompGraphRon,
+    RigAddBone(String, Option<u16>, f32, f32, f32),
+    RigBind,
+    RigPoseBone(usize, f32),
+    RigKeyPose(usize, f64),
+    RigRon,
 }
 
 #[derive(Debug)]
@@ -303,6 +308,50 @@ fn serve(shell: &mut UiShellState, req: Request) -> Response {
             let ron_s = shell.panel_content().composite.graph.to_ron_pretty()?;
             Ok(Reply::Text(ron_s))
         }
+        Request::RigAddBone(name, parent, x, y, len) => {
+            let idx = shell.panel_content_mut().rig_editor.add_bone(name, parent, [x, y], len);
+            Ok(Reply::Text(idx.to_string()))
+        }
+        Request::RigBind => {
+            shell.panel_content_mut().rig_editor.bind_nearest();
+            text("bound")
+        }
+        Request::RigPoseBone(idx, deg) => {
+            shell.panel_content_mut().rig_editor.pose_bone(idx, deg)?;
+            text("posed")
+        }
+        Request::RigKeyPose(idx, frame) => {
+            let (name, deg) = {
+                let b = shell
+                    .panel_content()
+                    .rig_editor
+                    .rig
+                    .bones
+                    .get(idx)
+                    .ok_or_else(|| format!("no bone {idx}"))?;
+                (format!("rig.{}.angle", b.name), b.angle.value)
+            };
+            shell.edit_curves_mut(|curves| {
+                let id =
+                    curves.iter().find(|(_, c)| c.name == name).map(|(&id, _)| id).unwrap_or_else(
+                        || {
+                            let c = umbra_core::keyframe::Curve::new(&name);
+                            let id = c.id;
+                            curves.insert(id, c);
+                            id
+                        },
+                    );
+                if let Some(c) = curves.get_mut(&id) {
+                    c.set_key(umbra_core::keyframe::Key::new(frame, f64::from(deg)));
+                }
+                Ok(())
+            })?;
+            text(&name)
+        }
+        Request::RigRon => {
+            let s = shell.panel_content().rig_editor.to_ron_pretty()?;
+            Ok(Reply::Text(s))
+        }
     }
 }
 
@@ -471,6 +520,40 @@ fn run(
     engine.register_fn("comp_arrange", move || b.text(Request::CompArrange).map(|_| ()));
     let b = Rc::clone(&bridge);
     engine.register_fn("comp_graph_ron", move || b.text(Request::CompGraphRon));
+    let b = Rc::clone(&bridge);
+    engine.register_fn(
+        "rig_add_bone",
+        move |name: &str,
+              parent: i64,
+              x: f64,
+              y: f64,
+              len: f64|
+              -> Result<i64, Box<EvalAltResult>> {
+            let p = if parent < 0 { None } else { Some(parent as u16) };
+            let s = b.text(Request::RigAddBone(name.into(), p, x as f32, y as f32, len as f32))?;
+            s.parse::<i64>().map_err(|e| format!("bad bone index '{s}': {e}").into())
+        },
+    );
+    let b = Rc::clone(&bridge);
+    engine.register_fn("rig_bind", move || b.text(Request::RigBind).map(|_| ()));
+    let b = Rc::clone(&bridge);
+    engine.register_fn(
+        "rig_pose_bone",
+        move |idx: i64, deg: f64| -> Result<(), Box<EvalAltResult>> {
+            let i = usize::try_from(idx).map_err(|_| format!("bad bone index {idx}"))?;
+            b.text(Request::RigPoseBone(i, deg as f32)).map(|_| ())
+        },
+    );
+    let b = Rc::clone(&bridge);
+    engine.register_fn(
+        "rig_key_pose",
+        move |idx: i64, frame: f64| -> Result<(), Box<EvalAltResult>> {
+            let i = usize::try_from(idx).map_err(|_| format!("bad bone index {idx}"))?;
+            b.text(Request::RigKeyPose(i, frame)).map(|_| ())
+        },
+    );
+    let b = Rc::clone(&bridge);
+    engine.register_fn("rig_ron", move || b.text(Request::RigRon));
 
     engine.run(source).map_err(|e| e.to_string())?;
     let lines = log.borrow().clone();

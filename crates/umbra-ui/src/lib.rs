@@ -28,6 +28,7 @@ pub mod panels;
 pub mod photo_page;
 pub mod preferences;
 pub mod project_manager;
+pub mod rig_editor;
 pub mod scopes_panel;
 pub mod script;
 pub mod shell;

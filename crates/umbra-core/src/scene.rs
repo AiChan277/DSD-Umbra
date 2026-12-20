@@ -198,6 +198,14 @@ pub struct Rig2d {
     pub ik_chains: Vec<IkChain2d>,
 }
 
+impl Rig2d {
+    /// Serialize this rig as pretty-printed RON (`M7-04`).
+    pub fn to_ron_pretty(&self) -> Result<String, String> {
+        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+            .map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bone2d {
     pub name: String,
