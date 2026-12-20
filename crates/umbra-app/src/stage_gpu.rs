@@ -30,6 +30,28 @@ pub struct DofUniform {
     pub b: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct PenumbraUniform {
+    pub a: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct ScreenUniform {
+    pub lamp: [f32; 4],
+    pub lamp_col: [f32; 4],
+    pub fabric: [f32; 4],
+    pub anim: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct BlendUniform {
+    pub a: [f32; 4],
+    pub luma_k: [f32; 4],
+}
+
 /// Upload an `RGBA32F` CPU buffer into a GPU texture tracked by `MemoryLedger` (HR-14)
 /// and return its `Arc<wgpu::TextureView>`.
 #[must_use]
@@ -145,6 +167,195 @@ pub fn emit_dof_bokeh(
                 resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
             },
             PassBindingDesc { group: 1, binding: 1, resource: coc_img },
+        ],
+    })?;
+    Ok(out)
+}
+
+/// Emit separable Gaussian `stage/penumbra_blur.wgsl` (X then Y).
+pub fn emit_penumbra_blur_separable(
+    graph: &mut RenderGraph,
+    name: String,
+    src: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    sigma_px: f32,
+) -> Result<VirtualImageId, GpuError> {
+    let u_x = PenumbraUniform { a: [sigma_px, 1.0, 0.0, 0.0] };
+    let mid =
+        graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], format!("{name}_x")))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name: format!("{name}_x"),
+        shader_path: "stage/penumbra_blur.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: src },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(mid),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u_x).to_vec()),
+            },
+        ],
+    })?;
+    let u_y = PenumbraUniform { a: [sigma_px, 0.0, 1.0, 0.0] };
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "stage/penumbra_blur.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc {
+                group: 0,
+                binding: 0,
+                resource: BindingResourceDesc::SampledTextureWhole(mid),
+            },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u_y).to_vec()),
+            },
+        ],
+    })?;
+    Ok(out)
+}
+
+/// Emit exact-disk `stage/penumbra_disk.wgsl` followed by diffuser Gaussian `stage/penumbra_blur.wgsl`.
+pub fn emit_penumbra_disk(
+    graph: &mut RenderGraph,
+    name: String,
+    src: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    radius_px: f32,
+    diffuser_sigma_px: f32,
+    samples: u32,
+) -> Result<VirtualImageId, GpuError> {
+    let u = PenumbraUniform { a: [radius_px, samples as f32, 0.0, 0.0] };
+    let disk =
+        graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], format!("{name}_disk")))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name: format!("{name}_disk"),
+        shader_path: "stage/penumbra_disk.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: src },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(disk),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+        ],
+    })?;
+    emit_penumbra_blur_separable(
+        graph,
+        name,
+        BindingResourceDesc::SampledTextureWhole(disk),
+        dst_dims,
+        diffuser_sigma_px,
+    )
+}
+
+/// Emit `stage/shadow_screen.wgsl` for one lamp leaving the audience side of the diffuser screen.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_shadow_screen(
+    graph: &mut RenderGraph,
+    name: String,
+    transmittance: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    lamp_uv: [f32; 2],
+    lamp_dist_heights: f32,
+    intensity: f32,
+    lamp_rgb: [f32; 3],
+    flicker_amount: f32,
+    screen_transmittance: f32,
+    weave_strength: f32,
+    weave_freq: f32,
+    seed: u32,
+    seconds: f32,
+    flicker_hz: f32,
+    flicker_octaves: u32,
+) -> Result<VirtualImageId, GpuError> {
+    let aspect = dst_dims[0] as f32 / dst_dims[1].max(1) as f32;
+    let u = ScreenUniform {
+        lamp: [lamp_uv[0], lamp_uv[1], lamp_dist_heights, intensity],
+        lamp_col: [lamp_rgb[0], lamp_rgb[1], lamp_rgb[2], flicker_amount],
+        fabric: [screen_transmittance, weave_strength, weave_freq, seed as f32],
+        anim: [seconds, flicker_hz, flicker_octaves as f32, aspect],
+    };
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "stage/shadow_screen.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: transmittance },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+        ],
+    })?;
+    Ok(out)
+}
+
+/// Emit `compositing/blend_modes.wgsl` (`mode` matches `CompositeMode` discriminant).
+#[allow(clippy::too_many_arguments)]
+pub fn emit_blend(
+    graph: &mut RenderGraph,
+    name: String,
+    base: BindingResourceDesc,
+    fg: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    mode: u32,
+    opacity: f32,
+    luma_k: [f32; 3],
+) -> Result<VirtualImageId, GpuError> {
+    let u = BlendUniform {
+        a: [mode as f32, opacity, 0.0, 0.0],
+        luma_k: [luma_k[0], luma_k[1], luma_k[2], 0.0],
+    };
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "compositing/blend_modes.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: base },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+            PassBindingDesc { group: 1, binding: 1, resource: fg },
         ],
     })?;
     Ok(out)

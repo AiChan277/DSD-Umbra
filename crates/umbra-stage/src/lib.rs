@@ -19,3 +19,4 @@ pub mod lens;
 pub mod noise;
 pub mod optics;
 pub mod puppet;
+pub mod shadow;
