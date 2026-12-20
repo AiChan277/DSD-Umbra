@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub enum BindingKind {
     /// Non-filterable `texture_2d<f32>` (ARCHITECTURE §6.1, GV-5).
     SampledTexture2d,
+    /// Non-filterable `texture_3d<f32>` for 3D LUTs (`lut3d.wgsl`, M4-01 / M4-05).
+    SampledTexture3d,
     /// Write-only `texture_storage_2d<rgba32float, write>` (GV-2).
     StorageWriteRgba32f,
     /// Write-only `texture_storage_2d<rgba8unorm, write>` for final GUI viewer display.
@@ -143,6 +145,11 @@ impl ShaderCache {
                     BindingKind::SampledTexture2d => wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
                         view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    BindingKind::SampledTexture3d => wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
                     },
                     BindingKind::StorageWriteRgba32f => wgpu::BindingType::StorageTexture {

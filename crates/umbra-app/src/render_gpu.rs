@@ -1167,6 +1167,7 @@ fn enqueue_ocio_lut_pass(
     }));
 
     let s1 = baked.size_1d.max(2);
+    let h1 = if baked.shaper_mode == 2 { 2 } else { 1 };
     let lut1_rgba = if baked.table_1d.is_empty() {
         vec![0.0_f32, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     } else {
@@ -1176,7 +1177,7 @@ fn enqueue_ocio_lut_pass(
         MemPool::RenderGraph,
         &wgpu::TextureDescriptor {
             label: Some("umbra-ocio-shaper1d"),
-            size: wgpu::Extent3d { width: s1, height: 1, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: s1, height: h1, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -1196,9 +1197,9 @@ fn enqueue_ocio_lut_pass(
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(s1 * 16),
-            rows_per_image: Some(1),
+            rows_per_image: Some(h1),
         },
-        wgpu::Extent3d { width: s1, height: 1, depth_or_array_layers: 1 },
+        wgpu::Extent3d { width: s1, height: h1, depth_or_array_layers: 1 },
     );
     let lut1_view = Arc::new(lut1_tex.create_view(&wgpu::TextureViewDescriptor::default()));
 
@@ -1236,7 +1237,7 @@ fn enqueue_ocio_lut_pass(
             PassBindingDesc {
                 group: 1,
                 binding: 1,
-                resource: BindingResourceDesc::ExternalSampledView(lut3_view),
+                resource: BindingResourceDesc::ExternalSampledView3d(lut3_view),
             },
             PassBindingDesc {
                 group: 1,

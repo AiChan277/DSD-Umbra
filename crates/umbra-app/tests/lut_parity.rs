@@ -239,7 +239,7 @@ fn vg_clr_005_lut_tetrahedral_parity() {
                     PassBindingDesc {
                         group: 1,
                         binding: 1,
-                        resource: BindingResourceDesc::ExternalSampledView(lut3_view),
+                        resource: BindingResourceDesc::ExternalSampledView3d(lut3_view),
                     },
                     PassBindingDesc {
                         group: 1,

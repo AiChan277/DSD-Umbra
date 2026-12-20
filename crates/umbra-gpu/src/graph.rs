@@ -69,6 +69,8 @@ pub enum BindingResourceDesc {
     PoolSampledTexture(TextureHandle),
     /// Zero-copy external texture view owned by an [`crate::interop::ImportedYuvFrame`].
     ExternalSampledView(std::sync::Arc<wgpu::TextureView>),
+    /// External 3D texture view (`texture_3d<f32>`) for baked 3D LUTs (`lut3d.wgsl`).
+    ExternalSampledView3d(std::sync::Arc<wgpu::TextureView>),
     StorageWriteTexture(VirtualImageId),
     Uniform(Vec<u8>),
 }
@@ -239,6 +241,7 @@ impl RenderGraph {
                 }
                 BindingResourceDesc::PoolSampledTexture(_)
                 | BindingResourceDesc::ExternalSampledView(_)
+                | BindingResourceDesc::ExternalSampledView3d(_)
                 | BindingResourceDesc::TileInfo => {}
                 BindingResourceDesc::Uniform(ref data) => {
                     if data.is_empty() {
@@ -292,7 +295,8 @@ impl RenderGraph {
                     BindingResourceDesc::Uniform(_)
                     | BindingResourceDesc::TileInfo
                     | BindingResourceDesc::PoolSampledTexture(_)
-                    | BindingResourceDesc::ExternalSampledView(_) => {}
+                    | BindingResourceDesc::ExternalSampledView(_)
+                    | BindingResourceDesc::ExternalSampledView3d(_) => {}
                 }
             }
             for w in writes {
@@ -407,7 +411,8 @@ impl RenderGraph {
                     BindingResourceDesc::Uniform(_)
                     | BindingResourceDesc::TileInfo
                     | BindingResourceDesc::PoolSampledTexture(_)
-                    | BindingResourceDesc::ExternalSampledView(_) => {}
+                    | BindingResourceDesc::ExternalSampledView(_)
+                    | BindingResourceDesc::ExternalSampledView3d(_) => {}
                 }
             }
         }
@@ -836,7 +841,8 @@ impl RenderGraph {
                         })?;
                         wgpu::BindingResource::TextureView(&tex.view)
                     }
-                    BindingResourceDesc::ExternalSampledView(view) => {
+                    BindingResourceDesc::ExternalSampledView(view)
+                    | BindingResourceDesc::ExternalSampledView3d(view) => {
                         wgpu::BindingResource::TextureView(view.as_ref())
                     }
                     BindingResourceDesc::Uniform(_) | BindingResourceDesc::TileInfo => {
@@ -1043,7 +1049,8 @@ impl RenderGraph {
                 match b.resource {
                     BindingResourceDesc::SampledTexture(id) if whole[id.0] => return single(whole),
                     BindingResourceDesc::PoolSampledTexture(_)
-                    | BindingResourceDesc::ExternalSampledView(_) => return single(whole),
+                    | BindingResourceDesc::ExternalSampledView(_)
+                    | BindingResourceDesc::ExternalSampledView3d(_) => return single(whole),
                     _ => {}
                 }
             }
@@ -1123,6 +1130,7 @@ fn build_pipeline_layout_key(bindings: &[PassBindingDesc]) -> Result<PipelineLay
             | BindingResourceDesc::SampledTextureWhole(_)
             | BindingResourceDesc::PoolSampledTexture(_)
             | BindingResourceDesc::ExternalSampledView(_) => BindingKind::SampledTexture2d,
+            BindingResourceDesc::ExternalSampledView3d(_) => BindingKind::SampledTexture3d,
             BindingResourceDesc::StorageWriteTexture(_) => BindingKind::StorageWriteRgba32f,
             BindingResourceDesc::Uniform(_) | BindingResourceDesc::TileInfo => {
                 BindingKind::UniformBuffer

@@ -7,35 +7,53 @@
 struct LutParams {
     // size_3d, size_1d (0 = none), domain_min (scalar), domain_max (scalar)
     a: vec4f,
-    // shaper domain min, max, mix (0..1 node key output gain), shaper_mode (0=table, 1=UI log)
+    // shaper domain min, max, mix (0..1 node key output gain), shaper_mode (0=table, 1=UI log, 2=in+out 2-row table)
     b: vec4f,
 };
+
+const S_UI_MAX: f32 = 1.3925573; // umbra_intermediate_encode(4096.0)
+
+fn s_ui_encode(x: f32) -> f32 {
+    return select(-1.0, 1.0, x >= 0.0) * umbra_intermediate_encode(abs(x));
+}
+
+fn sample_lut1_row(c: vec3f, lo: f32, hi: f32, row: i32) -> vec3f {
+    let n = U.a.y;
+    if (n < 2.0) { return c; }
+    let t = clamp((c - vec3f(lo)) / max(hi - lo, 1e-6), vec3f(0.0), vec3f(1.0)) * (n - 1.0);
+    var o: vec3f;
+    for (var i = 0; i < 3; i = i + 1) {
+        let i0 = i32(floor(t[i]));
+        let i1 = min(i0 + 1, i32(n) - 1);
+        let f = t[i] - floor(t[i]);
+        let a = textureLoad(lut1, vec2i(i0, row), 0)[i];
+        let b = textureLoad(lut1, vec2i(i1, row), 0)[i];
+        o[i] = mix(a, b, f);
+    }
+    return o;
+}
 
 @group(1) @binding(0) var<uniform> U: LutParams;
 @group(1) @binding(1) var lut3: texture_3d<f32>;
 @group(1) @binding(2) var lut1: texture_2d<f32>; // size_1d x 1, rgb
 
 fn shaper(c: vec3f) -> vec3f {
-    if (U.b.w > 0.5) {
+    if (U.b.w > 0.5 && U.b.w < 1.5) {
         return vec3f(
             umbra_intermediate_encode(max(c.r, 0.0)),
             umbra_intermediate_encode(max(c.g, 0.0)),
             umbra_intermediate_encode(max(c.b, 0.0)),
         );
     }
-    let n = U.a.y;
-    if (n < 2.0) { return c; }
-    let t = clamp((c - vec3f(U.b.x)) / (U.b.y - U.b.x), vec3f(0.0), vec3f(1.0)) * (n - 1.0);
-    var o: vec3f;
-    for (var i = 0; i < 3; i = i + 1) {
-        let i0 = i32(floor(t[i]));
-        let i1 = min(i0 + 1, i32(n) - 1);
-        let f = t[i] - floor(t[i]);
-        let a = textureLoad(lut1, vec2i(i0, 0), 0)[i];
-        let b = textureLoad(lut1, vec2i(i1, 0), 0)[i];
-        o[i] = mix(a, b, f);
+    return sample_lut1_row(c, U.b.x, U.b.y, 0);
+}
+
+fn out_shaper(c: vec3f) -> vec3f {
+    if (U.b.w > 1.5) {
+        let u = vec3f(s_ui_encode(c.r), s_ui_encode(c.g), s_ui_encode(c.b));
+        return sample_lut1_row(u, -S_UI_MAX, S_UI_MAX, 1);
     }
-    return o;
+    return c;
 }
 
 fn at(p: vec3i) -> vec3f {
@@ -74,6 +92,6 @@ fn tetra(c: vec3f) -> vec3f {
 fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     if (!in_bounds(id)) { return; }
     let px = load_src(vec2i(id.xy));
-    let o = tetra(shaper(px.rgb));
+    let o = out_shaper(tetra(shaper(px.rgb)));
     textureStore(dst_img, vec2i(id.xy), vec4f(mix(px.rgb, o, U.b.z), px.a));
 }

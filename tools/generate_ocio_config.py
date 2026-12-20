@@ -213,6 +213,7 @@ roles:
   default_float: Umbra Wide Gamut Linear
   default_sequencer: Rec.709 Gamma 2.4
   matte_paint: sRGB
+  aces_interchange: ACES2065-1
   reference: ACES2065-1
   scene_linear: Umbra Wide Gamut Linear
   texture_paint: sRGB
@@ -339,7 +340,7 @@ colorspaces:
       children:
         - !<ExponentTransform>
           value: [2.4, 2.4, 2.4, 1.0]
-          negative_style: pass_thru
+          style: pass_thru
         - !<MatrixTransform>
           matrix: {m_to_ap0(REC709, D65)}
 
@@ -355,7 +356,7 @@ colorspaces:
         - !<ExponentWithLinearTransform>
           gamma: 2.4
           offset: 0.055
-          negative_style: linear
+          style: linear
           direction: inverse
         - !<MatrixTransform>
           matrix: {m_to_ap0(REC709, D65)}
@@ -371,7 +372,7 @@ colorspaces:
       children:
         - !<ExponentTransform>
           value: [2.4, 2.4, 2.4, 1.0]
-          negative_style: pass_thru
+          style: pass_thru
         - !<MatrixTransform>
           matrix: {m_to_ap0(P3_D65, D65)}
 
