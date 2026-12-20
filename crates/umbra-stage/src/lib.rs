@@ -11,6 +11,7 @@
 //! * [`noise`] — deterministic 1D fractal noise for light flicker and camera shake (§3.5).
 
 pub mod atmosphere;
+pub mod eval;
 pub mod lens;
 pub mod noise;
 pub mod optics;

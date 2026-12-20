@@ -10,6 +10,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+umbra-core.workspace = true
+glam.workspace = true
+rhai.workspace = true
 
 [lints]
 workspace = true

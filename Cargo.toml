@@ -46,7 +46,7 @@ float_cmp = "warn"
 # Internal
 umbra-core = { path = "crates/umbra-core" }
 umbra-gpu = { path = "crates/umbra-gpu" }
-# umbra-stage = { path = "crates/umbra-stage" }   # reserved: first used by umbra-app in M6
+umbra-stage = { path = "crates/umbra-stage" }
 umbra-color = { path = "crates/umbra-color" }
 umbra-audio = { path = "crates/umbra-audio" }
 umbra-ffi = { path = "crates/umbra-ffi" }
