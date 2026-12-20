@@ -267,20 +267,26 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         let gpu_cfg = build_gpu_config(&cli)?;
         let report =
             scopes_gpu::run_scope_bench(cli.seconds.max(1.0) as u64, &gpu_cfg, &shaders_dir)?;
+        let budget_ms = if report.is_integrated { 4.0 } else { 2.0 };
         println!(
-            "scope-bench: adapter=\"{}\" backend={} frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3} timestamp_query={}",
+            "scope-bench: adapter=\"{}\" backend={} integrated={} frames={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3} budget_ms={:.1} timestamp_query={}",
             report.adapter,
             report.backend,
+            report.is_integrated,
             report.frames,
             report.p50_ms,
             report.p95_ms,
             report.max_ms,
+            budget_ms,
             report.used_timestamp_query
         );
-        return if report.p95_ms <= 2.0 {
+        return if report.p95_ms <= budget_ms {
             Ok(ExitCode::SUCCESS)
         } else {
-            eprintln!("scope-bench FAIL: p95_ms={:.3} exceeds 2.0 ms (VG-CLR-008)", report.p95_ms);
+            eprintln!(
+                "scope-bench FAIL: p95_ms={:.3} exceeds {budget_ms:.1} ms (VG-CLR-008 / ADR-0012)",
+                report.p95_ms
+            );
             Ok(ExitCode::FAILURE)
         };
     }

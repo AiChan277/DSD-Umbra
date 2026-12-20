@@ -1,6 +1,6 @@
 // DSD Umbra — GPU scopes: workgroup-privatized accumulation + clear passes
 // (Waveform, Parade, Vectorscope, Histogram, CIE 1931 xy). Spec: docs/SPEC_COLOR_PAGE.md §11.
-// Uses a shared 2 KB workgroup cache (`wg_scratch`) to eliminate global atomic contention on
+// Uses a shared 4 KB workgroup cache (`wg_scratch`) to eliminate global atomic contention on
 // SMPTE bars and flat regions while falling back safely on collisions to remain 100% bin-exact.
 
 struct ScopeParams {
@@ -23,9 +23,9 @@ struct ScopeParams {
 @group(1) @binding(2) var<storage, read_write> bins3: array<atomic<u32>>;
 @group(1) @binding(3) var<storage, read_write> bins4: array<atomic<u32>>;
 
-// 2 KB direct-mapped open-addressed `(key, count)` cache: keys `0..256`, counts `256..512`.
-const CACHE_SLOTS: u32 = 256u;
-var<workgroup> wg_scratch: array<atomic<u32>, 512>;
+// 4 KB direct-mapped open-addressed `(key, count)` cache: keys `0..512`, counts `512..1024`.
+const CACHE_SLOTS: u32 = 512u;
+var<workgroup> wg_scratch: array<atomic<u32>, 1024>;
 
 fn luma(c: vec3f, k: vec3f) -> f32 {
     return k.x * c.x + k.y * c.y + k.z * c.z;
@@ -40,14 +40,16 @@ fn bins_w() -> u32 { return u32(S.a.x); }
 fn bins_h() -> u32 { return u32(S.a.y); }
 
 fn init_cache(li: u32) {
-    atomicStore(&wg_scratch[li], 0xFFFFFFFFu);
-    atomicStore(&wg_scratch[CACHE_SLOTS + li], 0u);
+    for (var s = li; s < CACHE_SLOTS; s = s + 256u) {
+        atomicStore(&wg_scratch[s], 0xFFFFFFFFu);
+        atomicStore(&wg_scratch[CACHE_SLOTS + s], 0u);
+    }
     workgroupBarrier();
 }
 
 fn slm_try_bump(key: u32, count: u32, li: u32) -> bool {
-    let stripe = (li & 3u) * 64u;
-    let slot = stripe + (((key * 2654435761u) >> 26u) & 63u);
+    let stripe = (li & 3u) * 128u;
+    let slot = stripe + (((key * 2654435761u) >> 25u) & 127u);
     let cur = atomicLoad(&wg_scratch[slot]);
     if (cur == key) {
         atomicAdd(&wg_scratch[CACHE_SLOTS + slot], count);
@@ -99,27 +101,31 @@ fn cache_bump_n(x: u32, y: u32, plane: u32, count: u32, li: u32) {
 
 fn flush_cache(li: u32) {
     workgroupBarrier();
-    let k = atomicLoad(&wg_scratch[li]);
-    if (k != 0xFFFFFFFFu) {
-        let v = atomicLoad(&wg_scratch[CACHE_SLOTS + li]);
-        if (v > 0u) {
-            atomicAdd(&bins[k], v);
+    for (var s = li; s < CACHE_SLOTS; s = s + 256u) {
+        let k = atomicLoad(&wg_scratch[s]);
+        if (k != 0xFFFFFFFFu) {
+            let v = atomicLoad(&wg_scratch[CACHE_SLOTS + s]);
+            if (v > 0u) {
+                atomicAdd(&bins[k], v);
+            }
         }
     }
 }
 
 fn flush_cache_2(li: u32) {
     workgroupBarrier();
-    let k = atomicLoad(&wg_scratch[li]);
-    if (k != 0xFFFFFFFFu) {
-        let v = atomicLoad(&wg_scratch[CACHE_SLOTS + li]);
-        if (v > 0u) {
-            let tag = k >> 28u;
-            let idx = k & 0x0FFFFFFFu;
-            if (tag == 0u) {
-                atomicAdd(&bins[idx], v);
-            } else {
-                atomicAdd(&bins1[idx], v);
+    for (var s = li; s < CACHE_SLOTS; s = s + 256u) {
+        let k = atomicLoad(&wg_scratch[s]);
+        if (k != 0xFFFFFFFFu) {
+            let v = atomicLoad(&wg_scratch[CACHE_SLOTS + s]);
+            if (v > 0u) {
+                let tag = k >> 28u;
+                let idx = k & 0x0FFFFFFFu;
+                if (tag == 0u) {
+                    atomicAdd(&bins[idx], v);
+                } else {
+                    atomicAdd(&bins1[idx], v);
+                }
             }
         }
     }
@@ -127,18 +133,20 @@ fn flush_cache_2(li: u32) {
 
 fn flush_cache_3(li: u32) {
     workgroupBarrier();
-    let k = atomicLoad(&wg_scratch[li]);
-    if (k != 0xFFFFFFFFu) {
-        let v = atomicLoad(&wg_scratch[CACHE_SLOTS + li]);
-        if (v > 0u) {
-            let tag = k >> 28u;
-            let idx = k & 0x0FFFFFFFu;
-            if (tag == 0u) {
-                atomicAdd(&bins[idx], v);
-            } else if (tag == 1u) {
-                atomicAdd(&bins1[idx], v);
-            } else {
-                atomicAdd(&bins2[idx], v);
+    for (var s = li; s < CACHE_SLOTS; s = s + 256u) {
+        let k = atomicLoad(&wg_scratch[s]);
+        if (k != 0xFFFFFFFFu) {
+            let v = atomicLoad(&wg_scratch[CACHE_SLOTS + s]);
+            if (v > 0u) {
+                let tag = k >> 28u;
+                let idx = k & 0x0FFFFFFFu;
+                if (tag == 0u) {
+                    atomicAdd(&bins[idx], v);
+                } else if (tag == 1u) {
+                    atomicAdd(&bins1[idx], v);
+                } else {
+                    atomicAdd(&bins2[idx], v);
+                }
             }
         }
     }
@@ -169,22 +177,24 @@ fn cache_bump_5(tag: u32, idx: u32, count: u32, li: u32) {
 
 fn flush_cache_5(li: u32) {
     workgroupBarrier();
-    let k = atomicLoad(&wg_scratch[li]);
-    if (k != 0xFFFFFFFFu) {
-        let v = atomicLoad(&wg_scratch[CACHE_SLOTS + li]);
-        if (v > 0u) {
-            let tag = k >> 28u;
-            let idx = k & 0x0FFFFFFFu;
-            if (tag == 0u) {
-                atomicAdd(&bins[idx], v);
-            } else if (tag == 1u) {
-                atomicAdd(&bins1[idx], v);
-            } else if (tag == 2u) {
-                atomicAdd(&bins2[idx], v);
-            } else if (tag == 3u) {
-                atomicAdd(&bins3[idx], v);
-            } else {
-                atomicAdd(&bins4[idx], v);
+    for (var s = li; s < CACHE_SLOTS; s = s + 256u) {
+        let k = atomicLoad(&wg_scratch[s]);
+        if (k != 0xFFFFFFFFu) {
+            let v = atomicLoad(&wg_scratch[CACHE_SLOTS + s]);
+            if (v > 0u) {
+                let tag = k >> 28u;
+                let idx = k & 0x0FFFFFFFu;
+                if (tag == 0u) {
+                    atomicAdd(&bins[idx], v);
+                } else if (tag == 1u) {
+                    atomicAdd(&bins1[idx], v);
+                } else if (tag == 2u) {
+                    atomicAdd(&bins2[idx], v);
+                } else if (tag == 3u) {
+                    atomicAdd(&bins3[idx], v);
+                } else {
+                    atomicAdd(&bins4[idx], v);
+                }
             }
         }
     }
@@ -212,19 +222,16 @@ fn cs_clear_5(
     let n2 = arrayLength(&bins2);
     let n3 = arrayLength(&bins3);
     let n4 = arrayLength(&bins4);
-    let max_n = max(max(n0, n1), max(max(n2, n3), n4));
     let stride = nwg.x * 256u;
-    for (var i = id.x; i < max_n; i = i + stride) {
-        if (i < n0) { atomicStore(&bins[i], 0u); }
-        if (i < n1) { atomicStore(&bins1[i], 0u); }
-        if (i < n2) { atomicStore(&bins2[i], 0u); }
-        if (i < n3) { atomicStore(&bins3[i], 0u); }
-        if (i < n4) { atomicStore(&bins4[i], 0u); }
-    }
+    for (var i = id.x; i < n0; i = i + stride) { atomicStore(&bins[i], 0u); }
+    for (var i = id.x; i < n1; i = i + stride) { atomicStore(&bins1[i], 0u); }
+    for (var i = id.x; i < n2; i = i + stride) { atomicStore(&bins2[i], 0u); }
+    for (var i = id.x; i < n3; i = i + stride) { atomicStore(&bins3[i], 0u); }
+    for (var i = id.x; i < n4; i = i + stride) { atomicStore(&bins4[i], 0u); }
 }
 
-const TILE_W: u32 = 4u;
-const TILE_H: u32 = 16u;
+const TILE_W: u32 = 2u;
+const TILE_H: u32 = 32u;
 
 fn same_rgb(a: vec3f, b: vec3f) -> bool {
     return all(bitcast<vec3u>(a) == bitcast<vec3u>(b));
@@ -371,7 +378,7 @@ fn cs_vectorscope(
     flush_cache(li);
 }
 
-// Histogram: bins_w buckets, planes R,G,B,Y (bins_h must be 1). Uses the shared 2 KB cache.
+// Histogram: bins_w buckets, planes R,G,B,Y (bins_h must be 1). Uses the shared 4 KB cache.
 @compute @workgroup_size(16, 16, 1)
 fn cs_histogram(
     @builtin(global_invocation_id) id: vec3u,
@@ -486,10 +493,10 @@ fn bump_spatial_run(c: vec3f, bx_w: u32, bx_p: u32, count: u32, li: u32) {
     let pw = S.dims0.z;
     let ph = S.dims0.w;
     let wp = ww * wh;
+    let rr = row_of(c.r, wh);
+    let rg = row_of(c.g, wh);
+    let rb = row_of(c.b, wh);
     if (bx_w < ww) {
-        let rr = row_of(c.r, wh);
-        let rg = row_of(c.g, wh);
-        let rb = row_of(c.b, wh);
         let ry = row_of(luma(c, S.luma_k.xyz), wh);
         if (rr < wh) { cache_bump_2(0u, rr * ww + bx_w, count, li); }
         if (rg < wh) { cache_bump_2(0u, wp + rg * ww + bx_w, count, li); }
@@ -498,12 +505,12 @@ fn bump_spatial_run(c: vec3f, bx_w: u32, bx_p: u32, count: u32, li: u32) {
     }
     let third = pw / 3u;
     if (bx_p < third) {
-        let rr = row_of(c.r, ph);
-        let rg = row_of(c.g, ph);
-        let rb = row_of(c.b, ph);
-        if (rr < ph) { cache_bump_2(1u, rr * pw + bx_p, count, li); }
-        if (rg < ph) { cache_bump_2(1u, rg * pw + bx_p + third, count, li); }
-        if (rb < ph) { cache_bump_2(1u, rb * pw + bx_p + 2u * third, count, li); }
+        let pr = select(row_of(c.r, ph), rr, wh == ph);
+        let pg = select(row_of(c.g, ph), rg, wh == ph);
+        let pb = select(row_of(c.b, ph), rb, wh == ph);
+        if (pr < ph) { cache_bump_2(1u, pr * pw + bx_p, count, li); }
+        if (pg < ph) { cache_bump_2(1u, pg * pw + bx_p + third, count, li); }
+        if (pb < ph) { cache_bump_2(1u, pb * pw + bx_p + 2u * third, count, li); }
     }
 }
 
@@ -553,10 +560,10 @@ fn bump_wp_5(c: vec3f, bx_w: u32, bx_p: u32, count: u32, li: u32) {
     let pw = S.dims0.z;
     let ph = S.dims0.w;
     let wp = ww * wh;
+    let rr = row_of(c.r, wh);
+    let rg = row_of(c.g, wh);
+    let rb = row_of(c.b, wh);
     if (bx_w < ww) {
-        let rr = row_of(c.r, wh);
-        let rg = row_of(c.g, wh);
-        let rb = row_of(c.b, wh);
         let ry = row_of(luma(c, k), wh);
         if (rr < wh) { cache_bump_5(0u, rr * ww + bx_w, count, li); }
         if (rg < wh) { cache_bump_5(0u, wp + rg * ww + bx_w, count, li); }
@@ -565,12 +572,12 @@ fn bump_wp_5(c: vec3f, bx_w: u32, bx_p: u32, count: u32, li: u32) {
     }
     let third = pw / 3u;
     if (bx_p < third) {
-        let rr = row_of(c.r, ph);
-        let rg = row_of(c.g, ph);
-        let rb = row_of(c.b, ph);
-        if (rr < ph) { cache_bump_5(1u, rr * pw + bx_p, count, li); }
-        if (rg < ph) { cache_bump_5(1u, rg * pw + bx_p + third, count, li); }
-        if (rb < ph) { cache_bump_5(1u, rb * pw + bx_p + 2u * third, count, li); }
+        let pr = select(row_of(c.r, ph), rr, wh == ph);
+        let pg = select(row_of(c.g, ph), rg, wh == ph);
+        let pb = select(row_of(c.b, ph), rb, wh == ph);
+        if (pr < ph) { cache_bump_5(1u, pr * pw + bx_p, count, li); }
+        if (pg < ph) { cache_bump_5(1u, pg * pw + bx_p + third, count, li); }
+        if (pb < ph) { cache_bump_5(1u, pb * pw + bx_p + 2u * third, count, li); }
     }
 }
 

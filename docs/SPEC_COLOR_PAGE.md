@@ -803,7 +803,8 @@ blocking operation).
 Shaders `scopes/scope_accumulate.wgsl` (accumulate into atomic `u32` bins) and
 `scopes/scope_resolve.wgsl` (render traces). Scopes read the **display-referred** viewer image after
 the output transform (what the colourist sees), decimated to at most 1920 pixels wide. Budget: all five
-scopes together <= 2.0 ms at 1920x1080 on the reference GPU (ARCHITECTURE section 12), refreshed at
+scopes together <= 2.0 ms at 1920x1080 on the reference GPU (ARCHITECTURE section 12) and <= 4.0 ms on
+integrated GPUs (ARCHITECTURE section 15.1, ADR-0012), refreshed at
 the viewer rate up to 60 Hz.
 
 | Scope | Bins | Options |
@@ -900,5 +901,5 @@ corrected in the keymap and this table in the same commit.
 | VG-CLR-005 | Tetrahedral LUT GPU vs C++, 1e6 random inputs, 17/33/65 cubes | 1e-5 | M4-05 |
 | VG-CLR-006 | Node graph golden frames: 12 reference graphs (serial, parallel, layer, outside, key mixer, splitter/combiner, shared, compound) via `--render-test` | 8-bit exact vs blessed, GPU vs CPU max 1 | M4-03 |
 | VG-CLR-007 | Scopes: synthetic SMPTE bars produce expected bin peaks (75 % targets in vectorscope, ramp in waveform) | bin-exact | M4-10 |
-| VG-CLR-008 | Scope budget at 1920x1080, all five | <= 2.0 ms GPU timestamp | M4-10 |
+| VG-CLR-008 | Scope budget at 1920x1080, all five | <= 2.0 ms GPU timestamp (discrete ref GPU, ARCHITECTURE 12); <= 4.0 ms (integrated GPU, ARCHITECTURE 15.1, ADR-0012) | M4-10 |
 | VG-CLR-PAR | Parity reference frames rendered in Resolve 20 (stored outside the repo, hashes in `docs/reference/MANIFEST.toml`) vs Umbra | mean dE2000 < 1.0, p99 < 2.0 | M4-PAR-01..03 |

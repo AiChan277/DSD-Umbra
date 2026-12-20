@@ -25,6 +25,7 @@ struct ScopeUniform {
 pub struct ScopeBenchReport {
     pub adapter: String,
     pub backend: String,
+    pub is_integrated: bool,
     pub frames: usize,
     pub p50_ms: f64,
     pub p95_ms: f64,
@@ -380,8 +381,8 @@ pub fn run_scope_bench(
 
     let deadline = Instant::now() + Duration::from_secs(seconds.max(1));
     let mut samples_ms = Vec::new();
-    let dx = W.div_ceil(64);
-    let dy = H.div_ceil(256);
+    let dx = W.div_ceil(32);
+    let dy = H.div_ceil(512);
     let mut last_accum_ms = 0.0_f64;
     let mut last_resolve_ms = 0.0_f64;
     let mut warmup_frames = 2_usize;
@@ -493,6 +494,7 @@ pub fn run_scope_bench(
     Ok(ScopeBenchReport {
         adapter: gpu.info().name.clone(),
         backend: gpu.info().backend.to_string(),
+        is_integrated: gpu.info().device_type == wgpu::DeviceType::IntegratedGpu,
         frames: samples_ms.len(),
         p50_ms,
         p95_ms,

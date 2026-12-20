@@ -186,7 +186,7 @@ fn vg_clr_007_scopes_smpte_bars_bin_exact() {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
             pass.set_pipeline(&pipe);
             pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(W.div_ceil(64), H.div_ceil(256), 1);
+            pass.dispatch_workgroups(W.div_ceil(32), H.div_ceil(512), 1);
         }
         enc.copy_buffer_to_buffer(&bins, 0, &read, 0, bytes);
         queue.submit([enc.finish()]);
@@ -352,7 +352,7 @@ fn vg_clr_007_scopes_smpte_bars_bin_exact() {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
             pass.set_pipeline(&pipe);
             pass.set_bind_group(0, &bg, &[]);
-            pass.dispatch_workgroups(W.div_ceil(64), H.div_ceil(256), 1);
+            pass.dispatch_workgroups(W.div_ceil(32), H.div_ceil(512), 1);
         }
         enc.copy_buffer_to_buffer(&bins, 0, &read, 0, bytes);
         queue.submit([enc.finish()]);
@@ -567,11 +567,11 @@ fn vg_clr_007_scopes_smpte_bars_bin_exact() {
         pass.set_pipeline(&spatial_pipe);
         pass.set_bind_group(0, &split_bgs[0], &[]);
         pass.set_bind_group(1, &spatial_g1, &[]);
-        pass.dispatch_workgroups(W.div_ceil(64), H.div_ceil(256), 1);
+        pass.dispatch_workgroups(W.div_ceil(32), H.div_ceil(512), 1);
         pass.set_pipeline(&color_pipe);
         pass.set_bind_group(0, &split_bgs[2], &[]);
         pass.set_bind_group(1, &color_g1, &[]);
-        pass.dispatch_workgroups(W.div_ceil(64), H.div_ceil(256), 1);
+        pass.dispatch_workgroups(W.div_ceil(32), H.div_ceil(512), 1);
     }
     for i in 0..5 {
         enc.copy_buffer_to_buffer(
@@ -701,7 +701,7 @@ fn vg_clr_007_scopes_smpte_bars_bin_exact() {
         pass.set_pipeline(&all_pipe);
         pass.set_bind_group(0, &all_g0, &[]);
         pass.set_bind_group(1, &all_g1, &[]);
-        pass.dispatch_workgroups(W.div_ceil(64), H.div_ceil(256), 1);
+        pass.dispatch_workgroups(W.div_ceil(32), H.div_ceil(512), 1);
     }
     for i in 0..5 {
         enc.copy_buffer_to_buffer(
