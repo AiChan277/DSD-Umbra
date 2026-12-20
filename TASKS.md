@@ -170,15 +170,15 @@ Conventions:
 
 ## M5 — Color page: secondaries, tracking, grade management
 
-- [ ] **M5-01 Color Warper.** Hue-Saturation and Chroma-Luma meshes, pin/grab/smooth, resolution 6 to 16. Spec: SPEC_COLOR 8.1. Accept: identity mesh is identity (1e-6); golden warps.
-- [ ] **M5-02 Qualifier and Matte Finesse.** HSL, RGB, LUM, 3D qualifiers; picker, add/subtract; Matte Finesse (pre-filter, clean black/white, black/white clip, blur radius, in/out ratio, morph, shrink/grow); highlight. Spec: SPEC_COLOR 8.2. Accept: synthetic chart key golden; Matte Finesse operations unit-tested against CPU reference.
-- [ ] **M5-03 Power Windows.** Linear, circular, polygon, curve (Bezier), gradient; softness inside/outside, invert, transform, multiple windows per node with mask mode. Spec: SPEC_COLOR 8.3. Accept: analytic SDF tests; golden windows; GPU vs CPU max 1.
-- [ ] **M5-04 Tracker.** Point (KLT, Shi-Tomasi features, image pyramid) and planar (ECC) tracking for pan, tilt, zoom, rotate, perspective 3D; stabiliser; keyframable tracking data; optical flow retime uses the pyramid. Spec: SPEC_COLOR 8.4, EMAD 4.4. Accept: synthetic sequences with known motion tracked within 0.1 px RMS.
-- [ ] **M5-05 Blur, Sharpen, Mist.** Radius 0.50 neutral, H/V ratio 0.50, scaling, coring for sharpen, mist mix. Spec: SPEC_COLOR 8.5. Accept: neutral values are identity; GPU vs CPU 1e-5.
-- [ ] **M5-06 Key palette and Key Mixer.** Key input/output gain and offset (Key Output Gain default 1.00, range 0..2), qualifier/window/key-input combination, Key Mixer add/subtract and gain per input. Spec: SPEC_COLOR 6.5, 6.6. Accept: composition formula unit tests; golden key mixer graph.
-- [ ] **M5-07 Gallery.** Stills (grab still, EXR + DRX-like grade snapshot in RON), albums, PowerGrades, apply grade (append, replace), wipe against still. Spec: SPEC_COLOR 10. Accept: grab-apply round trip reproduces the frame exactly.
-- [ ] **M5-08 LUT browser and export.** Browse, preview thumbnails, apply to node, generate 17/33/65 `.cube` from a node or grade (including shaper), CDL import/export. Spec: SPEC_COLOR 9. Accept: exported LUT applied to the source matches the grade within LUT interpolation error (documented bound).
-- [ ] **M5-09 Grade management.** Copy/paste grades, append, ripple to selected clips, versions (local/remote), group pre/post clip, shared nodes propagation, reset grade. Spec: SPEC_COLOR 5, 10. Accept: unit tests for each operation; shared node edit propagates to all users in one undo step.
+- [x] **M5-01 Color Warper.** Hue-Saturation and Chroma-Luma meshes, pin/grab/smooth, resolution 6 to 16. Spec: SPEC_COLOR 8.1. Accept: identity mesh is identity (1e-6); golden warps.
+- [x] **M5-02 Qualifier and Matte Finesse.** HSL, RGB, LUM, 3D qualifiers; picker, add/subtract; Matte Finesse (pre-filter, clean black/white, black/white clip, blur radius, in/out ratio, morph, shrink/grow); highlight. Spec: SPEC_COLOR 8.2. Accept: synthetic chart key golden; Matte Finesse operations unit-tested against CPU reference.
+- [x] **M5-03 Power Windows.** Linear, circular, polygon, curve (Bezier), gradient; softness inside/outside, invert, transform, multiple windows per node with mask mode. Spec: SPEC_COLOR 8.3. Accept: analytic SDF tests; golden windows; GPU vs CPU max 1.
+- [x] **M5-04 Tracker.** Point (KLT, Shi-Tomasi features, image pyramid) and planar (ECC) tracking for pan, tilt, zoom, rotate, perspective 3D; stabiliser; keyframable tracking data; optical flow retime uses the pyramid. Spec: SPEC_COLOR 8.4, EMAD 4.4. Accept: synthetic sequences with known motion tracked within 0.1 px RMS.
+- [x] **M5-05 Blur, Sharpen, Mist.** Radius 0.50 neutral, H/V ratio 0.50, scaling, coring for sharpen, mist mix. Spec: SPEC_COLOR 8.5. Accept: neutral values are identity; GPU vs CPU 1e-5.
+- [x] **M5-06 Key palette and Key Mixer.** Key input/output gain and offset (Key Output Gain default 1.00, range 0..2), qualifier/window/key-input combination, Key Mixer add/subtract and gain per input. Spec: SPEC_COLOR 6.5, 6.6. Accept: composition formula unit tests; golden key mixer graph.
+- [x] **M5-07 Gallery.** Stills (grab still, EXR + DRX-like grade snapshot in RON), albums, PowerGrades, apply grade (append, replace), wipe against still. Spec: SPEC_COLOR 10. Accept: grab-apply round trip reproduces the frame exactly.
+- [x] **M5-08 LUT browser and export.** Browse, preview thumbnails, apply to node, generate 17/33/65 `.cube` from a node or grade (including shaper), CDL import/export. Spec: SPEC_COLOR 9. Accept: exported LUT applied to the source matches the grade within LUT interpolation error (documented bound).
+- [x] **M5-09 Grade management.** Copy/paste grades, append, ripple to selected clips, versions (local/remote), group pre/post clip, shared nodes propagation, reset grade. Spec: SPEC_COLOR 5, 10. Accept: unit tests for each operation; shared node edit propagates to all users in one undo step.
 
 ### M5 Verification Gate
 
