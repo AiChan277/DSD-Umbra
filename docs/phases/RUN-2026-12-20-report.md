@@ -132,8 +132,12 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-05 Flattened 3D renderer - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `crates/umbra-stage/src/flat3d.rs` (`Vertex3d`, `Mesh3d`, `Flat3dCamera` ortho & Stage-linked perspective, `Flat3dMaterial`, `Flat3dBuffer`, `skin_matrix`, `cube_mesh`, `uv_sphere_mesh`, `shade_flat3d_fragment`, `rasterize_flat3d_cpu`, `apply_outline_cpu`), `crates/umbra-stage/src/lib.rs`, `crates/umbra-stage/src/render_cpu.rs` (depth-sorted `Flat3d` layers, removed M7-05 `Unsupported` gate), `crates/umbra-core/src/composite.rs` (`is_3d_unsupported` -> `false`), `crates/umbra-stage/src/composite.rs` (`Plane3D`/`Camera3D`/`Light3D`/`Render3D`), `crates/umbra-app/src/stage_gpu.rs` (`render_flat3d_gpu` using `shaders/stage/flat3d_toon.wgsl`, `emit_outline_gpu` using `shaders/stage/outline.wgsl`, depth-sorted `Flat3d` in `enqueue_stage_scene_gpu`), `crates/umbra-app/src/composite_gpu.rs`.
   - What I thought: Kept CPU and GPU `flat3d_toon.wgsl` + `outline.wgsl` math 1:1 (including premultiplied RGBA32F output and G-buffer `[n_view.xyz, linear_depth]`) and cleared all 4 Composite 3D nodes alongside Stage `Flat3d`.
-- [ ] M7-06 Toon shading and outlines - NOT STARTED
-- [ ] M7-07 3D camera link - NOT STARTED
+- [~] M7-06 Toon shading and outlines - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-stage/src/flat3d.rs` (`inverted_hull_mesh`, `shade_mtoon_fragment`), `crates/umbra-app/tests/flat3d_toon_gpu.rs` (GPU `flat3d_toon.wgsl` + `outline.wgsl` parity across Toon/Flat/Silhouette + inverted hull + MToon check).
+  - What I thought: Reused `flat3d_toon.wgsl` and `outline.wgsl` directly on GPU and added CPU inverted-hull extrusion with reversed winding for back-face silhouette shells.
+- [~] M7-07 3D camera link - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-app/tests/stage_camera_link.rs` (verifies `Flat3dCamera::from_stage_camera` matches 2D `project_world_point` + `layer_inverse_homography` parallax within `0.25 px` across 24/35/50/85 mm and depths 0/-120/-350 cm).
+  - What I thought: Sharing `perspective_matrix` and `cam.view` directly guarantees exact pinhole intrinsics lock between Flattened 3D layers and multiplane 2D layers with zero drift.
 - [ ] M7-08 ozz-animation runtime - NOT STARTED
 - [ ] M7-09 glTF and VRM animation - NOT STARTED
 - [ ] M7-10 Assimp import - NOT STARTED

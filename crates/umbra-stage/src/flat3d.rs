@@ -110,6 +110,54 @@ impl Flat3dMaterial {
     }
 }
 
+/// Build an inverted-hull outline extrusion mesh (`SPEC_STAGE_PAGE.md` §9.2; M7-06):
+/// extrudes every vertex along its unit normal by `thickness_cm` and flips triangle winding
+/// so back-face culling draws only the outer silhouette shell.
+#[must_use]
+pub fn inverted_hull_mesh(mesh: &Mesh3d, thickness_cm: f32) -> Mesh3d {
+    let t = thickness_cm.max(0.0);
+    let vertices = mesh
+        .vertices
+        .iter()
+        .map(|v| {
+            let n = Vec3::from_array(v.normal).normalize_or(Vec3::Z);
+            let p = Vec3::from_array(v.position) + n * t;
+            Vertex3d { position: p.to_array(), ..*v }
+        })
+        .collect();
+    let mut indices = Vec::with_capacity(mesh.indices.len());
+    for &tri in mesh.indices.as_chunks::<3>().0 {
+        indices.extend_from_slice(&[tri[0], tri[2], tri[1]]);
+    }
+    Mesh3d { name: format!("{}_hull", mesh.name), vertices, indices }
+}
+
+/// Evaluate MToon-style emissive + shade-shift tinted ramp (`SPEC_STAGE_PAGE.md` §9.2; M7-06).
+#[must_use]
+pub fn shade_mtoon_fragment(
+    n_view: Vec3,
+    mat: &Flat3dMaterial,
+    shade_shift: f32,
+    emissive_rgb: [f32; 3],
+) -> [f32; 4] {
+    let n = n_view.normalize_or(Vec3::Z);
+    let base = [mat.base_rgba[0], mat.base_rgba[1], mat.base_rgba[2]];
+    let a = mat.base_rgba[3];
+    let ldir = Vec3::from_array(mat.light_dir_view).normalize_or(Vec3::Z);
+    let ndl = (n.dot(ldir) * 0.5 + 0.5 + shade_shift).clamp(0.0, 1.0);
+    let bands = f32::from(mat.toon_bands.max(1));
+    let soft = mat.band_softness.max(1e-3);
+    let q = (ndl * bands).floor() / bands;
+    let fr = (ndl * bands).fract();
+    let ramp = q + smoothstep(1.0 - soft, 1.0, fr) / bands;
+    let rim = (1.0 - n.z.max(0.0)).powf(4.0) * mat.rim_strength;
+    let c = [0, 1, 2].map(|i| {
+        let lit = mat.shade_color[i] + (1.0 - mat.shade_color[i]) * ramp;
+        base[i] * (lit + mat.ambient) + rim + emissive_rgb[i]
+    });
+    [c[0] * a, c[1] * a, c[2] * a, a]
+}
+
 /// Output buffers of a flattened 3D render pass (colour + view-normal/linear-depth G-buffer).
 #[derive(Debug, Clone)]
 pub struct Flat3dBuffer {
