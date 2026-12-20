@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use umbra_app::stage_gpu::{
     emit_blend, emit_layer_project, emit_penumbra_blur_separable, emit_penumbra_disk,
-    emit_shadow_screen, upload_rgba32f_view,
+    emit_shadow_screen, enqueue_stage_scene_gpu, upload_rgba32f_view,
 };
 use umbra_gpu::device::{GpuConfig, GpuDevice};
 use umbra_gpu::graph::{BindingResourceDesc, RenderGraph};
@@ -208,4 +208,254 @@ fn stage_vg_stg_003_004_005_penumbra_magnification_and_screen() {
         }
     }
     assert!(max_err <= 1e-4, "shadow_screen two-lamp GPU vs CPU max err {max_err}");
+}
+
+#[test]
+fn stage_a6_07_multi_caster_and_unoccluded_light_match_cpu() {
+    use std::collections::BTreeMap;
+    use umbra_core::ids::{MediaId, SceneNodeId};
+    use umbra_core::scene::{
+        Anim, Camera, CameraShake, Diffuser, Flicker, Light, LightKind, SceneNode, SceneNodeKind,
+        StageScene, Transform3,
+    };
+    use umbra_core::timeline::CompositeMode;
+    use umbra_stage::eval::evaluate_scene;
+    use umbra_stage::render_cpu::{MediaResolver, render_diffuser_cpu};
+
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open gpu");
+    let mut pool = TexturePool::new(gpu.default_pool_budget());
+    let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+    let mut shaders = ShaderCache::new(shaders_dir);
+
+    let (w, h) = (128u32, 72u32);
+    let root = SceneNodeId::from_u128(1);
+    let cam = SceneNodeId::from_u128(2);
+    let diff = SceneNodeId::from_u128(3);
+    let lamp = SceneNodeId::from_u128(4);
+    let pup_a = SceneNodeId::from_u128(5);
+    let pup_b = SceneNodeId::from_u128(6);
+    let m_a = MediaId::from_u128(10);
+    let m_b = MediaId::from_u128(11);
+
+    let base_nodes = vec![
+        SceneNode {
+            id: root,
+            name: "root".into(),
+            parent: None,
+            transform: Transform3::default(),
+            visible: true,
+            locked: false,
+            kind: SceneNodeKind::Group,
+        },
+        SceneNode {
+            id: cam,
+            name: "cam".into(),
+            parent: Some(root),
+            transform: Transform3::default(),
+            visible: true,
+            locked: false,
+            kind: SceneNodeKind::Camera(Box::new(Camera {
+                focal_length_mm: Anim::fixed(35.0),
+                sensor_width_mm: 24.89,
+                f_stop: Anim::fixed(4.0),
+                focus_distance_cm: Anim::fixed(100.0),
+                dof_enabled: false,
+                shake: CameraShake {
+                    enabled: false,
+                    amplitude_cm: 0.0,
+                    rotation_deg: 0.0,
+                    frequency_hz: 1.0,
+                    seed: 1,
+                },
+            })),
+        },
+        SceneNode {
+            id: diff,
+            name: "diff".into(),
+            parent: Some(root),
+            transform: Transform3 {
+                position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-120.0)],
+                ..Transform3::default()
+            },
+            visible: true,
+            locked: false,
+            kind: SceneNodeKind::Diffuser(Box::new(Diffuser {
+                size_cm: [160.0, 90.0],
+                transmittance: Anim::fixed(0.65),
+                scatter_sigma_cm: Anim::fixed(0.25),
+                sss_tint: [1.0, 0.97, 0.92],
+                weave_strength: Anim::fixed(0.03),
+                weave_pitch_mm: 0.6,
+                wrinkle_cm: Anim::fixed(0.0),
+                seed: 3,
+            })),
+        },
+        SceneNode {
+            id: lamp,
+            name: "lamp".into(),
+            parent: Some(root),
+            transform: Transform3 {
+                position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-260.0)],
+                ..Transform3::default()
+            },
+            visible: true,
+            locked: false,
+            kind: SceneNodeKind::Light(Box::new(Light {
+                kind: LightKind::Point,
+                radius_cm: Anim::fixed(1.2),
+                area_size_cm: [Anim::fixed(2.4), Anim::fixed(2.4)],
+                angular_diameter_deg: Anim::fixed(0.53),
+                temperature_k: Anim::fixed(3200.0),
+                gel_rgb: [1.0, 0.9, 0.8],
+                intensity: Anim::fixed(1.4),
+                spot_inner_deg: Anim::fixed(25.0),
+                spot_outer_deg: Anim::fixed(40.0),
+                flicker: Flicker {
+                    enabled: true,
+                    amount: 0.25,
+                    frequency_hz: 6.0,
+                    octaves: 3,
+                    position_jitter_cm: 0.0,
+                    seed: 5,
+                },
+                casts_shadows: true,
+            })),
+        },
+    ];
+
+    let empty_resolver: &MediaResolver<'_> = &|_| None;
+    let curves = BTreeMap::new();
+
+    // Case 1: unoccluded light with casts_shadows=true and zero casters must light diffuser (not black).
+    let unocc_scene = StageScene {
+        root,
+        name: "unocc".into(),
+        resolution: [w, h],
+        active_camera: Some(cam),
+        post: Vec::new(),
+        nodes: base_nodes.clone(),
+    };
+    let ev_unocc = evaluate_scene(&unocc_scene, &curves, 12.0, 24.0);
+    let cpu_unocc = render_diffuser_cpu(&ev_unocc, w, h, empty_resolver).expect("cpu unocc");
+    let mut g_u = RenderGraph::new();
+    let out_u = enqueue_stage_scene_gpu(
+        &gpu,
+        &mut g_u,
+        &unocc_scene,
+        &curves,
+        12.0,
+        24.0,
+        [w, h],
+        "unocc",
+        empty_resolver,
+    )
+    .expect("gpu unocc");
+    let gpu_unocc =
+        g_u.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, out_u).expect("rb");
+    assert!(
+        gpu_unocc[(h / 2 * w + w / 2) as usize][0] > 0.05,
+        "unoccluded diffuser must not be black"
+    );
+    let err_u = cpu_unocc
+        .iter()
+        .zip(gpu_unocc.iter())
+        .flat_map(|(a, b)| (0..3).map(move |c| (a[c] - b[c]).abs()))
+        .fold(0.0_f32, f32::max);
+    assert!(err_u <= 2e-4, "unoccluded GPU vs CPU err {err_u}");
+
+    // Case 2: two overlapping colored shadow casters accumulate both shadows cleanly.
+    let mut two_nodes = base_nodes;
+    two_nodes.push(SceneNode {
+        id: pup_a,
+        name: "pup_a".into(),
+        parent: Some(root),
+        transform: Transform3 {
+            position: [Anim::fixed(-12.0), Anim::fixed(0.0), Anim::fixed(-170.0)],
+            ..Transform3::default()
+        },
+        visible: true,
+        locked: false,
+        kind: SceneNodeKind::Layer {
+            media: Some(m_a),
+            size_cm: [50.0, 50.0],
+            composite: CompositeMode::Normal,
+            opacity: Anim::fixed(1.0),
+            casts_shadow: true,
+            receives_light: false,
+            mattes: Vec::new(),
+        },
+    });
+    two_nodes.push(SceneNode {
+        id: pup_b,
+        name: "pup_b".into(),
+        parent: Some(root),
+        transform: Transform3 {
+            position: [Anim::fixed(12.0), Anim::fixed(0.0), Anim::fixed(-190.0)],
+            ..Transform3::default()
+        },
+        visible: true,
+        locked: false,
+        kind: SceneNodeKind::Layer {
+            media: Some(m_b),
+            size_cm: [50.0, 50.0],
+            composite: CompositeMode::Normal,
+            opacity: Anim::fixed(1.0),
+            casts_shadow: true,
+            receives_light: false,
+            mattes: Vec::new(),
+        },
+    });
+    let multi_scene = StageScene {
+        root,
+        name: "multi".into(),
+        resolution: [w, h],
+        active_camera: Some(cam),
+        post: Vec::new(),
+        nodes: two_nodes,
+    };
+    let resolver: &MediaResolver<'_> = &|id| {
+        if id == m_a {
+            Some((32, 32, vec![[0.85, 0.25, 0.25, 0.9]; 32 * 32]))
+        } else if id == m_b {
+            Some((32, 32, vec![[0.25, 0.80, 0.85, 0.9]; 32 * 32]))
+        } else {
+            None
+        }
+    };
+    let ev_m = evaluate_scene(&multi_scene, &curves, 12.0, 24.0);
+    let cpu_m = render_diffuser_cpu(&ev_m, w, h, resolver).expect("cpu multi");
+    let mut g_m = RenderGraph::new();
+    let out_m = enqueue_stage_scene_gpu(
+        &gpu,
+        &mut g_m,
+        &multi_scene,
+        &curves,
+        12.0,
+        24.0,
+        [w, h],
+        "multi",
+        resolver,
+    )
+    .expect("gpu multi");
+    let gpu_m = g_m.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, out_m).expect("rb");
+    let mut err_m = 0.0_f32;
+    let mut err_pos = (0u32, 0u32);
+    let mut err_vals = ([0.0_f32; 4], [0.0_f32; 4]);
+    for idx in 0..cpu_m.len() {
+        for c in 0..3 {
+            let d = (cpu_m[idx][c] - gpu_m[idx][c]).abs();
+            if d > err_m {
+                err_m = d;
+                err_pos = ((idx as u32) % w, (idx as u32) / w);
+                err_vals = (cpu_m[idx], gpu_m[idx]);
+            }
+        }
+    }
+    assert!(
+        err_m <= 2e-4,
+        "multi-caster GPU vs CPU max err {err_m} at {:?}: cpu={:?} gpu={:?}",
+        err_pos,
+        err_vals.0,
+        err_vals.1
+    );
 }

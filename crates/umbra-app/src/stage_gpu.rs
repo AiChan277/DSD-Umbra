@@ -749,6 +749,34 @@ pub fn emit_shadow_screen(
     Ok(out)
 }
 
+/// Emit `stage/shadow_accum.wgsl` to combine one caster's blurred transmittance into the
+/// lamp-space accumulation buffer (`SPEC_STAGE` §3.4).
+pub fn emit_shadow_accum(
+    graph: &mut RenderGraph,
+    name: String,
+    acc: BindingResourceDesc,
+    layer_t: BindingResourceDesc,
+    dst_dims: [u32; 2],
+) -> Result<VirtualImageId, GpuError> {
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "stage/shadow_accum.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: acc },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc { group: 1, binding: 0, resource: layer_t },
+        ],
+    })?;
+    Ok(out)
+}
+
 /// Emit `compositing/blend_modes.wgsl` (`mode` matches `CompositeMode` discriminant).
 #[allow(clippy::too_many_arguments)]
 pub fn emit_blend(
@@ -1203,6 +1231,7 @@ pub fn enqueue_stage_scene_gpu(
     }
     let [w, h] = dst_dims;
     let black_id = emit_solid_gpu(graph, format!("{tag}_bg"), dst_dims, [0.0, 0.0, 0.0, 1.0])?;
+    let unocc_id = emit_solid_gpu(graph, format!("{tag}_unocc"), dst_dims, [1.0, 1.0, 1.0, 1.0])?;
     let mut cur = BindingResourceDesc::SampledTextureWhole(black_id);
     let mut cur_id: Option<VirtualImageId> = Some(black_id);
 
@@ -1220,7 +1249,7 @@ pub fn enqueue_stage_scene_gpu(
         let mut screen_acc: Option<VirtualImageId> = None;
         for (li_idx, light) in ev.lights.iter().enumerate() {
             // Build lamp-space transmittance map on GPU for shadow-casting layers.
-            let mut tr_res = BindingResourceDesc::SampledTextureWhole(black_id);
+            let mut tr_id = unocc_id;
             if light.casts_shadows {
                 for (si, layer) in ev.layers.iter().enumerate() {
                     if !layer.casts_shadow {
@@ -1235,21 +1264,33 @@ pub fn enqueue_stage_scene_gpu(
                     ) else {
                         continue;
                     };
-                    let (sw, sh, src_rgba) = layer.media.and_then(resolver).unwrap_or_else(|| {
-                        (
-                            256,
-                            256,
-                            umbra_stage::render_cpu::default_layer_rgba(&layer.name, 256, 256),
-                        )
-                    });
-                    let t_occ = umbra_stage::shadow::puppet_to_transmittance(&src_rgba, 0.35);
-                    let src_v = upload_rgba32f_view(
-                        gpu,
-                        &format!("{tag}_d{li_idx}_s{si}_src"),
-                        sw,
-                        sh,
-                        &t_occ,
-                    );
+                    let (sw, sh, src_v) = if let Some((sw, sh, src_rgba)) =
+                        layer.media.and_then(resolver)
+                    {
+                        let t_occ = umbra_stage::shadow::puppet_to_transmittance(&src_rgba, 0.35);
+                        let v = upload_rgba32f_view(
+                            gpu,
+                            &format!("{tag}_d{li_idx}_s{si}_src"),
+                            sw,
+                            sh,
+                            &t_occ,
+                        );
+                        (sw, sh, v)
+                    } else {
+                        let (sw, sh) = (256_u32, 256_u32);
+                        let v = gpu.get_or_upload_static_rgba32f_view(
+                            (&layer.name, true, sw, sh),
+                            || {
+                                let src_rgba = umbra_stage::render_cpu::default_layer_rgba(
+                                    &layer.name,
+                                    sw,
+                                    sh,
+                                );
+                                umbra_stage::shadow::puppet_to_transmittance(&src_rgba, 0.35)
+                            },
+                        );
+                        (sw, sh, v)
+                    };
                     let lamp_uv = umbra_stage::glam::Vec2::new(
                         0.5 + (light.position_cm.x - df_pos.x) / df.size_cm[0].max(1e-4),
                         0.5 - (light.position_cm.y - df_pos.y) / df.size_cm[1].max(1e-4),
@@ -1283,9 +1324,16 @@ pub fn enqueue_stage_scene_gpu(
                         dst_dims,
                         sigma_eq_px,
                     )?;
-                    tr_res = BindingResourceDesc::SampledTextureWhole(blurred);
+                    tr_id = emit_shadow_accum(
+                        graph,
+                        format!("{tag}_d{li_idx}_s{si}_acc"),
+                        BindingResourceDesc::SampledTextureWhole(tr_id),
+                        BindingResourceDesc::SampledTextureWhole(blurred),
+                        dst_dims,
+                    )?;
                 }
             }
+            let tr_res = BindingResourceDesc::SampledTextureWhole(tr_id);
             let lamp_uv = [
                 0.5 + (light.position_cm.x - df_pos.x) / df.size_cm[0].max(1e-4),
                 0.5 - (light.position_cm.y - df_pos.y) / df.size_cm[1].max(1e-4),
@@ -1303,7 +1351,7 @@ pub fn enqueue_stage_scene_gpu(
                 lamp_dist_h,
                 light.intensity,
                 lamp_rgb,
-                if light.light.flicker.enabled { light.light.flicker.amount } else { 0.0 },
+                0.0, // eval::evaluate_scene already scaled light.intensity by flicker gain (A6-14)
                 df.transmittance,
                 df.weave_strength,
                 weave_freq,
@@ -1353,9 +1401,8 @@ pub fn enqueue_stage_scene_gpu(
         {
             continue;
         }
-        let (sw, sh, src_rgba) = layer.media.and_then(resolver).unwrap_or_else(|| {
-            (256, 256, umbra_stage::render_cpu::default_layer_rgba(&layer.name, 256, 256))
-        });
+        let resolved = layer.media.and_then(resolver);
+        let (sw, sh) = resolved.as_ref().map_or((256_u32, 256_u32), |(w0, h0, _)| (*w0, *h0));
         let Some(inv_h) = umbra_stage::camera::layer_inverse_homography(
             cam,
             layer.world,
@@ -1367,7 +1414,13 @@ pub fn enqueue_stage_scene_gpu(
         ) else {
             continue;
         };
-        let src_v = upload_rgba32f_view(gpu, &format!("{tag}_l{li}_src"), sw, sh, &src_rgba);
+        let src_v = if let Some((_, _, src_rgba)) = resolved {
+            upload_rgba32f_view(gpu, &format!("{tag}_l{li}_src"), sw, sh, &src_rgba)
+        } else {
+            gpu.get_or_upload_static_rgba32f_view((&layer.name, false, sw, sh), || {
+                umbra_stage::render_cpu::default_layer_rgba(&layer.name, sw, sh)
+            })
+        };
         let mut layer_id = emit_layer_project(
             graph,
             format!("{tag}_l{li}_proj"),

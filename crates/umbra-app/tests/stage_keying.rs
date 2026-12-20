@@ -40,6 +40,17 @@ fn stage_keyer_green_screen_chart_and_light_wrap_parity() {
     let mut shaders = ShaderCache::new(shaders_dir);
     let src_view = upload_rgba32f_view(&gpu, "gs-src", W, H, &src);
 
+    // Analytic SPEC_STAGE §8.1 chroma-key distance between pure foreground and key screen:
+    // YCbCr projection is linear, so mixed edge pixel `cov * fg + (1-cov) * key` has d = cov * d_fg.
+    let ycbcr_w = |c: [f32; 3], k: [f32; 3], lw: f32| -> [f32; 3] {
+        let y = c[0] * k[0] + c[1] * k[1] + c[2] * k[2];
+        [y * lw, (c[2] - y) / (2.0 * (1.0 - k[2])), (c[0] - y) / (2.0 * (1.0 - k[0]))]
+    };
+    let smoothstep = |e0: f32, e1: f32, x: f32| -> f32 {
+        let t = ((x - e0) / (e1 - e0).max(1e-6)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+
     for spill_method in [
         SpillMethod::Average,
         SpillMethod::DoubleAverage,
@@ -67,18 +78,38 @@ fn stage_keyer_green_screen_chart_and_light_wrap_parity() {
         assert!(max_err <= 1e-4, "keyer {spill_method:?} GPU vs CPU max err {max_err}");
 
         if spill_method == SpillMethod::Average {
+            let key_ycc = ycbcr_w(ks.key_rgb, ks.luma_k, ks.luma_weight);
+            let fg_ycc = ycbcr_w([0.85, 0.25, 0.15], ks.luma_k, ks.luma_weight);
+            let d_fg = ((fg_ycc[0] - key_ycc[0]).powi(2)
+                + (fg_ycc[1] - key_ycc[1]).powi(2)
+                + (fg_ycc[2] - key_ycc[2]).powi(2))
+            .sqrt();
+            let mut partial_edges = 0usize;
             for y in 0..H {
                 for x in 0..W {
                     let i = (y * W + x) as usize;
+                    let cov = analytic_a[i];
+                    let expected =
+                        smoothstep(ks.tol_in, ks.tol_out.max(ks.tol_in + 1e-4), cov * d_fg);
                     let r = (x as f32 - 31.5).hypot(y as f32 - 31.5);
                     if (r - 16.0).abs() > 2.5 {
                         assert!(
-                            (gpu_img[i][3] - analytic_a[i]).abs() <= 1.0 / 255.0,
+                            (gpu_img[i][3] - expected).abs() <= 1.0 / 255.0,
                             "interior alpha mismatch at ({x},{y})"
+                        );
+                    } else {
+                        if expected > 0.05 && expected < 0.95 {
+                            partial_edges += 1;
+                        }
+                        assert!(
+                            (gpu_img[i][3] - expected).abs() <= 4.0 / 255.0,
+                            "edge alpha mismatch at ({x},{y}): got {} expected {expected}",
+                            gpu_img[i][3]
                         );
                     }
                 }
             }
+            assert!(partial_edges >= 10, "expected >=10 partial edge pixels, got {partial_edges}");
         }
     }
 

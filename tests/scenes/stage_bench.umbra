@@ -422,17 +422,17 @@ UmbraFile(
                     ),
                     SceneNode(
                         id: "0000000000000000000000006B",
-                        name: "layer_bg",
+                        name: "layer_fg_mid",
                         parent: Some("00000000000000000000000068"),
                         transform: Transform3(
                             position: (Anim(
-                                value: 0.0,
+                                value: -25.0,
                                 curve: None,
                             ), Anim(
                                 value: 0.0,
                                 curve: None,
                             ), Anim(
-                                value: -350.0,
+                                value: -140.0,
                                 curve: None,
                             )),
                             rotation_deg: (Anim(
@@ -470,10 +470,71 @@ UmbraFile(
                         locked: false,
                         kind: Layer(
                             media: None,
-                            size_cm: (320.0, 180.0),
+                            size_cm: (110.0, 62.0),
                             composite: Normal,
                             opacity: Anim(
+                                value: 0.85,
+                                curve: None,
+                            ),
+                            casts_shadow: false,
+                            receives_light: false,
+                            mattes: [],
+                        ),
+                    ),
+                    SceneNode(
+                        id: "0000000000000000000000006F",
+                        name: "layer_fg_near",
+                        parent: Some("00000000000000000000000068"),
+                        transform: Transform3(
+                            position: (Anim(
+                                value: 30.0,
+                                curve: None,
+                            ), Anim(
+                                value: -10.0,
+                                curve: None,
+                            ), Anim(
+                                value: -100.0,
+                                curve: None,
+                            )),
+                            rotation_deg: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                            scale: (Anim(
                                 value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            ), Anim(
+                                value: 1.0,
+                                curve: None,
+                            )),
+                            anchor: (Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            ), Anim(
+                                value: 0.0,
+                                curve: None,
+                            )),
+                        ),
+                        visible: true,
+                        locked: false,
+                        kind: Layer(
+                            media: None,
+                            size_cm: (80.0, 45.0),
+                            composite: Normal,
+                            opacity: Anim(
+                                value: 0.85,
                                 curve: None,
                             ),
                             casts_shadow: false,
@@ -483,7 +544,7 @@ UmbraFile(
                     ),
                     SceneNode(
                         id: "0000000000000000000000006C",
-                        name: "puppet_fg",
+                        name: "puppet_shadow",
                         parent: Some("00000000000000000000000068"),
                         transform: Transform3(
                             position: (Anim(

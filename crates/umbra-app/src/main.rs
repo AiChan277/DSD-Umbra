@@ -290,6 +290,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         let file = umbra_core::io::load(scene_path)?;
         let base_dir = scene_path.parent().unwrap_or_else(|| Path::new("."));
         let mut renderer = render_gpu::GpuRenderer::new(&gpu_cfg, shaders_dir)?;
+        // Warm ShaderCache pipelines once before timing steady-state 24 fps playback.
+        renderer.render_frame_gpu_only(&file, 0, Some(base_dir))?;
         let target_frames = (cli.seconds.max(1.0) * 24.0).round() as usize;
         let budget_ms = 1000.0 / 24.0;
         let mut times = Vec::with_capacity(target_frames);
@@ -317,7 +319,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             p95,
             max_ms
         );
-        return Ok(ExitCode::SUCCESS);
+        return if dropped > 0 {
+            eprintln!("playback-bench FAIL: {dropped} dropped frames (budget {budget_ms:.3} ms)");
+            Ok(ExitCode::FAILURE)
+        } else {
+            Ok(ExitCode::SUCCESS)
+        };
     }
     if cli.validate_shaders {
         let shaders_dir = resolve_shaders_dir(&cli.shaders)?;

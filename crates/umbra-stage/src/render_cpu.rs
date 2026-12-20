@@ -198,7 +198,7 @@ pub fn render_diffuser_cpu(
             lamp_dist_h,
             light.intensity,
             lamp_rgb,
-            if light.light.flicker.enabled { light.light.flicker.amount } else { 0.0 },
+            0.0, // A6-14: eval::evaluate_scene already scaled light.intensity by flicker.
             df.transmittance,
             df.weave_strength,
             weave_freq,

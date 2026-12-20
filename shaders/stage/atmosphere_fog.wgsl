@@ -27,6 +27,11 @@ struct FogParams {
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     if (!in_bounds(id)) { return; }
+    let px = load_src(vec2i(id.xy));
+    if (all(px == vec4f(0.0))) {
+        textureStore(dst_img, vec2i(id.xy), vec4f(0.0));
+        return;
+    }
     let dims = vec2f(textureDimensions(dst_img));
     let ndc = ((vec2f(id.xy) + vec2f(0.5)) / dims) * 2.0 - vec2f(1.0);
     let raw_v = vec3f(ndc.x * F.cam.x * F.cam.y, -ndc.y * F.cam.x, -1.0);
@@ -47,6 +52,5 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let hg_d = max(F.cam.z + F.cam.w * dot(diff, diff), 1e-4);
     let phase4pi = F.sun.w / (hg_d * sqrt(hg_d));
     let inscatter = (1.0 - T) * (F.amb.rgb + F.sun.rgb * phase4pi);
-    let px = load_src(vec2i(id.xy));
     textureStore(dst_img, vec2i(id.xy), vec4f(px.rgb * T + inscatter * px.a, px.a));
 }

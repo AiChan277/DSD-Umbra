@@ -44,10 +44,17 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let r2 = dot(d, d) + dl * dl;
     let cos_t = dl / sqrt(r2);
     let e = SP.lamp.w * cos_t * cos_t * cos_t / (r2 / (dl * dl));
-    let flick = 1.0 + SP.lamp_col.w * fbm(SP.anim.x * SP.anim.y, u32(SP.anim.z), u32(SP.fabric.w) + 17u);
+    var flick = 1.0;
+    if (SP.lamp_col.w != 0.0) {
+        flick = 1.0 + SP.lamp_col.w * fbm(SP.anim.x * SP.anim.y, u32(SP.anim.z), u32(SP.fabric.w) + 17u);
+    }
     let t = load_src(vec2i(id.xy));
     let occ = clamp(t.a, 0.0, 1.0);
     let pass_through = vec3f(1.0 - occ) + occ * t.rgb;
-    let L = SP.lamp_col.rgb * e * flick * SP.fabric.x * weave(uv * vec2f(aspect, 1.0)) * pass_through;
+    var wv = 1.0;
+    if (SP.fabric.y != 0.0) {
+        wv = weave(uv * vec2f(aspect, 1.0));
+    }
+    let L = SP.lamp_col.rgb * e * flick * SP.fabric.x * wv * pass_through;
     textureStore(dst_img, vec2i(id.xy), vec4f(L, 1.0));
 }

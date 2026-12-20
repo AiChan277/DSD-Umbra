@@ -493,6 +493,7 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
             let diff = SceneNodeId::from_u128(202);
             let l1 = SceneNodeId::from_u128(203);
             let l2 = SceneNodeId::from_u128(204);
+            let l3 = SceneNodeId::from_u128(207);
             let lamp = SceneNodeId::from_u128(205);
             let atm = SceneNodeId::from_u128(206);
             p.stage_scenes.push(StageScene {
@@ -556,19 +557,39 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
                     },
                     SceneNode {
                         id: l1,
-                        name: "layer_bg".into(),
+                        name: "layer_fg_mid".into(),
                         parent: Some(root),
                         transform: Transform3 {
-                            position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-350.0)],
+                            position: [Anim::fixed(-25.0), Anim::fixed(0.0), Anim::fixed(-140.0)],
                             ..Transform3::default()
                         },
                         visible: true,
                         locked: false,
                         kind: SceneNodeKind::Layer {
                             media: None,
-                            size_cm: [320.0, 180.0],
+                            size_cm: [110.0, 62.0],
                             composite: CompositeMode::Normal,
-                            opacity: Anim::fixed(1.0),
+                            opacity: Anim::fixed(0.85),
+                            casts_shadow: false,
+                            receives_light: false,
+                            mattes: Vec::new(),
+                        },
+                    },
+                    SceneNode {
+                        id: l3,
+                        name: "layer_fg_near".into(),
+                        parent: Some(root),
+                        transform: Transform3 {
+                            position: [Anim::fixed(30.0), Anim::fixed(-10.0), Anim::fixed(-100.0)],
+                            ..Transform3::default()
+                        },
+                        visible: true,
+                        locked: false,
+                        kind: SceneNodeKind::Layer {
+                            media: None,
+                            size_cm: [80.0, 45.0],
+                            composite: CompositeMode::Normal,
+                            opacity: Anim::fixed(0.85),
                             casts_shadow: false,
                             receives_light: false,
                             mattes: Vec::new(),
@@ -576,7 +597,7 @@ pub fn build(name: &str) -> anyhow::Result<Project> {
                     },
                     SceneNode {
                         id: l2,
-                        name: "puppet_fg".into(),
+                        name: "puppet_shadow".into(),
                         parent: Some(root),
                         transform: Transform3 {
                             position: [Anim::fixed(0.0), Anim::fixed(0.0), Anim::fixed(-205.0)],

@@ -9,35 +9,42 @@ pub const fn hash_u32(x: u32) -> u32 {
     (word >> 22) ^ word
 }
 
-fn rand01(i: i32, seed: u32) -> f32 {
-    ((hash_u32((i as u32) ^ hash_u32(seed)) >> 8) as f32) * (1.0 / 16_777_216.0)
+fn rand_i(i: i32, seed: u32) -> i32 {
+    let q11 = (hash_u32((i as u32) ^ hash_u32(seed)) >> 21) as i32;
+    q11 * 2 - 2047
 }
 
-/// Smooth value noise in [-1, 1].
+fn value_noise_i(t: f32, seed: u32) -> i32 {
+    let ft = t.floor();
+    let i = ft as i32;
+    let f = t - ft;
+    let q = (f * 1024.0).clamp(0.0, 1024.0) as u32;
+    let u_q = ((q * q * (3072 - 2 * q)) >> 20) as i32;
+    let a = rand_i(i, seed);
+    let b = rand_i(i.wrapping_add(1), seed);
+    a * 1024 + (b - a) * u_q
+}
+
+/// Smooth value noise in [-1, 1], integer-exact between CPU and `shaders/common/noise.wgsl`.
 #[must_use]
 pub fn value_noise(t: f32, seed: u32) -> f32 {
-    let i = t.floor() as i32;
-    let f = t - t.floor();
-    let u = f * f * (-2.0_f32).mul_add(f, 3.0);
-    let a = rand01(i, seed);
-    let b = rand01(i + 1, seed);
-    (b - a).mul_add(u, a).mul_add(2.0, -1.0)
+    value_noise_i(t, seed) as f32 * (1.0 / 2_097_152.0)
 }
 
 /// Fractal Brownian motion: `octaves` layers, lacunarity 2, gain 0.5, normalized to [-1, 1].
 #[must_use]
 pub fn fbm(t: f32, octaves: u8, seed: u32) -> f32 {
-    let mut sum = 0.0;
-    let mut amp = 1.0;
-    let mut norm = 0.0;
-    let mut freq = 1.0;
-    for o in 0..octaves.max(1) {
-        sum += amp * value_noise(t * freq, seed.wrapping_add(u32::from(o)));
-        norm += amp;
-        amp *= 0.5;
+    let n = u32::from(octaves).clamp(1, 8);
+    let mut sum_i = 0_i32;
+    let mut norm_i = 0_i32;
+    let mut freq = 1.0_f32;
+    for o in 0..n {
+        let w = (256_u32 >> o) as i32;
+        sum_i += value_noise_i(t * freq, seed.wrapping_add(o)) * w;
+        norm_i += w;
         freq *= 2.0;
     }
-    sum / norm
+    (sum_i / norm_i) as f32 * (1.0 / 2_097_152.0)
 }
 
 /// Flicker multiplier at time `seconds`: `1 + amount · fbm(seconds · freq)`, clamped >= 0.

@@ -13,22 +13,36 @@ struct PenumbraParams {
 
 @group(1) @binding(0) var<uniform> PB: PenumbraParams;
 
+var<workgroup> wg_w: array<f32, 257>;
+
 @compute @workgroup_size(8, 8, 1)
-fn cs_main(@builtin(global_invocation_id) id: vec3u) {
-    if (!in_bounds(id)) { return; }
+fn cs_main(
+    @builtin(global_invocation_id) id: vec3u,
+    @builtin(local_invocation_index) li: u32,
+) {
     let sigma = PB.a.x;
+    let r = min(i32(ceil(3.0 * sigma)), 256);
+    if (sigma >= 0.3) {
+        let inv_2s2 = -0.5 / (sigma * sigma);
+        for (var k = li; k <= u32(r); k = k + 64u) {
+            wg_w[k] = exp(f32(k * k) * inv_2s2);
+        }
+    }
+    workgroupBarrier();
+    if (!in_bounds(id)) { return; }
     if (sigma < 0.3) {
         textureStore(dst_img, vec2i(id.xy), load_src(vec2i(id.xy)));
         return;
     }
-    let r = min(i32(ceil(3.0 * sigma)), 256);
     let dir = vec2i(i32(PB.a.y), i32(PB.a.z));
-    var acc = vec4f(0.0);
-    var wsum = 0.0;
-    for (var i = -r; i <= r; i = i + 1) {
-        let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
-        acc = acc + w * load_src(vec2i(id.xy) + dir * i);
-        wsum = wsum + w;
+    let xy = vec2i(id.xy);
+    var acc = load_src(xy);
+    var wsum = 1.0;
+    for (var i = 1; i <= r; i = i + 1) {
+        let w = wg_w[u32(i)];
+        let d = dir * i;
+        acc = acc + w * (load_src(xy - d) + load_src(xy + d));
+        wsum = wsum + 2.0 * w;
     }
-    textureStore(dst_img, vec2i(id.xy), acc / wsum);
+    textureStore(dst_img, xy, acc / wsum);
 }

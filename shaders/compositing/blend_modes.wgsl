@@ -132,6 +132,18 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let fa = fg.a * op;
+    if (fa <= 0.0) {
+        textureStore(dst_img, p, bg);
+        return;
+    }
+    if (mode == 0 && fg.a > 1e-6) {
+        textureStore(
+            dst_img,
+            p,
+            vec4f(fg.rgb * op + (1.0 - fa) * bg.rgb, fa + bg.a * (1.0 - fa)),
+        );
+        return;
+    }
     let b = bg.rgb / max(bg.a, 1e-6);
     let s = fg.rgb / max(fg.a, 1e-6);
     // W3C compositing: mixed = (1 - ab) * s + ab * B(b, s); result = over.

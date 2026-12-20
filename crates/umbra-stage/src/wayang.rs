@@ -54,7 +54,7 @@ pub fn render_two_lamp_wayang_cpu(
         1.1,
         1.35 * flick_a,
         rgb_a,
-        0.15,
+        0.0, // A6-14: intensity already multiplied by flick_a above.
         0.55,
         0.04,
         24.0,

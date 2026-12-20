@@ -7,6 +7,7 @@
 
 use crate::error::GpuError;
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -454,7 +455,10 @@ pub fn enumerate_adapters(backend: GpuBackend) -> Vec<AdapterSummary> {
 /// Field declaration order defines `Drop` order: `interop_cache` MUST drop before
 /// `queue`/`device`/`adapter`/`instance` so Vulkan/DX12 pools/fences destroy while `VkDevice`
 /// and `ID3D12Device` are still alive.
+type StaticViewCache = Mutex<HashMap<(String, bool, u32, u32), Arc<wgpu::TextureView>>>;
+
 pub struct GpuDevice {
+    static_views: StaticViewCache,
     interop_cache: Arc<crate::interop::InteropDeviceCache>,
     queue: wgpu::Queue,
     device: wgpu::Device,
@@ -591,6 +595,7 @@ impl GpuDevice {
             queue,
             enabled_features: required_features,
             shared_device,
+            static_views: Mutex::new(HashMap::new()),
             interop_cache,
             device_lost,
             lost_reason,
@@ -631,6 +636,55 @@ impl GpuDevice {
             crate::memory::texture_desc_bytes(desc),
         );
         crate::memory::GpuTexture::new(texture, alloc)
+    }
+
+    /// Upload once and cache a deterministic fallback `Rgba32Float` view per device (`ME-8`).
+    pub fn get_or_upload_static_rgba32f_view(
+        &self,
+        key: (&str, bool, u32, u32),
+        build: impl FnOnce() -> Vec<[f32; 4]>,
+    ) -> Arc<wgpu::TextureView> {
+        let lookup = (key.0.to_owned(), key.1, key.2, key.3);
+        {
+            let guard = self.static_views.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(v) = guard.get(&lookup) {
+                return Arc::clone(v);
+            }
+        }
+        let pixels = build();
+        let w = key.2.max(1);
+        let h = key.3.max(1);
+        let tex = self.alloc_texture(
+            crate::memory::MemPool::RenderGraph,
+            &wgpu::TextureDescriptor {
+                label: Some(key.0),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+        );
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&pixels),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 16),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        let view = Arc::new(tex.create_view(&wgpu::TextureViewDescriptor::default()));
+        let mut guard = self.static_views.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(guard.entry(lookup).or_insert(view))
     }
 
     /// Raw backend device/queue handles exported for zero-copy hardware video interop (`ARCH §9.4`).
