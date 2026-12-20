@@ -106,7 +106,9 @@ fn vg_med_002_seek_lookahead_vfr_and_pool() {
             .try_acquire("does-not-exist.mov", 0, 1, 0)
             .expect_err("expected Unsupported from pool");
         assert!(matches!(err_pool, FfiError::Native { status: Status::Unsupported, .. }));
-        eprintln!("SKIPPED VG-MED-002 native decode/seek checks (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends(
+            "VG-MED-002 native decode/seek checks (UMBRA_WITH_FFMPEG=OFF)",
+        );
         return;
     }
 

@@ -269,7 +269,10 @@ pub(crate) mod tests {
     /// separated like `PATH`); unset on CI, where the header fixtures above stand in.
     #[test]
     fn real_samples_when_available() {
-        let Some(list) = std::env::var_os("UMBRA_GATED_SAMPLES") else { return };
+        let Some(list) = std::env::var_os("UMBRA_GATED_SAMPLES") else {
+            eprintln!("SKIPPED proprietary sample test (UMBRA_GATED_SAMPLES unset)");
+            return;
+        };
         let mut found = 0;
         let mut stack: Vec<_> = std::env::split_paths(&list).collect();
         while let Some(p) = stack.pop() {

@@ -599,10 +599,10 @@ mod tests {
         Ok(())
     }
 
-    /// The M3 gate 5 script (`tests/ui/edit_basic.rhai`) passes against the shell with a stub
-    /// probe; the GUI run adds the real probe, frames and pages.
-    #[test]
-    fn edit_basic_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
+    fn run_gate_script(
+        filename: &str,
+        expected_line: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut s = shell()?;
         s.set_media_probe(crate::shell::MediaProbe(std::sync::Arc::new(|_| {
             Ok(umbra_core::project::MediaMetadata {
@@ -612,7 +612,7 @@ mod tests {
             })
         })));
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
-        let source = std::fs::read_to_string(dir.join("edit_basic.rhai"))?;
+        let source = std::fs::read_to_string(dir.join(filename))?;
         let mut run = ScriptRun::start(source, dir)?;
         let result = loop {
             if let Some(r) = run.pump(&mut s) {
@@ -621,31 +621,39 @@ mod tests {
             std::thread::yield_now();
         };
         let lines = result?;
-        assert!(lines.iter().any(|l| l == "edit_basic: ok"), "{lines:?}");
+        assert!(lines.iter().any(|l| l == expected_line), "{filename}: {lines:?}");
         Ok(())
+    }
+
+    /// The M3 gate 5 script (`tests/ui/edit_basic.rhai`) passes against the shell with a stub
+    /// media probe (headless / deterministic).
+    #[test]
+    fn edit_basic_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
+        run_gate_script("edit_basic.rhai", "edit_basic: ok")
     }
 
     #[test]
     fn color_nodes_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
-        let mut s = shell()?;
-        s.set_media_probe(crate::shell::MediaProbe(std::sync::Arc::new(|_| {
-            Ok(umbra_core::project::MediaMetadata {
-                width: 64,
-                height: 64,
-                ..umbra_core::project::MediaMetadata::default()
-            })
-        })));
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
-        let source = std::fs::read_to_string(dir.join("color_nodes.rhai"))?;
-        let mut run = ScriptRun::start(source, dir)?;
-        let result = loop {
-            if let Some(r) = run.pump(&mut s) {
-                break r;
-            }
-            std::thread::yield_now();
-        };
-        let lines = result?;
-        assert!(lines.iter().any(|l| l == "color_nodes: ok"), "{lines:?}");
-        Ok(())
+        run_gate_script("color_nodes.rhai", "color_nodes: ok")
+    }
+
+    #[test]
+    fn color_secondaries_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
+        run_gate_script("color_secondaries.rhai", "color_secondaries: ok")
+    }
+
+    #[test]
+    fn graph_editor_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
+        run_gate_script("graph_editor.rhai", "graph_editor ok")
+    }
+
+    #[test]
+    fn composite_page_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
+        run_gate_script("composite_page.rhai", "composite_page ok")
+    }
+
+    #[test]
+    fn rig_editor_gate_script_passes() -> Result<(), Box<dyn std::error::Error>> {
+        run_gate_script("rig_editor.rhai", "rig_editor ok")
     }
 }

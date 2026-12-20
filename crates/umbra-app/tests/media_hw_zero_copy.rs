@@ -205,7 +205,7 @@ fn m2_12_vg_hw_002_zero_copy_decode_parity_all_adapters() {
     );
 
     if !backend_info.ffmpeg_enabled {
-        eprintln!("SKIPPED M2-12 native checks (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends("M2-12 native checks (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
 
@@ -449,7 +449,7 @@ fn m2_12_vg_hw_002_zero_copy_decode_parity_all_adapters() {
 #[test]
 fn m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode() {
     if !media_backend_info().ffmpeg_enabled {
-        eprintln!("SKIPPED M2-12 VG-HW-003 (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends("M2-12 VG-HW-003 (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
 
@@ -666,7 +666,7 @@ fn m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode() {
 #[test]
 fn m2_12_vg_hw_005_forced_failure_and_explicit_errors() {
     if !media_backend_info().ffmpeg_enabled {
-        eprintln!("SKIPPED M2-12 VG-HW-005 (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends("M2-12 VG-HW-005 (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
 

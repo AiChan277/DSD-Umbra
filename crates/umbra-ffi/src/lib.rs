@@ -2219,3 +2219,15 @@ pub fn probe_adapter_codecs(target: &AdapterProbeTarget) -> Result<AdapterCodecR
         status => Err(FfiError::Native { status, message: r.message }),
     }
 }
+
+/// Returns true when `UMBRA_REQUIRE_FULL_BACKENDS=1` forbids skipping backend-gated tests.
+#[must_use]
+pub fn require_full_backends() -> bool {
+    std::env::var_os("UMBRA_REQUIRE_FULL_BACKENDS").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+/// Assert `UMBRA_REQUIRE_FULL_BACKENDS` is not set before logging a test `SKIPPED` line.
+pub fn skip_unless_full_backends(reason: &str) {
+    assert!(!require_full_backends(), "UMBRA_REQUIRE_FULL_BACKENDS=1 forbids skipping: {reason}");
+    eprintln!("SKIPPED {reason}");
+}

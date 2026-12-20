@@ -432,6 +432,7 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
         })
         .expect_err("MediaWriter::open must report Unsupported when FFmpeg is compiled out");
         assert!(matches!(err, FfiError::Native { status: Status::Unsupported, .. }));
+        umbra_ffi::skip_unless_full_backends("M2-11 hardware matrix (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
 
@@ -949,6 +950,7 @@ fn split_encode_idr_join_matches_single_encode_within_tenth_db() {
         )
         .expect_err("remux_segments_idr_join must report Unsupported when FFmpeg is compiled out");
         assert!(matches!(err, FfiError::Native { status: Status::Unsupported, .. }));
+        umbra_ffi::skip_unless_full_backends("M2-11 hardware matrix (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
 

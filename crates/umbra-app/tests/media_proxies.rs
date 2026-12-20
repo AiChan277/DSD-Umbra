@@ -98,7 +98,7 @@ fn media_proxies_t6_fingerprint_relink_and_caches() {
         )
         .expect_err("expected Status::Unsupported without ffmpeg");
         assert!(matches!(err, FfiError::Native { status: Status::Unsupported, .. }));
-        eprintln!("SKIPPED media_proxies FFmpeg tests (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends("media_proxies FFmpeg tests (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
 

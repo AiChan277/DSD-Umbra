@@ -1802,7 +1802,10 @@ mod tests {
         use umbra_core::project::MediaKind;
         use umbra_core::time::{FrameRange, Rational};
         use umbra_core::timeline::{Clip, ClipSource, Timeline};
-        let Some(dir) = std::env::var_os("UMBRA_CINEON_SAMPLES") else { return Ok(()) };
+        let Some(dir) = std::env::var_os("UMBRA_CINEON_SAMPLES") else {
+            eprintln!("SKIPPED gui Cineon sample import (UMBRA_CINEON_SAMPLES unset)");
+            return Ok(());
+        };
         let mut p = Project::new("cineon");
         let plan = umbra_core::media::plan_import(
             &p.media_pool,

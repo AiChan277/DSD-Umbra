@@ -76,9 +76,9 @@ fn collect_test_devices() -> Vec<(&'static str, GpuDevice)> {
                 AdapterSelector::Name(a.name.clone())
             };
             let cfg = GpuConfig { backend, selector };
-            if let Ok(gpu) = GpuDevice::new(&cfg) {
-                out.push((label, gpu));
-            }
+            let gpu = GpuDevice::new(&cfg)
+                .unwrap_or_else(|e| panic!("open enumerated adapter {label}: {e}"));
+            out.push((label, gpu));
         }
     }
     assert!(!out.is_empty(), "expected at least one GPU/WARP adapter for M2-13 tests");
@@ -362,7 +362,9 @@ fn hw_m2_13_vg_hw_006_shader_cpu_twins() {
 #[test]
 fn hw_m2_13_vg_hw_006_ffmpeg_parity() {
     if !media_backend_info().ffmpeg_enabled {
-        eprintln!("SKIPPED hw_m2_13_vg_hw_006_ffmpeg_parity (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends(
+            "hw_m2_13_vg_hw_006_ffmpeg_parity (UMBRA_WITH_FFMPEG=OFF)",
+        );
         return;
     }
 

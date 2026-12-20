@@ -74,7 +74,9 @@ fn m2_03_hw_decode_parity_and_forced_fallback() {
         let err = MediaReader::open_with_options("missing.mp4", DecodeOptions::default())
             .expect_err("expected Unsupported");
         assert!(matches!(err, FfiError::Native { status: Status::Unsupported, .. }));
-        eprintln!("SKIPPED M2-03 hardware decode checks (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends(
+            "M2-03 hardware decode checks (UMBRA_WITH_FFMPEG=OFF)",
+        );
         return;
     }
 
@@ -143,6 +145,8 @@ fn m2_03_hw_decode_parity_and_forced_fallback() {
         let f_auto = av1_auto.read_frame(10).expect("decode av1 auto");
         let delta = max_plane_code_delta(&f_auto, &f_sw).expect("av1 delta");
         assert!(delta.iter().all(|&d| d <= 1), "av1 delta {delta:?} > 1");
+    } else {
+        umbra_ffi::skip_unless_full_backends("M2-03 AV1 decode parity (av1_bt709.mkv missing)");
     }
 
     // 5. Forced hardware init failure falls back without error with clear notice.

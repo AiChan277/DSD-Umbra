@@ -111,11 +111,10 @@ fn gpu_matches_cpu_reference() {
         let cpu = render(scene, &dir);
         let gpu = match render_with_backend(scene, &dir, "gpu") {
             Ok(img) => img,
-            Err(stderr)
-                if stderr.contains("no suitable GPU adapter")
-                    && std::env::var_os("CI").is_some() =>
-            {
-                eprintln!("SKIPPED (CI without GPU adapter) on {scene}: {stderr}");
+            Err(stderr) if ci_without_gpu(&stderr) => {
+                umbra_ffi::skip_unless_full_backends(&format!(
+                    "CI without GPU adapter on {scene}: {stderr}"
+                ));
                 return;
             }
             Err(stderr) => panic!("gpu render failed on {scene}: {stderr}"),
@@ -181,6 +180,7 @@ fn m3_08_transition_frames_match_golden_and_gpu() {
     let frames = [18, 24, 30, 42, 48, 54, 66, 72, 78, 90, 96, 102, 114, 120, 126, 138, 144, 150];
     for f in frames {
         let out = |b: &str| dir.join(format!("transitions_{b}_f{f}.png"));
+        let mut ran_gpu = false;
         for b in ["cpu-reference", "gpu"] {
             let o = run(&[
                 "--render-test",
@@ -192,15 +192,15 @@ fn m3_08_transition_frames_match_golden_and_gpu() {
                 "--backend",
                 b,
             ]);
-            if b == "gpu"
-                && !o.status.success()
-                && String::from_utf8_lossy(&o.stderr).contains("no suitable GPU adapter")
-                && std::env::var_os("CI").is_some()
-            {
-                eprintln!("SKIPPED GPU (CI without GPU adapter)");
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            if b == "gpu" && !o.status.success() && ci_without_gpu(&stderr) {
+                umbra_ffi::skip_unless_full_backends("transitions GPU (CI without adapter)");
                 continue;
             }
-            assert!(o.status.success(), "{b} frame {f}: {}", String::from_utf8_lossy(&o.stderr));
+            assert!(o.status.success(), "{b} frame {f}: {stderr}");
+            if b == "gpu" {
+                ran_gpu = true;
+            }
         }
         let cpu = image::open(out("cpu-reference")).expect("cpu png").to_rgba8();
         let golden = repo_root.join(format!("tests/golden/expected/transitions_f{f}.png"));
@@ -208,11 +208,20 @@ fn m3_08_transition_frames_match_golden_and_gpu() {
             .unwrap_or_else(|e| panic!("missing golden {}: {e}", golden.display()))
             .to_rgba8();
         assert_eq!(diff_stats(&cpu, &expected).0, 0, "frame {f} CPU differs from its golden");
-        if let Ok(gpu) = image::open(out("gpu")) {
-            let (max, mean) = diff_stats(&gpu.to_rgba8(), &cpu);
+        if ran_gpu {
+            let gpu = image::open(out("gpu")).expect("gpu png").to_rgba8();
+            let (max, mean) = diff_stats(&gpu, &cpu);
             assert!(max <= 1 && mean <= 0.05, "frame {f} GPU vs CPU max {max} mean {mean}");
         }
     }
+}
+
+fn ci_without_gpu(stderr: &str) -> bool {
+    !umbra_ffi::require_full_backends()
+        && std::env::var_os("CI").is_some()
+        && std::env::var_os("UMBRA_GPU_ADAPTER").is_none()
+        && (stderr.contains("no suitable GPU adapter")
+            || stderr.contains("no hardware GPU adapter"))
 }
 
 fn diff_stats(a: &image::RgbaImage, b: &image::RgbaImage) -> (u8, f64) {
@@ -272,11 +281,12 @@ fn media_testsrc2_frames_0_and_47_match_golden_and_gpu() {
         let err = render_scene_file(&scene_path, 0, &dir.join("unsupported.png"), "cpu-reference")
             .expect_err("expected EXIT_UNSUPPORTED when ffmpeg compiled out");
         assert_eq!(err.0, Some(3), "expected exit code 3, got {:?}: {}", err.0, err.1);
+        umbra_ffi::skip_unless_full_backends("media_testsrc2 pixel checks (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
     if !media_file.is_file() {
-        eprintln!(
-            "SKIPPED media_testsrc2 pixel checks: generate fixtures via tools/generate_test_media.ps1"
+        umbra_ffi::skip_unless_full_backends(
+            "media_testsrc2 pixel checks: generate fixtures via tools/generate_test_media.ps1",
         );
         return;
     }
@@ -309,11 +319,10 @@ fn media_testsrc2_frames_0_and_47_match_golden_and_gpu() {
             "gpu",
         ) {
             Ok(img) => img,
-            Err((_, stderr))
-                if stderr.contains("no suitable GPU adapter")
-                    && std::env::var_os("CI").is_some() =>
-            {
-                eprintln!("SKIPPED GPU check on frame {frame} (CI without adapter)");
+            Err((_, stderr)) if ci_without_gpu(&stderr) => {
+                umbra_ffi::skip_unless_full_backends(&format!(
+                    "media_testsrc2 GPU check frame {frame} (CI without adapter)"
+                ));
                 continue;
             }
             Err((code, stderr)) => {
@@ -425,13 +434,62 @@ fn image_sequence_and_exr_media_render_cpu_and_gpu() {
 
     for f in [0_i64, 1] {
         let cpu = if f == 0 { &f0_cpu } else { &f1_cpu };
-        if let Ok(gpu) = render_scene_file(&scene_path, f, &dir.join(format!("gpu{f}.png")), "gpu")
-        {
-            let (max_diff, mean_diff) = diff_stats(&gpu, cpu);
+        match render_scene_file(&scene_path, f, &dir.join(format!("gpu{f}.png")), "gpu") {
+            Ok(gpu) => {
+                let (max_diff, mean_diff) = diff_stats(&gpu, cpu);
+                assert!(
+                    max_diff <= 1 && mean_diff <= 0.05,
+                    "PNG16+EXR seq frame {f} GPU vs CPU mismatch: max={max_diff}, mean={mean_diff:.6}"
+                );
+            }
+            Err((_, stderr)) if ci_without_gpu(&stderr) => {
+                umbra_ffi::skip_unless_full_backends(&format!(
+                    "image_sequence GPU check frame {f} (CI without adapter)"
+                ));
+            }
+            Err((code, stderr)) => {
+                panic!("image_sequence GPU render failed frame {f} (code={code:?}): {stderr}");
+            }
+        }
+    }
+}
+
+#[test]
+fn wayang_two_lamps_colored_matches_golden() {
+    let dir = work_dir("wayang_two_lamps_colored");
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let scene_path = repo_root.join("tests/scenes/wayang_two_lamps_colored.umbra");
+    let golden_path = repo_root.join("tests/golden/wayang_two_lamps_colored_f24.png");
+    let expected = image::open(&golden_path)
+        .unwrap_or_else(|e| panic!("missing golden {}: {e}", golden_path.display()))
+        .to_rgba8();
+
+    let cpu = render_scene_file(&scene_path, 24, &dir.join("cpu_f24.png"), "cpu-reference")
+        .expect("wayang cpu f24");
+    let (cpu_max, cpu_mean) = diff_stats(&cpu, &expected);
+    assert!(
+        cpu_max <= 1 && cpu_mean <= 0.01,
+        "wayang CPU f24 vs golden mismatch: max={cpu_max}, mean={cpu_mean:.6}"
+    );
+
+    match render_scene_file(&scene_path, 24, &dir.join("gpu_f24.png"), "gpu") {
+        Ok(gpu) => {
+            let (gpu_max, gpu_mean) = diff_stats(&gpu, &expected);
             assert!(
-                max_diff <= 1 && mean_diff <= 0.05,
-                "PNG16+EXR seq frame {f} GPU vs CPU mismatch: max={max_diff}, mean={mean_diff:.6}"
+                gpu_max <= 1 && gpu_mean <= 0.05,
+                "wayang GPU f24 vs golden mismatch: max={gpu_max}, mean={gpu_mean:.6}"
             );
+            let (par_max, par_mean) = diff_stats(&gpu, &cpu);
+            assert!(
+                par_max <= 1 && par_mean <= 0.05,
+                "wayang GPU vs CPU f24 mismatch: max={par_max}, mean={par_mean:.6}"
+            );
+        }
+        Err((_, stderr)) if ci_without_gpu(&stderr) => {
+            umbra_ffi::skip_unless_full_backends("wayang GPU check (CI without adapter)");
+        }
+        Err((code, stderr)) => {
+            panic!("wayang GPU render failed f24 (code={code:?}): {stderr}");
         }
     }
 }

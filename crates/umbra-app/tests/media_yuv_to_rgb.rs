@@ -424,7 +424,9 @@ fn media_vg_med_003_golden_and_gpu_parity() {
 fn media_yuv_to_rgb_decoded_fixtures_parity() {
     let backend = umbra_ffi::media_backend_info();
     if !backend.ffmpeg_enabled {
-        eprintln!("SKIPPED media_yuv_to_rgb_decoded_fixtures_parity (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends(
+            "media_yuv_to_rgb_decoded_fixtures_parity (UMBRA_WITH_FFMPEG=OFF)",
+        );
         return;
     }
     let media_dir = ensure_test_media_generated();

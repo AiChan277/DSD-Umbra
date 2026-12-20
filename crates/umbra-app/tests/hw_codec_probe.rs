@@ -71,6 +71,9 @@ fn vg_hw_001_info_codecs_json_cache_and_lgpl() {
             "expected EXIT_UNSUPPORTED (3) without FFmpeg, got {:?}",
             no_native.status.code()
         );
+        umbra_ffi::skip_unless_full_backends(
+            "M2-10 native codec probe checks (UMBRA_WITH_FFMPEG=OFF)",
+        );
         return;
     }
 

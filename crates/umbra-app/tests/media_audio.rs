@@ -147,7 +147,7 @@ fn media_audio_decode_resample_and_2s_cache() {
         let err = AudioReader::open("does_not_exist.wav")
             .expect_err("expected Status::Unsupported without ffmpeg");
         assert!(matches!(err, FfiError::Native { status: Status::Unsupported, .. }));
-        eprintln!("SKIPPED media_audio FFmpeg tests (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends("media_audio FFmpeg tests (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
 

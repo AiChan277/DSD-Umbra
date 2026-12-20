@@ -113,7 +113,7 @@ fn m4_01_ocio_cpu_vs_baked_gpu_1m_samples() {
             "OCIO is built but failed to load builtin config: {}",
             backend.message
         );
-        eprintln!("SKIPPED M4-01 OCIO GPU parity (UMBRA_WITH_OCIO=OFF)");
+        umbra_ffi::skip_unless_full_backends("M4-01 OCIO GPU parity (UMBRA_WITH_OCIO=OFF)");
         return;
     }
 

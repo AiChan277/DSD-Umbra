@@ -66,7 +66,9 @@ fn vg_med_001_probe_test_media_and_cli_json() {
             .output()
             .expect("spawn umbra-app");
         assert_eq!(out.status.code(), Some(3), "expected exit code 3 when FFmpeg is off");
-        eprintln!("SKIPPED VG-MED-001 native media checks (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends(
+            "VG-MED-001 native media checks (UMBRA_WITH_FFMPEG=OFF)",
+        );
         return;
     }
 

@@ -129,7 +129,7 @@ fn media_encode_and_mux_all_codecs_profiles_and_errors() {
         })
         .expect_err("expected Status::Unsupported when FFmpeg is off");
         assert!(matches!(err, FfiError::Native { status: Status::Unsupported, .. }));
-        eprintln!("SKIPPED media_encode FFmpeg tests (UMBRA_WITH_FFMPEG=OFF)");
+        umbra_ffi::skip_unless_full_backends("media_encode FFmpeg tests (UMBRA_WITH_FFMPEG=OFF)");
         return;
     }
 

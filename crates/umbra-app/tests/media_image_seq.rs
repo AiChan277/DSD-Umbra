@@ -313,7 +313,10 @@ fn cineon_rejects_unsupported_layouts() {
 /// The real sample sequence when `UMBRA_CINEON_SAMPLES` names its folder (unset on CI).
 #[test]
 fn cineon_sample_sequence_when_available() -> Result<(), Box<dyn Error>> {
-    let Some(dir) = std::env::var_os("UMBRA_CINEON_SAMPLES") else { return Ok(()) };
+    let Some(dir) = std::env::var_os("UMBRA_CINEON_SAMPLES") else {
+        eprintln!("SKIPPED Cineon sample parity (UMBRA_CINEON_SAMPLES unset)");
+        return Ok(());
+    };
     let mut frames: Vec<PathBuf> = fs::read_dir(PathBuf::from(dir))?
         .flatten()
         .map(|e| e.path())
