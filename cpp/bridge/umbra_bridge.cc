@@ -281,6 +281,32 @@ Rgb CubeLutHandle::apply_trilinear(Rgb in) const {
     return to_rgb(lut_.apply(from_rgb(in), umbra::color::Interp3d::Trilinear));
 }
 
+OcioBakedLutData CubeLutHandle::export_data() const {
+    OcioBakedLutData out{};
+    out.status = static_cast<std::int32_t>(umbra::Status::Ok);
+    out.cache_id = rust::String(lut_.title);
+    out.size_1d = lut_.size_1d;
+    out.size_3d = lut_.size_3d;
+    out.shaper_min = lut_.domain_min_1d[0];
+    out.shaper_max = lut_.domain_max_1d[0];
+    out.shaper_mode = 0;
+    out.domain_min = lut_.domain_min_3d[0];
+    out.domain_max = lut_.domain_max_3d[0];
+    out.table_1d.reserve(lut_.table_1d.size() * 3);
+    for (const auto& rgb : lut_.table_1d) {
+        out.table_1d.push_back(rgb[0]);
+        out.table_1d.push_back(rgb[1]);
+        out.table_1d.push_back(rgb[2]);
+    }
+    out.table_3d.reserve(lut_.table_3d.size() * 3);
+    for (const auto& rgb : lut_.table_3d) {
+        out.table_3d.push_back(rgb[0]);
+        out.table_3d.push_back(rgb[1]);
+        out.table_3d.push_back(rgb[2]);
+    }
+    return out;
+}
+
 MediaBackendInfo media_backend_info() {
     const auto i = umbra::media::backend_info();
     return MediaBackendInfo{i.ffmpeg_enabled, rust::String(i.ffmpeg_version),

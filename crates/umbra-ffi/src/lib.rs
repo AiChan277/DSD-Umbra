@@ -633,6 +633,7 @@ mod bridge {
         fn size_3d(self: &CubeLutHandle) -> u32;
         fn size_1d(self: &CubeLutHandle) -> u32;
         fn title(self: &CubeLutHandle) -> String;
+        fn export_data(self: &CubeLutHandle) -> OcioBakedLutData;
 
         fn process_memory_info() -> ProcessMemoryInfo;
         fn dxgi_enumerate_adapters() -> Vec<DxgiAdapterMemoryInfo>;
@@ -774,6 +775,23 @@ impl CubeLut {
     #[must_use]
     pub fn title(&self) -> String {
         self.handle().map_or_else(String::new, bridge::CubeLutHandle::title)
+    }
+
+    #[must_use]
+    pub fn export_data(&self) -> Option<OcioBakedLut> {
+        let d = self.handle()?.export_data();
+        Some(OcioBakedLut {
+            cache_id: d.cache_id,
+            size_1d: d.size_1d,
+            size_3d: d.size_3d,
+            shaper_min: d.shaper_min,
+            shaper_max: d.shaper_max,
+            shaper_mode: d.shaper_mode,
+            domain_min: d.domain_min,
+            domain_max: d.domain_max,
+            table_1d: d.table_1d,
+            table_3d: d.table_3d,
+        })
     }
 }
 

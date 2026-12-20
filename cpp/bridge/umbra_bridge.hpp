@@ -177,6 +177,7 @@ public:
     [[nodiscard]] std::uint32_t size_3d() const { return lut_.size_3d; }
     [[nodiscard]] std::uint32_t size_1d() const { return lut_.size_1d; }
     [[nodiscard]] rust::String title() const { return rust::String(lut_.title); }
+    [[nodiscard]] OcioBakedLutData export_data() const;
 
 private:
     umbra::color::CubeLut lut_;

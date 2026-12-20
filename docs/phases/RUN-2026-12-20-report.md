@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:05 +07:00 |
-| Start commit / last commit | `3d26c7e` / `3e85899` (committing M4-04) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:07 +07:00 |
+| Start commit / last commit | `3d26c7e` / `7af9fa4` (committing M4-05) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -27,7 +27,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-04 Node editor UI - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `crates/umbra-core/src/color_edit.rs` (all SPEC_COLOR 5.4 graph edits, port type/cycle checks, cleanup layout, `NodeGraphSnapshot` RON serializer), `crates/umbra-core/src/lib.rs`, `crates/umbra-ui/src/node_editor.rs` (Node Editor canvas with green RGB squares, blue Key triangles, Bezier wires, drag-to-connect/move, middle-drag pan, Ctrl+wheel zoom, 2/4-dot level selector, g24/g25 context menus, inline label editor, Clip Strip with amber active border; zero hex literals per HR-07), `crates/umbra-ui/src/lib.rs`, `crates/umbra-ui/src/panel_content.rs`, `crates/umbra-ui/src/panels.rs`, `crates/umbra-ui/src/commands.rs` (activated 16 `color.*` commands), `crates/umbra-ui/src/shell.rs` (`ColorGradeEdit` undo command, `run_color_command`, `apply_node_editor_action`), `crates/umbra-ui/src/script.rs` (`select_color_node`, `color_graph_ron`, `color_nodes_gate_script_passes`), `tests/ui/color_nodes.rhai`.
   - What I thought: Modeled the canvas, level dots, context menus (`g24`/`g25`), and Clip Strip directly after the clean-room Resolve 21.1.1 captures while using Umbra's `Theme` tokens (amber accent, `rgb_port`, `key_port`, `node_corrector`, `node_mixer`). Added `NodeGraphSnapshot` addressed by `label_number` so scripted graph RON checks stay independent of ULID timestamps. Kept all 16 M4-04 commands on one undoable snapshot command (`ColorGradeEdit`) matching `PoolEdit` conventions.
-- [ ] M4-05 LUT parity - NOT STARTED
+- [ ] M4-05 LUT parity - IMPLEMENTED (Accept: run at the M4 gate)
+  - Changed: `cpp/bridge/umbra_bridge.{hpp,cc}` (`CubeLutHandle::export_data` reusing `OcioBakedLutData`), `crates/umbra-ffi/src/lib.rs` (`CubeLut::export_data -> Option<OcioBakedLut>`), `crates/umbra-color/src/lut.rs` (`LutBrowserEntry`, `LutBrowserModel` recursive scan/group/filter/favorite, `LutPosition::Post` default test), `crates/umbra-color/src/lib.rs`, `crates/umbra-app/tests/lut_parity.rs` (`vg_clr_005_lut_tetrahedral_parity` across 17/33/65 cubes + 64-entry 1D shaper, 1,000,000 inputs incl. out-of-domain, GPU `lut3d.wgsl` vs C++ `<= 1e-5`).
+  - What I thought: Reused `OcioBakedLutData` / `OcioBakedLut` directly instead of adding a redundant CXX struct so `.cube` LUTs and baked OCIO transforms share the exact same GPU upload contract. Placed `vg_clr_005` in `umbra-app` because `umbra-gpu` has no `umbra-ffi` dependency (HR-03); `M4-report.md` will run `umbra-app -- parity` alongside gate row 2. Note: disk loading of node `.cube` files into the live render graph arrives with the full LUT browser/export task `M5-08`.
 - [ ] M4-06 Primaries palette (full) - NOT STARTED
 - [ ] M4-07 Log wheels - NOT STARTED
 - [ ] M4-08 HDR wheels - NOT STARTED
@@ -158,6 +160,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Implement M4-05 (LUT parity, shaper support, node LUT position, LUT browser data model, VG-CLR-005).
-2. Continue through M4-06..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
+1. Implement M4-06 (full Primaries palette: Temp/Tint, Midtone Detail, Color Boost, Shadows/Highlights, S-curve contrast, Auto balance, RGB Mixer, wheels/bars UI, VG-CLR-003).
+2. Continue through M4-07..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
 3. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.
