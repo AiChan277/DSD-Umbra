@@ -8,3 +8,4 @@ pub mod gallery_io;
 pub mod image_seq;
 pub mod media_color;
 pub mod media_source;
+pub mod stage_gpu;

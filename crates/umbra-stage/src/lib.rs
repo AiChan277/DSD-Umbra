@@ -10,7 +10,10 @@
 //! * [`atmosphere`] — aerial perspective / height fog transmittance (§6.1).
 //! * [`noise`] — deterministic 1D fractal noise for light flicker and camera shake (§3.5).
 
+pub use glam;
+
 pub mod atmosphere;
+pub mod camera;
 pub mod eval;
 pub mod lens;
 pub mod noise;
