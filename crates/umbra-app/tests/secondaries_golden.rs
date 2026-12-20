@@ -968,3 +968,162 @@ fn secondaries_golden_key_mixer() {
     let max_err = got.iter().zip(&cpu.key).map(|(g, &c)| (g[3] - c).abs()).fold(0.0_f32, f32::max);
     assert!(max_err <= 1e-5, "M5-06 Key Mixer GPU vs CPU max err {max_err} > 1e-5");
 }
+
+#[test]
+fn secondaries_golden_node_cube_lut_matches_cpu() {
+    use umbra_color::lut::{eval_tetrahedral, export_cube_3d, parse_cube};
+
+    let cube_txt = export_cube_3d(17, "NodeLut", [0.0; 3], [1.0; 3], None, &|c| {
+        [(c[0] * 1.1).clamp(0.0, 1.0), (c[1] * 0.9 + 0.03).clamp(0.0, 1.0), c[2].powf(0.95)]
+    })
+    .expect("export cube");
+    let cube = parse_cube(&cube_txt).expect("parse cube");
+    const W: u32 = 16;
+    const H: u32 = 16;
+    let src: Vec<[f32; 4]> = (0..(W * H))
+        .map(|i| [(i % W) as f32 / (W - 1) as f32, (i / W) as f32 / (H - 1) as f32, 0.4, 1.0])
+        .collect();
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("gpu");
+    let mut pool = TexturePool::new(gpu.default_pool_budget());
+    let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+    let mut shaders = ShaderCache::new(shaders_dir);
+    let src_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("nlut-src"),
+            size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &src_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&src),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(W * 16),
+            rows_per_image: Some(H),
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+    let src_view = Arc::new(src_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+    let n3 = cube.size_3d as u32;
+    let rgba3: Vec<[f32; 4]> = cube.lut_3d.iter().map(|c| [c[0], c[1], c[2], 1.0]).collect();
+    let tex3 = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("nlut-3d"),
+            size: wgpu::Extent3d { width: n3, height: n3, depth_or_array_layers: n3 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &tex3,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&rgba3),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(n3 * 16),
+            rows_per_image: Some(n3),
+        },
+        wgpu::Extent3d { width: n3, height: n3, depth_or_array_layers: n3 },
+    );
+    let v3 = Arc::new(tex3.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D3),
+        ..Default::default()
+    }));
+    let tex1 = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("nlut-1d"),
+            size: wgpu::Extent3d { width: 2, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    let id1: [[f32; 4]; 2] = [[0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]];
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &tex1,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&id1),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(32), rows_per_image: Some(1) },
+        wgpu::Extent3d { width: 2, height: 1, depth_or_array_layers: 1 },
+    );
+    let v1 = Arc::new(tex1.create_view(&wgpu::TextureViewDescriptor::default()));
+    let uni: [f32; 8] = [n3 as f32, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0];
+    let mut graph = RenderGraph::new();
+    let dst = graph.create_image(ImageDesc::rgba32f(W, H, "nlut_dst")).expect("dst");
+    graph
+        .add_compute_pass(ComputePassDesc {
+            name: "nlut".to_owned(),
+            shader_path: "color/lut3d.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::ExternalSampledView(src_view),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(dst),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::ExternalSampledView3d(v3),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 2,
+                    resource: BindingResourceDesc::ExternalSampledView(v1),
+                },
+            ],
+        })
+        .expect("nlut");
+    pool.begin_frame();
+    let got = graph.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, dst).expect("rb");
+    pool.end_frame();
+    let max_err = src
+        .iter()
+        .zip(&got)
+        .flat_map(|(s, g)| {
+            let e = eval_tetrahedral(&cube, [s[0], s[1], s[2]]);
+            (0..3).map(move |c| (g[c] - e[c]).abs())
+        })
+        .fold(0.0_f32, f32::max);
+    assert!(max_err <= 1e-5, "M5-08 node LUT GPU vs CPU max err {max_err} > 1e-5");
+}

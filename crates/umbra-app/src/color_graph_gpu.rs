@@ -587,6 +587,12 @@ impl GpuGraphCompiler<'_, '_> {
         // Compute effective node key in `.a` (`SPEC_COLOR 6.6`, M5-06).
         let key_tex = self.emit_node_key(inp, key_in, c, force_input_invert)?;
 
+        let inp = match (&c.lut, c.lut_position) {
+            (Some(path), umbra_core::color_graph::LutPosition::Pre) => {
+                self.emit_node_lut(inp, path)?
+            }
+            _ => inp,
+        };
         let mut pre = if c.primaries.temp.abs() > 1e-6 || c.primaries.tint.abs() > 1e-6 {
             self.emit_extras(inp, c, true, false)?
         } else {
@@ -618,6 +624,11 @@ impl GpuGraphCompiler<'_, '_> {
         }
         if !umbra_color::color_warper::is_identity(&c.warper) {
             graded = self.emit_warper(graded, &c.warper)?;
+        }
+        if let Some(ref path) = c.lut
+            && c.lut_position == umbra_core::color_graph::LutPosition::Post
+        {
+            graded = self.emit_node_lut(graded, path)?;
         }
         if umbra_color::node_graph::has_local_tone(&c.primaries) {
             graded = self.emit_local_tone(graded, &c.primaries)?;
@@ -1025,6 +1036,138 @@ impl GpuGraphCompiler<'_, '_> {
         Err(RenderError::Unsupported(
             "RGB/3D qualifier or spatial Matte Finesse inside multi-pass GPU node graph (CPU reference ready, M5-02)".into(),
         ))
+    }
+
+    fn emit_node_lut(
+        &mut self,
+        src: VirtualImageId,
+        path: &str,
+    ) -> Result<VirtualImageId, RenderError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| RenderError::Media(format!("node LUT read '{path}': {e}")))?;
+        let cube = umbra_color::lut::parse_cube(&text)
+            .map_err(|e| RenderError::Media(format!("node LUT parse '{path}': {e}")))?;
+        let n3 = cube.size_3d as u32;
+        if n3 < 2 {
+            return Err(RenderError::Media(format!("node LUT '{path}' has no 3D table")));
+        }
+        let rgba3: Vec<[f32; 4]> = cube.lut_3d.iter().map(|c| [c[0], c[1], c[2], 1.0]).collect();
+        let tex3 = self.gpu.alloc_texture(
+            MemPool::RenderGraph,
+            &wgpu::TextureDescriptor {
+                label: Some("umbra-node-lut3d"),
+                size: wgpu::Extent3d { width: n3, height: n3, depth_or_array_layers: n3 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+        );
+        self.gpu.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex3,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&rgba3),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(n3 * 16),
+                rows_per_image: Some(n3),
+            },
+            wgpu::Extent3d { width: n3, height: n3, depth_or_array_layers: n3 },
+        );
+        let view3 = Arc::new(tex3.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D3),
+            ..Default::default()
+        }));
+
+        let has_1d = cube.lut_1d.len() >= 2;
+        let n1 = if has_1d { cube.lut_1d.len() as u32 } else { 2 };
+        let rgba1: Vec<[f32; 4]> = if has_1d {
+            cube.lut_1d.iter().map(|c| [c[0], c[1], c[2], 1.0]).collect()
+        } else {
+            vec![[0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]]
+        };
+        let tex1 = self.gpu.alloc_texture(
+            MemPool::RenderGraph,
+            &wgpu::TextureDescriptor {
+                label: Some("umbra-node-lut1d"),
+                size: wgpu::Extent3d { width: n1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+        );
+        self.gpu.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex1,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&rgba1),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(n1 * 16),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d { width: n1, height: 1, depth_or_array_layers: 1 },
+        );
+        let view1 = Arc::new(tex1.create_view(&wgpu::TextureViewDescriptor::default()));
+
+        let uni: [f32; 8] = [
+            n3 as f32,
+            if has_1d { n1 as f32 } else { 0.0 },
+            cube.domain_min[0],
+            cube.domain_max[0],
+            cube.shaper_min,
+            cube.shaper_max,
+            1.0,
+            0.0,
+        ];
+        let out = self.new_img("lut")?;
+        let name = self.next_name("lut_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name,
+            shader_path: "color/lut3d.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::ExternalSampledView3d(view3),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 2,
+                    resource: BindingResourceDesc::ExternalSampledView(view1),
+                },
+            ],
+        })?;
+        Ok(out)
     }
 
     fn emit_local_tone(

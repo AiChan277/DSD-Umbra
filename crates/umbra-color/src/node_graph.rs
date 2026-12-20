@@ -14,6 +14,7 @@ use crate::gamut::{self, DMat3, Primaries};
 use crate::hdr_wheels;
 use crate::log_wheels;
 use crate::luma::LumaWeights;
+use crate::lut;
 use crate::power_window;
 use crate::primaries;
 use crate::qualifier;
@@ -213,8 +214,10 @@ pub fn split_hue_sat(c: &Corrector) -> PrimariesParams {
 
 /// Verify that a Corrector contains only operations implemented in the active renderer.
 pub fn validate_corrector_support(c: &Corrector) -> Result<(), GradeError> {
-    if c.lut.is_some() {
-        return Err(GradeError::Unsupported("node LUT (M4-05)".into()));
+    if let Some(ref p) = c.lut
+        && !std::path::Path::new(p).is_file()
+    {
+        return Err(GradeError::Invalid(format!("node LUT not found: {p}")));
     }
     Ok(())
 }
@@ -840,8 +843,35 @@ fn eval_corrector_node(
     } else {
         None
     };
-    let mut graded_rgb: Vec<[f32; 3]> =
-        inp.rgb.iter().map(|&px| eval_corrector_pixel(c, px, weights, mode)).collect();
+    let loaded_lut = if let Some(ref path) = c.lut {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| GradeError::Invalid(format!("node LUT read '{path}': {e}")))?;
+        Some(
+            lut::parse_cube(&text)
+                .map_err(|e| GradeError::Invalid(format!("node LUT '{path}': {e}")))?,
+        )
+    } else {
+        None
+    };
+    let mut graded_rgb: Vec<[f32; 3]> = inp
+        .rgb
+        .iter()
+        .map(|&px| {
+            let p0 = match (&loaded_lut, c.lut_position) {
+                (Some(l), umbra_core::color_graph::LutPosition::Pre) => {
+                    lut::eval_tetrahedral(l, px)
+                }
+                _ => px,
+            };
+            let p1 = eval_corrector_pixel(c, p0, weights, mode);
+            match (&loaded_lut, c.lut_position) {
+                (Some(l), umbra_core::color_graph::LutPosition::Post) => {
+                    lut::eval_tetrahedral(l, p1)
+                }
+                _ => p1,
+            }
+        })
+        .collect();
     if has_local_tone(&c.primaries) {
         graded_rgb =
             blur::apply_local_tone(&c.primaries, inp.width, inp.height, &graded_rgb, weights);

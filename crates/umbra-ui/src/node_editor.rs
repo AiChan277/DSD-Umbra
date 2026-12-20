@@ -182,6 +182,72 @@ impl Default for ColorViewerToolsState {
     }
 }
 
+/// Draw the Color page LUT Browser panel (folder scan, filter, apply to node; M5-08).
+/// Pure `std::fs` scan keeps `umbra-ui` independent of `umbra-color` (HR-03). Zero hex literals (HR-07).
+pub fn draw_lut_browser_panel(
+    ui: &Ui,
+    theme: &Theme,
+    state: &mut ColorEditorState,
+    project: Option<&Project>,
+) {
+    ui.input_text("Folder", &mut state.lut_dir).build();
+    ui.input_text("Filter", &mut state.lut_search).build();
+    ui.separator();
+    let dir = std::path::Path::new(state.lut_dir.trim());
+    if !dir.is_dir() {
+        let _c = ui
+            .push_style_color(dear_imgui_rs::StyleColor::Text, theme.colors.text_dim.to_rgba_f32());
+        ui.text("Enter a LUT folder to browse .cube / .3dl / .cdl files");
+        return;
+    }
+    let q = state.lut_search.trim().to_ascii_lowercase();
+    let mut files = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_file()
+                && let Some(ext) = p.extension().and_then(|s| s.to_str())
+                && matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "cube" | "3dl" | "csp" | "clf" | "ctf" | "spi1d" | "spi3d" | "cdl"
+                )
+            {
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
+                if q.is_empty() || name.to_ascii_lowercase().contains(&q) {
+                    files.push((name, p.to_string_lossy().into_owned()));
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    if files.is_empty() {
+        ui.text("No matching LUTs");
+        return;
+    }
+    for (idx, (name, full)) in files.iter().enumerate() {
+        if ui.small_button(format!("{name}##lut_{idx}"))
+            && let Some(p) = project
+            && let Some(owner) = state.active_owner(p)
+            && let Some(g) = umbra_core::color_edit::grade_graph(p, &owner)
+            && let Some(node) = state.selected_node.and_then(|id| g.node(id)).or_else(|| {
+                g.nodes.iter().find(|n| {
+                    matches!(n.kind, ColorNodeKind::Corrector(_) | ColorNodeKind::Outside { .. })
+                })
+            })
+        {
+            let mut corr = match &node.kind {
+                ColorNodeKind::Corrector(c) => (**c).clone(),
+                ColorNodeKind::Outside { corrector, .. } => (**corrector).clone(),
+                _ => continue,
+            };
+            corr.lut = Some(full.clone());
+            state
+                .pending
+                .push(NodeEditorAction::UpdateCorrector { id: node.id, corrector: Box::new(corr) });
+        }
+    }
+}
+
 /// Draw the Color page Gallery panel (Albums, Stills, PowerGrades, Memories, Wipe; M5-07).
 /// Zero literal hex colours outside `Theme` (HR-07).
 pub fn draw_gallery_panel(
@@ -341,6 +407,8 @@ pub struct ColorEditorState {
     pub selected_still: Option<usize>,
     pub wipe_still_index: Option<usize>,
     pub grab_still_pending: bool,
+    pub lut_dir: String,
+    pub lut_search: String,
     pub pending: Vec<NodeEditorAction>,
 }
 
@@ -364,6 +432,8 @@ impl Default for ColorEditorState {
             selected_still: None,
             wipe_still_index: None,
             grab_still_pending: false,
+            lut_dir: String::new(),
+            lut_search: String::new(),
             pending: Vec::new(),
         }
     }

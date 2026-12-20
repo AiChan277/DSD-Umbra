@@ -304,6 +304,8 @@ pub(crate) fn render_panel_body(
         crate::node_editor::draw_clip_strip(ui, theme, metrics, &mut content.color, p);
     } else if panel == Panel::Gallery {
         crate::node_editor::draw_gallery_panel(ui, theme, &mut content.color, project);
+    } else if panel == Panel::LutBrowser {
+        crate::node_editor::draw_lut_browser_panel(ui, theme, &mut content.color, project);
     } else if panel == Panel::Scopes {
         crate::scopes_panel::draw_scopes_panel(ui, theme, metrics, &mut content.color.scopes);
     } else if panel == Panel::ColorPalettes

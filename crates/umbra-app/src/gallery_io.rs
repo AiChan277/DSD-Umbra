@@ -47,37 +47,52 @@ pub fn grab_still_to_disk(
     })
 }
 
+/// Loaded still image pixels alongside its grade snapshot.
+#[derive(Debug, Clone)]
+pub struct LoadedStill {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<[f32; 4]>,
+    pub snapshot: GradeSnapshot,
+}
+
+/// Destination metadata for grabbing a project still.
+#[derive(Debug, Clone, Copy)]
+pub struct StillLocation<'a> {
+    pub root: &'a Path,
+    pub album: &'a str,
+    pub id: &'a str,
+    pub label: &'a str,
+    pub frame: i64,
+}
+
 /// Read back a grabbed still EXR frame as RGBA32F pixels alongside its grade snapshot.
-pub fn load_still_from_disk(
-    ron_path: &Path,
-) -> Result<(u32, u32, Vec<[f32; 4]>, GradeSnapshot), Box<dyn std::error::Error>> {
+pub fn load_still_from_disk(ron_path: &Path) -> Result<LoadedStill, Box<dyn std::error::Error>> {
     let snap = load_snapshot_ron(ron_path)?;
     let exr_path = ron_path.with_extension("exr");
     let img = read_exr_rgba(&exr_path)?;
-    let px: Vec<[f32; 4]> = match img.pixels {
+    let pixels: Vec<[f32; 4]> = match img.pixels {
         ExrPixels::Half(v) => v
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| [c[0].to_f32(), c[1].to_f32(), c[2].to_f32(), c[3].to_f32()])
             .collect(),
-        ExrPixels::Float(v) => v.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect(),
+        ExrPixels::Float(v) => v.as_chunks::<4>().0.to_vec(),
     };
-    Ok((img.width as u32, img.height as u32, px, snap))
+    Ok(LoadedStill { width: img.width as u32, height: img.height as u32, pixels, snapshot: snap })
 }
 
 /// Convenience capture from a live `Project` grade + rendered framebuffer.
 pub fn grab_project_still(
     project: &Project,
     owner: &GradeOwner,
-    frame: i64,
-    label: &str,
-    gallery_root: &Path,
-    album: &str,
-    id: &str,
+    loc: StillLocation<'_>,
     (w, h): (usize, usize),
     rgba32f: &[[f32; 4]],
 ) -> Result<GalleryStill, Box<dyn std::error::Error>> {
-    let snap = GalleryStore::capture_snapshot(project, owner, frame, label);
-    grab_still_to_disk(gallery_root, album, id, w, h, rgba32f, snap)
+    let snap = GalleryStore::capture_snapshot(project, owner, loc.frame, loc.label);
+    grab_still_to_disk(loc.root, loc.album, loc.id, w, h, rgba32f, snap)
 }
 
 #[allow(dead_code)]
@@ -123,12 +138,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("umbra_gallery_io_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = umbra_core::gallery::gallery_dir(&dir.join("p.umbra"));
-        let still =
-            grab_project_still(&proj, &owner, 10, "Hero", &root, "Stills 1", "001", (8, 8), &rgba)?;
+        let still = grab_project_still(
+            &proj,
+            &owner,
+            StillLocation { root: &root, album: "Stills 1", id: "001", label: "Hero", frame: 10 },
+            (8, 8),
+            &rgba,
+        )?;
         let ron_path = still.ron_path.ok_or("missing ron path")?;
-        let (w, h, exr_px, snap) = load_still_from_disk(&ron_path)?;
-        assert_eq!((w, h), (8, 8));
-        let max_exr_err = exr_px
+        let loaded = load_still_from_disk(&ron_path)?;
+        assert_eq!((loaded.width, loaded.height), (8, 8));
+        let max_exr_err = loaded
+            .pixels
             .iter()
             .zip(&rgba)
             .flat_map(|(a, b)| (0..4).map(|c| (a[c] - b[c]).abs()))
@@ -138,7 +159,7 @@ mod tests {
         // Reset grade on a target clip, apply still back, verify bit-exact frame reproduction.
         let target = GradeOwner::Clip(ClipId::from_u128(8));
         let _ = color_edit::ensure_grade_graph_mut(&mut proj, target.clone());
-        apply_grade_to_owner(&mut proj, target.clone(), &snap, ApplyGradeMode::Replace)?;
+        apply_grade_to_owner(&mut proj, target.clone(), &loaded.snapshot, ApplyGradeMode::Replace)?;
         let applied_ng = color_edit::grade_graph(&proj, &target).ok_or("missing target")?;
         let after =
             eval_node_graph(applied_ng, &src, &[], umbra_color::luma::BT709, CompileMode::Auto, 0)?;
