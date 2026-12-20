@@ -1,7 +1,7 @@
 // DSD Umbra — Stage/Color keying: chroma key, luma key and spill suppression.
 // Spec: docs/SPEC_STAGE_PAGE.md §8. Chroma key uses distance in normalized
 // Y'CbCr from the key colour with separate inner/outer tolerances (3D keyer
-// style); spill methods: 0 average, 1 double-limit, 2 projection (3D).
+// style); spill methods: 0 average, 1 double-average, 2 limit, 3 projection (3D).
 //!include "common/color.wgsl"
 //!include "common/bindings.wgsl"
 
@@ -41,7 +41,8 @@ fn despill(c: vec3f) -> vec3f {
     let others = vec2f(c[(ch + 1) % 3], c[(ch + 2) % 3]);
     var limit: f32;
     if (m == 0) { limit = (others.x + others.y) * 0.5; }
-    else if (m == 1) { limit = max(others.x, others.y); }
+    else if (m == 1) { limit = (2.0 * others.x + others.y) / 3.0; }
+    else if (m == 2) { limit = max(others.x, others.y); }
     else {
         // Projection: remove the component along the key direction beyond the neutral axis.
         let kd = normalize(key - vec3f(dot(key, vec3f(1.0 / 3.0))));

@@ -613,3 +613,97 @@ pub fn emit_bloom_halation(
     })?;
     Ok(out)
 }
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct KeyUniform {
+    pub key: [f32; 4],
+    pub tol: [f32; 4],
+    pub spill: [f32; 4],
+    pub luma_k: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct LightWrapUniform {
+    pub a: [f32; 4],
+}
+
+/// Emit `compositing/keyer.wgsl` matching `umbra_stage::keying::apply_keyer_cpu`.
+pub fn emit_keyer(
+    graph: &mut RenderGraph,
+    name: String,
+    src: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    ks: &umbra_stage::keying::KeyerSettings,
+) -> Result<VirtualImageId, GpuError> {
+    let spill_id = match ks.spill_method {
+        umbra_core::scene::SpillMethod::Average => 0.0,
+        umbra_core::scene::SpillMethod::DoubleAverage => 1.0,
+        umbra_core::scene::SpillMethod::Limit => 2.0,
+        umbra_core::scene::SpillMethod::Projection3d => 3.0,
+    };
+    let u = KeyUniform {
+        key: [ks.key_rgb[0], ks.key_rgb[1], ks.key_rgb[2], if ks.is_luma { 1.0 } else { 0.0 }],
+        tol: [ks.tol_in, ks.tol_out, ks.luma_weight, spill_id],
+        spill: [ks.spill_amount, ks.despill_luma_restore, ks.clip_black, ks.clip_white],
+        luma_k: [ks.luma_k[0], ks.luma_k[1], ks.luma_k[2], 0.0],
+    };
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "compositing/keyer.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: src },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+        ],
+    })?;
+    Ok(out)
+}
+
+/// Emit `compositing/light_wrap.wgsl` matching `umbra_stage::keying::apply_light_wrap_cpu`.
+pub fn emit_light_wrap(
+    graph: &mut RenderGraph,
+    name: String,
+    bg_blurred: BindingResourceDesc,
+    fg: BindingResourceDesc,
+    fg_alpha_blurred: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    amount: f32,
+) -> Result<VirtualImageId, GpuError> {
+    let u = LightWrapUniform { a: [amount, 0.0, 0.0, 0.0] };
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "compositing/light_wrap.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: bg_blurred },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+            PassBindingDesc { group: 1, binding: 1, resource: fg },
+            PassBindingDesc { group: 1, binding: 2, resource: fg_alpha_blurred },
+        ],
+    })?;
+    Ok(out)
+}

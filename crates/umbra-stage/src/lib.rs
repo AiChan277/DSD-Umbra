@@ -16,6 +16,7 @@ pub mod atmosphere;
 pub mod camera;
 pub mod eval;
 pub mod fog;
+pub mod keying;
 pub mod lens;
 pub mod noise;
 pub mod optics;
