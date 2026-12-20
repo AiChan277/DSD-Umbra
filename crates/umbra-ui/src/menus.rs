@@ -305,6 +305,7 @@ pub const MENU_BAR: &[MenuDef] = &[
             C("page.photo"),
             C("page.cut"),
             C("page.edit"),
+            C("page.composite"),
             C("page.stage"),
             C("page.color"),
             C("page.audio"),

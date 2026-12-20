@@ -43,6 +43,10 @@ enum Request {
     GraphFrameAll,
     GraphEval(String, f64),
     GraphCurveRon(String),
+    CompAddNode(String, String),
+    CompConnect(String, String, u8),
+    CompArrange,
+    CompGraphRon,
 }
 
 #[derive(Debug)]
@@ -262,6 +266,43 @@ fn serve(shell: &mut UiShellState, req: Request) -> Response {
             let ron_s = c.to_ron_pretty()?;
             Ok(Reply::Text(ron_s))
         }
+        Request::CompAddNode(tool, name) => {
+            let kind = umbra_core::composite::CompNodeKind::by_name(&tool)
+                .ok_or_else(|| format!("unknown Composite tool: {tool}"))?;
+            let count = shell.panel_content().composite.graph.nodes.len() as f32;
+            let id = shell.panel_content_mut().composite.graph.add_node(
+                kind,
+                &name,
+                [120.0 + count * 40.0, 120.0],
+            );
+            shell.panel_content_mut().composite.selected = Some(id);
+            text(&name)
+        }
+        Request::CompConnect(from_name, to_name, to_port) => {
+            let g = &mut shell.panel_content_mut().composite.graph;
+            let from = g
+                .nodes
+                .iter()
+                .find(|n| n.name == from_name)
+                .ok_or_else(|| format!("no node named {from_name}"))?
+                .id;
+            let to = g
+                .nodes
+                .iter()
+                .find(|n| n.name == to_name)
+                .ok_or_else(|| format!("no node named {to_name}"))?
+                .id;
+            g.connect(from, to, to_port);
+            text(&format!("{from_name}->{to_name}:{to_port}"))
+        }
+        Request::CompArrange => {
+            shell.panel_content_mut().composite.graph.auto_arrange();
+            text("arranged")
+        }
+        Request::CompGraphRon => {
+            let ron_s = shell.panel_content().composite.graph.to_ron_pretty()?;
+            Ok(Reply::Text(ron_s))
+        }
     }
 }
 
@@ -414,6 +455,22 @@ fn run(
     engine.register_fn("graph_curve_ron", move |curve: &str| {
         b.text(Request::GraphCurveRon(curve.into()))
     });
+    let b = Rc::clone(&bridge);
+    engine.register_fn("comp_add_node", move |tool: &str, name: &str| {
+        b.text(Request::CompAddNode(tool.into(), name.into())).map(|_| ())
+    });
+    let b = Rc::clone(&bridge);
+    engine.register_fn(
+        "comp_connect",
+        move |from: &str, to: &str, port: i64| -> Result<(), Box<EvalAltResult>> {
+            let p = u8::try_from(port).map_err(|_| format!("bad port {port}"))?;
+            b.text(Request::CompConnect(from.into(), to.into(), p)).map(|_| ())
+        },
+    );
+    let b = Rc::clone(&bridge);
+    engine.register_fn("comp_arrange", move || b.text(Request::CompArrange).map(|_| ()));
+    let b = Rc::clone(&bridge);
+    engine.register_fn("comp_graph_ron", move || b.text(Request::CompGraphRon));
 
     engine.run(source).map_err(|e| e.to_string())?;
     let lines = log.borrow().clone();

@@ -542,6 +542,19 @@ fn default_dock(page: Page) -> DockNode {
                 D::tabs(&[Timeline, AudioMeters]),
             ),
         ),
+        Page::Composite => D::vsplit(
+            0.54,
+            D::hsplit(
+                0.76,
+                D::hsplit(0.5, D::tabs(&[CompViewerA]), D::tabs(&[CompViewerB])),
+                D::tabs(&[CompInspector]),
+            ),
+            D::hsplit(
+                0.18,
+                D::tabs(&[EffectsLibrary]),
+                D::tabs(&[CompNodeEditor, GraphEditor, Keyframes]),
+            ),
+        ),
         Page::Stage => D::vsplit(
             0.64,
             D::hsplit(

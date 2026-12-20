@@ -12,6 +12,7 @@
 
 pub mod color_palettes;
 pub mod commands;
+pub mod composite_page;
 pub mod cut_page;
 pub mod deliver;
 pub mod graph_editor;

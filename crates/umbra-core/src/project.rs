@@ -1,7 +1,8 @@
 //! Project root, settings and media pool.
 
 use crate::color_graph::{Grade, GradeOwner};
-use crate::ids::{BinId, CurveId, MediaId, ProjectId, TimelineId};
+use crate::composite::CompGraph;
+use crate::ids::{BinId, ClipId, CurveId, MediaId, ProjectId, TimelineId};
 use crate::keyframe::Curve;
 use crate::scene::StageScene;
 use crate::time::Rational;
@@ -556,6 +557,9 @@ pub struct Project {
     /// Keyframe curves shared by Stage, Rig, Composite, and Inspector properties (M6-08).
     #[serde(default)]
     pub curves: BTreeMap<CurveId, Curve>,
+    /// Composite page node graphs keyed by timeline clip (`SPEC_COMPOSITE_PAGE.md`, M6-10).
+    #[serde(default)]
+    pub composites: Vec<(ClipId, CompGraph)>,
 }
 
 impl Project {
@@ -571,6 +575,7 @@ impl Project {
             stage_scenes: Vec::new(),
             grades: Vec::new(),
             curves: BTreeMap::new(),
+            composites: Vec::new(),
         }
     }
 

@@ -9,6 +9,7 @@ pub enum Page {
     Photo,
     Cut,
     Edit,
+    Composite,
     Stage,
     Color,
     Audio,
@@ -16,11 +17,12 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Media,
         Self::Photo,
         Self::Cut,
         Self::Edit,
+        Self::Composite,
         Self::Stage,
         Self::Color,
         Self::Audio,
@@ -34,6 +36,7 @@ impl Page {
             Self::Photo => "Photo",
             Self::Cut => "Cut",
             Self::Edit => "Edit",
+            Self::Composite => "Composite",
             Self::Stage => "Stage",
             Self::Color => "Color",
             Self::Audio => "Audio",
@@ -49,6 +52,7 @@ impl Page {
             Self::Photo => "photo",
             Self::Cut => "cut",
             Self::Edit => "edit",
+            Self::Composite => "composite",
             Self::Stage => "stage",
             Self::Color => "color",
             Self::Audio => "audio",
@@ -68,6 +72,7 @@ impl Page {
             Self::Deliver => 0x554D_3006,
             Self::Cut => 0x554D_3007,
             Self::Photo => 0x554D_3008,
+            Self::Composite => 0x554D_3009,
         }
     }
 
@@ -79,6 +84,7 @@ impl Page {
             Self::Photo => "page-photo.svg",
             Self::Cut => "page-cut.svg",
             Self::Edit => "page-edit.svg",
+            Self::Composite => "page-composite.svg",
             Self::Stage => "page-stage.svg",
             Self::Color => "page-color.svg",
             Self::Audio => "page-audio.svg",
@@ -94,6 +100,7 @@ impl Page {
             Self::Photo => "page.photo",
             Self::Cut => "page.cut",
             Self::Edit => "page.edit",
+            Self::Composite => "page.composite",
             Self::Stage => "page.stage",
             Self::Color => "page.color",
             Self::Audio => "page.audio",
@@ -125,6 +132,15 @@ impl Page {
                 Inspector,
                 Timeline,
                 AudioMeters,
+            ],
+            Self::Composite => &[
+                EffectsLibrary,
+                CompViewerA,
+                CompViewerB,
+                CompInspector,
+                CompNodeEditor,
+                GraphEditor,
+                Keyframes,
             ],
             Self::Stage => &[
                 StageOutliner,
@@ -194,11 +210,19 @@ pub enum Panel {
     PhotoInspector,
     /// Photo page album strip with its filter column (M3-17).
     PhotoAlbum,
+    /// Composite page left viewer (M6-10).
+    CompViewerA,
+    /// Composite page right viewer (M6-10).
+    CompViewerB,
+    /// Composite page node graph editor (M6-10).
+    CompNodeEditor,
+    /// Composite page Inspector with Tools and Modifiers tabs (M6-10).
+    CompInspector,
 }
 
 impl Panel {
-    /// All 34 dockable panels in deterministic order.
-    pub const ALL: [Self; 34] = [
+    /// All 38 dockable panels in deterministic order.
+    pub const ALL: [Self; 38] = [
         Self::MediaStorage,
         Self::MediaPool,
         Self::Metadata,
@@ -233,6 +257,10 @@ impl Panel {
         Self::PhotoViewer,
         Self::PhotoInspector,
         Self::PhotoAlbum,
+        Self::CompViewerA,
+        Self::CompViewerB,
+        Self::CompNodeEditor,
+        Self::CompInspector,
     ];
 
     /// Stable lowercase snake_case identifier matching `assets/i18n/en.toml` `[panels]`.
@@ -273,6 +301,10 @@ impl Panel {
             Self::PhotoViewer => "photo_viewer",
             Self::PhotoInspector => "photo_inspector",
             Self::PhotoAlbum => "photo_album",
+            Self::CompViewerA => "comp_viewer_a",
+            Self::CompViewerB => "comp_viewer_b",
+            Self::CompNodeEditor => "comp_node_editor",
+            Self::CompInspector => "comp_inspector",
         }
     }
 
@@ -314,6 +346,10 @@ impl Panel {
             Self::PhotoViewer => "Photo Viewer",
             Self::PhotoInspector => "Photo Inspector",
             Self::PhotoAlbum => "Album",
+            Self::CompViewerA => "Viewer A",
+            Self::CompViewerB => "Viewer B",
+            Self::CompNodeEditor => "Nodes",
+            Self::CompInspector => "Inspector",
         }
     }
 
@@ -342,7 +378,9 @@ impl Panel {
             Self::CutTimeline => "pages/page-cut",
             Self::SyncBin => "tools/sync-bin",
             Self::PhotoViewer | Self::PhotoAlbum => "pages/page-photo",
-            Self::PhotoInspector => "tools/selection",
+            Self::PhotoInspector | Self::CompInspector => "tools/selection",
+            Self::CompViewerA | Self::CompViewerB => "tools/play",
+            Self::CompNodeEditor => "pages/page-composite",
         }
     }
 }

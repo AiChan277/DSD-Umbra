@@ -21,6 +21,7 @@ pub mod cache;
 pub mod color_edit;
 pub mod color_graph;
 pub mod command;
+pub mod composite;
 pub mod edit;
 pub mod error;
 pub mod gallery;

@@ -3080,6 +3080,7 @@ impl UiShellState {
         match spec.id {
             "page.media" => self.set_page(Page::Media),
             "page.edit" => self.set_page(Page::Edit),
+            "page.composite" => self.set_page(Page::Composite),
             "page.stage" => self.set_page(Page::Stage),
             "page.color" => self.set_page(Page::Color),
             "page.audio" => self.set_page(Page::Audio),
@@ -6532,6 +6533,7 @@ mod tests {
                         "page.audio" => shell.active_page() == Page::Audio,
                         "page.deliver" => shell.active_page() == Page::Deliver,
                         "page.photo" => shell.active_page() == Page::Photo,
+                        "page.composite" => shell.active_page() == Page::Composite,
                         "page.cut" => shell.active_page() == Page::Cut,
                         "app.preferences" => shell.preferences_open,
                         "app.command_palette" => shell.command_palette_open,

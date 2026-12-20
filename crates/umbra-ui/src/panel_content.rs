@@ -58,6 +58,8 @@ pub struct PanelContentState {
     pub color: crate::node_editor::ColorEditorState,
     /// Stage Graph Editor state (M6-08).
     pub graph_editor: crate::graph_editor::GraphEditorState,
+    /// Composite page node editor and Inspector state (M6-10).
+    pub composite: crate::composite_page::CompositeState,
     /// Inspector changes of this frame (M3-13), applied by the shell.
     pub pending_inspector: Vec<crate::inspector::InspectorAction>,
     /// Timeline (record) transport: playhead, JKL and the timeline In/Out (M3-04).
@@ -214,6 +216,9 @@ pub fn empty_state(panel: Panel) -> Option<(&'static str, &'static str)> {
         Panel::SyncBin => ("No project open", "Open a project to sync angles by timecode"),
         Panel::PhotoViewer | Panel::PhotoInspector | Panel::PhotoAlbum => {
             ("No project open", "Open a project, then import stills on the Media page")
+        }
+        Panel::CompViewerA | Panel::CompViewerB | Panel::CompNodeEditor | Panel::CompInspector => {
+            return None;
         }
         Panel::MediaStorage
         | Panel::SourceViewer

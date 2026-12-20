@@ -317,6 +317,12 @@ pub(crate) fn render_panel_body(
             &mut content.graph_editor,
             &p.curves,
         );
+    } else if panel == Panel::CompViewerA || panel == Panel::CompViewerB {
+        render_viewer_panel(ui, theme, metrics, title, handles.viewer_tex, viewer);
+    } else if panel == Panel::CompNodeEditor {
+        crate::composite_page::draw_comp_node_editor(ui, theme, &mut content.composite);
+    } else if panel == Panel::CompInspector {
+        crate::composite_page::draw_comp_inspector(ui, theme, &mut content.composite);
     } else if panel == Panel::ColorPalettes
         && let Some(p) = project
     {

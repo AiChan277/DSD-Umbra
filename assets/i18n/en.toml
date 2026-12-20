@@ -4,7 +4,7 @@
 
 [app]
 name = "DSD Umbra"
-tagline = "Media, Edit, Stage, Color, Audio, Deliver"
+tagline = "Media, Photo, Cut, Edit, Composite, Stage, Color, Audio, Deliver"
 about_copyright = "Copyright (c) 2026 Rachel (AiChan277). Source-Available."
 
 [pages]
@@ -12,6 +12,7 @@ media = "Media"
 cut = "Cut"
 photo = "Photo"
 edit = "Edit"
+composite = "Composite"
 stage = "Stage"
 color = "Color"
 audio = "Audio"
@@ -52,6 +53,10 @@ sync_bin = "Sync Bin"
 photo_viewer = "Photo Viewer"
 photo_inspector = "Photo Inspector"
 photo_album = "Album"
+comp_viewer_a = "Viewer A"
+comp_viewer_b = "Viewer B"
+comp_node_editor = "Nodes"
+comp_inspector = "Inspector"
 
 [menus]
 file = "File"

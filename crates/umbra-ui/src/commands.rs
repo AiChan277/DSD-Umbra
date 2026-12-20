@@ -35,6 +35,8 @@ impl CommandContext {
             Self::Page(Page::Cut)
         } else if starts_with_bytes(b, b"edit.") {
             Self::Page(Page::Edit)
+        } else if starts_with_bytes(b, b"comp.") {
+            Self::Page(Page::Composite)
         } else if starts_with_bytes(b, b"stage.") {
             Self::Page(Page::Stage)
         } else if starts_with_bytes(b, b"color.") {
@@ -57,6 +59,7 @@ impl CommandContext {
             Self::Page(Page::Photo) => "Photo",
             Self::Page(Page::Cut) => "Cut",
             Self::Page(Page::Edit) => "Edit",
+            Self::Page(Page::Composite) => "Composite",
             Self::Page(Page::Stage) => "Stage",
             Self::Page(Page::Color) => "Color",
             Self::Page(Page::Audio) => "Audio",
@@ -125,6 +128,7 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     spec("page.photo", "Switch to Photo page", "Workspace", ACTIVE),
     spec("page.cut", "Switch to Cut page", "Workspace", ACTIVE),
     spec("page.edit", "Switch to Edit page", "Workspace", ACTIVE),
+    spec("page.composite", "Switch to Composite page", "Workspace", ACTIVE),
     spec("page.stage", "Switch to Stage page", "Workspace", ACTIVE),
     spec("page.color", "Switch to Color page", "Workspace", ACTIVE),
     spec("page.audio", "Switch to Audio page", "Workspace", ACTIVE),
@@ -370,6 +374,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("page.photo", "Switch to Photo page"),
     ("page.cut", "Switch to Cut page"),
     ("page.edit", "Switch to Edit page"),
+    ("page.composite", "Switch to Composite page"),
     ("page.stage", "Switch to Stage page"),
     ("page.color", "Switch to Color page"),
     ("page.audio", "Switch to Audio page"),
@@ -550,6 +555,7 @@ pub const fn page_command_id(page: Page) -> &'static str {
         Page::Photo => "page.photo",
         Page::Cut => "page.cut",
         Page::Edit => "page.edit",
+        Page::Composite => "page.composite",
         Page::Stage => "page.stage",
         Page::Color => "page.color",
         Page::Audio => "page.audio",

@@ -60,6 +60,10 @@ define_id!(
     BinId
 );
 define_id!(
+    /// A Composite page node (`SPEC_COMPOSITE_PAGE.md`, M6-10).
+    CompNodeId
+);
+define_id!(
     /// A timeline.
     TimelineId
 );
