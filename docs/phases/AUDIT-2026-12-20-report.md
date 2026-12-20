@@ -6,7 +6,7 @@ State: **audit recorded, fixes not started.** Audited commit: `c4c089f`.
 
 - Findings come from code reading, git history and the existing reports. Rows marked "(agent)" were read by a subagent and not re-checked; blocker claims were spot-checked in the code.
 - **No Accept check and no milestone gate row was run in this audit.** A box is unticked when the code or the existing evidence shows its Accept is not met or not proven.
-- Baseline `.\tools\ci.ps1 -Full`: started after `cargo clean`, still compiling G3 when this was written. G0, G1 and G2 passed. No full result yet.
+- Baseline `.\tools\ci.ps1 -Full` after `cargo clean`, on the code of `c4c089f`: last line `ALL GATES PASSED` (G0 to G12; G3 1,393.7 s). This does not contradict the findings: A-G-02 to A-G-05 list what these gates do not check.
 - Hosted CI: 8 of 8 pushes after the scaffold commit failed (`gh run list`).
 
 ## 2. Boxes unticked
@@ -182,7 +182,7 @@ The "fix" column is the proposed fix. None is applied except the unticked boxes 
 
 ## 4. Open work, in order
 
-1. Read the baseline CI result; run each milestone's Accept checks and gate rows.
+1. Run each milestone's Accept checks and gate rows.
 2. Correct the M2 to M9 and RUN reports, README files, ARCHITECTURE and the allowlist.
 3. Fix the gates (A-G-01 to A-G-04), then precision (shared exact WGSL log2, exp2, sin, cos with CPU twins; integer-exact noise), then Deliver (silent audio, `--timeline`, 10-bit source, ProRes speed), then the remaining rows.
 4. Closing sequence: `cargo clean`, `ci.ps1 -Full`, release build, `dist\latest`.
