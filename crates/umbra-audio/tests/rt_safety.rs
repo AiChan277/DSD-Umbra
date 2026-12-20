@@ -4,11 +4,14 @@
 
 use std::sync::Arc;
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+#[cfg(debug_assertions)]
+use assert_no_alloc::AllocDisabler;
+use assert_no_alloc::assert_no_alloc;
 use umbra_audio::mixer::{Fade, MixClip, MixPlan, RATE, Source};
 use umbra_audio::playback::{BLOCK, MasterClock, fill_output, prepare_ahead};
 use umbra_audio::ring::SampleRing;
 
+#[cfg(debug_assertions)]
 #[global_allocator]
 static A: AllocDisabler = AllocDisabler;
 

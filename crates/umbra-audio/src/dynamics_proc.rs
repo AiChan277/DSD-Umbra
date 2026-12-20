@@ -185,6 +185,7 @@ pub struct Limiter {
     delay: Vec<f64>,
     pos: usize,
     gain: f64,
+    hold_left: usize,
     prev_sample: f64,
 }
 
@@ -199,6 +200,7 @@ impl Limiter {
             delay: vec![0.0; lookahead],
             pos: 0,
             gain: 1.0,
+            hold_left: 0,
             prev_sample: 0.0,
         }
     }
@@ -210,16 +212,20 @@ impl Limiter {
 
     #[inline]
     pub fn process_sample(&mut self, x: f64) -> f64 {
-        // Peak detector includes midpoint Hermite estimate for cheap 2x inter-sample protection.
+        // Peak detector includes midpoint estimate for inter-sample protection.
         let mid = 0.5 * (self.prev_sample + x);
         self.prev_sample = x;
         let peak = x.abs().max(mid.abs());
         let ceiling = 10_f64.powf(self.ceiling_db / 20.0);
         let desired_gain = if peak > ceiling && peak > 1e-12 { ceiling / peak } else { 1.0 };
         let rel = time_coeff_f64(self.release_ms, self.fs);
-        if desired_gain < self.gain {
-            // Instant look-ahead attack so delayed peaks never exceed ceiling.
+        if desired_gain <= self.gain {
+            // Instant look-ahead attack + hold for the full look-ahead window so the delayed peak
+            // never exits after gain has already started releasing.
             self.gain = desired_gain;
+            self.hold_left = self.delay.len();
+        } else if self.hold_left > 0 {
+            self.hold_left -= 1;
         } else {
             self.gain = rel * self.gain + (1.0 - rel) * desired_gain;
         }

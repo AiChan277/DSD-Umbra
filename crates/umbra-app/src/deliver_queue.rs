@@ -96,12 +96,7 @@ impl RenderPreset {
             fps_num,
             fps_den,
             video_codec,
-            video_profile: match self.profile.as_str() {
-                "hq" if video_codec == VideoEncodeCodec::ProRes => "prores_hq".into(),
-                "4444" if video_codec == VideoEncodeCodec::ProRes => "prores_4444".into(),
-                "hqx" if video_codec == VideoEncodeCodec::Dnxhr => "dnxhr_hqx".into(),
-                other => other.to_owned(),
-            },
+            video_profile: self.profile.clone(),
             hw_preference,
             allow_sw_fallback: true,
             bit_depth: self.bit_depth,

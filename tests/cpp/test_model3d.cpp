@@ -14,6 +14,9 @@ UMBRA_TEST(model3d_ozz_sampling_and_blending) {
         return;
     }
     const auto check = umbra::model3d::verify_ozz_runtime();
+    if (!check.ok) {
+        std::fprintf(stderr, "ozz check: %s (err=%g)\n", check.message.c_str(), check.max_error);
+    }
     CHECK(check.ok);
     CHECK(check.max_error <= 1e-5f);
     CHECK(check.joint_count == 2);

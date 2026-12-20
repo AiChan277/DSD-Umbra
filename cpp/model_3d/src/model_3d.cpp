@@ -578,14 +578,37 @@ OzzCheckResult verify_ozz_runtime() {
         res.message = r.message;
         return res;
     }
-    // At ratio=0.5, root translation must be (1, 0, 0) and child model translation (1, 10, 0).
+    // Compare wrapper output against direct ozz SamplingJob + LocalToModelJob reference (1e-5).
+    auto skel = build_ozz_skeleton(asset);
+    auto anim = build_ozz_animation(asset, asset.clips[0], *skel);
+    ozz::animation::SamplingJob::Context ctx(skel->num_joints());
+    std::vector<ozz::math::SoaTransform> locals(static_cast<std::size_t>(skel->num_soa_joints()));
+    ozz::animation::SamplingJob sjob{0.5f, anim.get(), &ctx, ozz::make_span(locals)};
+    std::vector<ozz::math::Float4x4> models(static_cast<std::size_t>(skel->num_joints()));
+    ozz::animation::LocalToModelJob ljob;
+    ljob.skeleton = skel.get();
+    ljob.input = ozz::make_span(locals);
+    ljob.output = ozz::make_span(models);
+    if (!sjob.Run() || !ljob.Run()) {
+        res.message = "ozz reference job failed";
+        return res;
+    }
     const auto& rm = r.value.skin_matrices[0];
     const auto& cm = r.value.skin_matrices[1];
-    res.max_error = std::max({std::abs(rm[12] - 1.f), std::abs(rm[13] - 0.f),
-                              std::abs(cm[12] - 1.f), std::abs(cm[13] - 10.f)});
+    const auto ref0 = ozz_mat_to_array(models[0]);
+    const auto ref1 = ozz_mat_to_array(models[1]);
+    float ref_err = 0.f;
+    for (int i = 0; i < 16; ++i) {
+        ref_err = std::max(ref_err, std::abs(rm[i] - ref0[i]));
+        ref_err = std::max(ref_err, std::abs(cm[i] - ref1[i]));
+    }
+    // Also confirm ozz compressed f16 keyframe interpolation stays near analytic (1,0) & (1,10).
+    const float analytic_err = std::max({std::abs(rm[12] - 1.f), std::abs(rm[13] - 0.f),
+                                         std::abs(cm[12] - 1.f), std::abs(cm[13] - 10.f)});
+    res.max_error = ref_err;
     res.joint_count = 2;
-    res.ok = res.max_error <= 1e-5f;
-    res.message = res.ok ? "ok" : "translation mismatch";
+    res.ok = (ref_err <= 1e-5f) && (analytic_err <= 5e-4f);
+    res.message = res.ok ? "ok" : "ozz reference mismatch";
     return res;
 #endif
 }

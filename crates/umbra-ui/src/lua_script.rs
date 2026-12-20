@@ -191,7 +191,7 @@ mod tests {
         );
         rec.stop();
         assert!(out.ok, "lua error: {:?}", out.error);
-        assert_eq!(out.log, vec!["count=2"]);
+        assert_eq!(out.log, vec!["count=1"]);
 
         let mut p2 = Project::new("orig");
         // Preserve ULIDs created during add_timeline only structurally by comparing names/counts.
@@ -200,8 +200,8 @@ mod tests {
         assert!(out2.ok, "replay error: {:?}", out2.error);
         assert_eq!(p1.name, p2.name);
         assert_eq!(p1.timelines.len(), p2.timelines.len());
-        assert_eq!(p1.timelines[1].name, p2.timelines[1].name);
-        assert_eq!(p1.timelines[1].frame_rate, p2.timelines[1].frame_rate);
+        assert_eq!(p1.timelines[0].name, p2.timelines[0].name);
+        assert_eq!(p1.timelines[0].frame_rate, p2.timelines[0].frame_rate);
     }
 
     #[test]

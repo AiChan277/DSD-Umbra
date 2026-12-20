@@ -223,9 +223,10 @@ mod tests {
 
         let v1 = r#"// @fx name="GainTest" category="Color" kind=filter
 // @param float gain 0.0..4.0 default=1.0
+@group(0) @binding(0) var<uniform> P: UserParams;
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) id: vec3u) {
-    let _g = P.gain;
+    let _g = P.gain.x;
     let _x = id.x;
 }
 "#;
@@ -241,9 +242,10 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
         let v2 = r#"// @fx name="GainTest" category="Color" kind=filter
 // @param float gain 0.0..4.0 default=1.0
 // @param float bias -1.0..1.0 default=0.2
+@group(0) @binding(0) var<uniform> P: UserParams;
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) id: vec3u) {
-    let _g = P.gain + P.bias;
+    let _g = P.gain.x + P.bias.x;
     let _x = id.x;
 }
 "#;

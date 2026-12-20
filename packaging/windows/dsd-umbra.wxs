@@ -21,7 +21,9 @@
           </Extension>
         </ProgId>
       </Component>
-      <Files Include="$(var.StageDir)\**" Exclude="$(var.StageDir)\umbra-app.exe" />
+      <Files Include="$(var.StageDir)\**">
+        <Exclude Files="$(var.StageDir)\umbra-app.exe" />
+      </Files>
     </ComponentGroup>
 
     <Feature Id="ProductFeature" Title="DSD Umbra" Level="1">

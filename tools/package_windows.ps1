@@ -51,6 +51,8 @@ if ($LASTEXITCODE -ne 0) {
     throw "Staged binary failed --info check (exit $LASTEXITCODE)"
 }
 
+# Brief pause lets Windows Defender/OS release the handle after --info before zipping.
+Start-Sleep -Milliseconds 500
 $zipPath = Join-Path $OutDir "DSD-Umbra-$Version-win-x64-portable.zip"
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
