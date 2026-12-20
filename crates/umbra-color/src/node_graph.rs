@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::color_mgmt::{OutputTransform, TransferKind, apply_output_transform};
+use crate::color_warper;
 use crate::curves;
 use crate::gamut::{self, DMat3, Primaries};
 use crate::hdr_wheels;
@@ -216,9 +217,6 @@ pub fn validate_corrector_support(c: &Corrector) -> Result<(), GradeError> {
     }
     if c.lut.is_some() {
         return Err(GradeError::Unsupported("node LUT (M4-05)".into()));
-    }
-    if !c.warper.hue_sat_pins.is_empty() || !c.warper.chroma_luma_pins.is_empty() {
-        return Err(GradeError::Unsupported("Color Warper (M5-01)".into()));
     }
     if !matches!(c.qualifier, Qualifier::None) {
         return Err(GradeError::Unsupported("Qualifier (M5-02)".into()));
@@ -538,6 +536,10 @@ pub fn eval_corrector_pixel(
     }
     if !c.rgb_mixer.is_identity() {
         px = primaries::apply_rgb_mixer(&c.rgb_mixer, px);
+    }
+    if !color_warper::is_identity(&c.warper) {
+        let field = color_warper::bake_field(&c.warper);
+        px = color_warper::apply_from_field(px, &field, c.warper.max_sat, weights);
     }
     px
 }

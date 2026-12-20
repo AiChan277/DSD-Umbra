@@ -614,6 +614,9 @@ impl GpuGraphCompiler<'_, '_> {
         if c.primaries.color_boost.abs() > 1e-6 || !c.rgb_mixer.is_identity() {
             graded = self.emit_extras(graded, c, false, true)?;
         }
+        if !umbra_color::color_warper::is_identity(&c.warper) {
+            graded = self.emit_warper(graded, &c.warper)?;
+        }
 
         // Mix input and graded RGB by node key, preserving effective node key in `.a`.
         let mixed = self.new_img("kmix_node")?;
@@ -837,6 +840,86 @@ impl GpuGraphCompiler<'_, '_> {
             [0.0, 1.0, 0.0, 100.0],
             [0.0; 4],
         )?;
+        Ok(out)
+    }
+
+    fn emit_warper(
+        &mut self,
+        src: VirtualImageId,
+        w: &umbra_core::color_graph::ColorWarper,
+    ) -> Result<VirtualImageId, RenderError> {
+        let field = umbra_color::color_warper::bake_field(w);
+        let fw = umbra_color::color_warper::WARP_FIELD_W as u32;
+        let fh = umbra_color::color_warper::WARP_FIELD_H as u32;
+        let tex = self.gpu.alloc_texture(
+            MemPool::RenderGraph,
+            &wgpu::TextureDescriptor {
+                label: Some("umbra-color-warper-field"),
+                size: wgpu::Extent3d { width: fw, height: fh, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+        );
+        self.gpu.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&field),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(fw * 16),
+                rows_per_image: Some(fh),
+            },
+            wgpu::Extent3d { width: fw, height: fh, depth_or_array_layers: 1 },
+        );
+        let field_view = Arc::new(tex.create_view(&wgpu::TextureViewDescriptor::default()));
+        let uni: [f32; 8] = [
+            fw as f32,
+            fh as f32,
+            w.max_sat.max(1e-4),
+            0.0,
+            self.weights.kr,
+            self.weights.kg,
+            self.weights.kb,
+            0.0,
+        ];
+        let out = self.new_img("warp")?;
+        let name = self.next_name("warp_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name,
+            shader_path: "color/color_warper.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::ExternalSampledView(field_view),
+                },
+            ],
+        })?;
         Ok(out)
     }
 

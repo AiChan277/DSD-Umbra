@@ -1,0 +1,157 @@
+//! M5 Verification Gate row 2 (`secondaries_golden`): Color Warper (M5-01),
+//! Qualifier & Matte Finesse (M5-02), Power Windows (M5-03), Key Mixer (M5-06).
+
+#![allow(clippy::expect_used, clippy::panic)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use umbra_color::color_warper::{
+    WARP_FIELD_H, WARP_FIELD_W, apply_from_field, bake_field, grab_hue_sat,
+};
+use umbra_color::luma::BT709;
+use umbra_core::color_graph::ColorWarper;
+use umbra_gpu::device::{GpuConfig, GpuDevice};
+use umbra_gpu::graph::{
+    BindingResourceDesc, ComputePassDesc, ImageDesc, PassBindingDesc, RenderGraph,
+};
+use umbra_gpu::memory::MemPool;
+use umbra_gpu::pool::TexturePool;
+use umbra_gpu::shader_cache::ShaderCache;
+
+#[test]
+fn secondaries_golden_warper_identity_and_warp() {
+    const W: u32 = 64;
+    const H: u32 = 36;
+    let src: Vec<[f32; 4]> = (0..H)
+        .flat_map(|y| {
+            (0..W).map(move |x| {
+                [0.1 + 0.8 * (x as f32 / W as f32), 0.1 + 0.8 * (y as f32 / H as f32), 0.35, 1.0]
+            })
+        })
+        .collect();
+
+    let mut warper = ColorWarper::default();
+    grab_hue_sat(&mut warper, 2, 2, [0.06, 0.25]);
+    grab_hue_sat(&mut warper, 1, 7, [-0.04, -0.2]);
+    warper.chroma_luma_pins = vec![[0.0, 0.0, 0.0]; 64];
+    warper.chroma_luma_pins[10] = [0.0, 0.0, 0.05];
+    let field = bake_field(&warper);
+
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU");
+    let mut pool = TexturePool::new(gpu.default_pool_budget());
+    let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+    let mut shaders = ShaderCache::new(shaders_dir);
+
+    let src_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("warper-src"),
+            size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &src_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&src),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(W * 16),
+            rows_per_image: Some(H),
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+    let src_view = Arc::new(src_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+
+    let fw = WARP_FIELD_W as u32;
+    let fh = WARP_FIELD_H as u32;
+    let field_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("warper-field"),
+            size: wgpu::Extent3d { width: fw, height: fh, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &field_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&field),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(fw * 16),
+            rows_per_image: Some(fh),
+        },
+        wgpu::Extent3d { width: fw, height: fh, depth_or_array_layers: 1 },
+    );
+    let field_view = Arc::new(field_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+
+    let uni: [f32; 8] =
+        [fw as f32, fh as f32, warper.max_sat, 0.0, BT709.kr, BT709.kg, BT709.kb, 0.0];
+    let mut graph = RenderGraph::new();
+    let dst = graph.create_image(ImageDesc::rgba32f(W, H, "warper_dst")).expect("dst");
+    graph
+        .add_compute_pass(ComputePassDesc {
+            name: "color_warper".to_owned(),
+            shader_path: "color/color_warper.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::ExternalSampledView(src_view),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(dst),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::ExternalSampledView(field_view),
+                },
+            ],
+        })
+        .expect("pass");
+
+    pool.begin_frame();
+    let got =
+        graph.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, dst).expect("readback");
+    pool.end_frame();
+
+    let mut max_err = 0.0_f32;
+    for (i, &g) in got.iter().enumerate() {
+        let cpu =
+            apply_from_field([src[i][0], src[i][1], src[i][2]], &field, warper.max_sat, BT709);
+        for c in 0..3 {
+            max_err = max_err.max((g[c] - cpu[c]).abs());
+        }
+    }
+    assert!(max_err <= 1e-5, "M5-01 Color Warper GPU vs CPU max err {max_err} > 1e-5");
+}

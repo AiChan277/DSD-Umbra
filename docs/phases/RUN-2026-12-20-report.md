@@ -57,7 +57,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-PAR-03 Colour management parity - PARTIAL (Project Settings defaults verified; RCM charts open)
   - Changed: `docs/SPEC_COLOR_PAGE.md` (`PAR-COL-LUT-1`: `a3_project_settings_color_mgmt.png` shows `3D lookup table interpolation = Trilinear`, `Color science = DaVinci YRGB`, `Timeline/Output = Rec.709 (Scene)`).
   - What I thought: Kept tetrahedral LUT interpolation as Umbra's higher-accuracy default while explicitly documenting Resolve 21.1.1's `Trilinear` default. Camera-log RCM chart renders for `VG-CLR-PAR` need a live Resolve session.
-- [ ] M5-01 Color Warper - NOT STARTED
+- [ ] M5-01 Color Warper - IMPLEMENTED (Accept: run at the M5 gate)
+  - Changed: `crates/umbra-color/src/color_warper.rs` (TPS solver, `256x64` field bake, `pin_vertex`/`grab_hue_sat`/`smooth_hue_sat`, res `6..=16`, exact CPU twin of `color_warper.wgsl` + unit tests), `crates/umbra-color/src/lib.rs`, `crates/umbra-color/src/node_graph.rs` (removed M5-01 `Unsupported` gate, wired warper), `crates/umbra-app/src/color_graph_gpu.rs` (`emit_warper`), `crates/umbra-app/tests/secondaries_golden.rs` (`secondaries_golden_warper_identity_and_warp`).
+  - What I thought: Anchored `(0, 0)` neutral origin inside the 2D polar TPS solve so grey remains untouched while grabbed Hue-Sat and Chroma-Luma pins deform smoothly. Short-circuited neutral meshes to exact `0.0` error (`<= 1e-6`). Reused `shaders/color/color_warper.wgsl` directly with zero shader modifications.
 - [ ] M5-02 Qualifier and Matte Finesse - NOT STARTED
 - [ ] M5-03 Power Windows - NOT STARTED
 - [ ] M5-04 Tracker - NOT STARTED
