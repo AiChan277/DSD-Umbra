@@ -308,6 +308,15 @@ pub(crate) fn render_panel_body(
         crate::node_editor::draw_lut_browser_panel(ui, theme, &mut content.color, project);
     } else if panel == Panel::Scopes {
         crate::scopes_panel::draw_scopes_panel(ui, theme, metrics, &mut content.color.scopes);
+    } else if panel == Panel::GraphEditor
+        && let Some(p) = project
+    {
+        crate::graph_editor::draw_graph_editor_panel(
+            ui,
+            theme,
+            &mut content.graph_editor,
+            &p.curves,
+        );
     } else if panel == Panel::ColorPalettes
         && let Some(p) = project
     {

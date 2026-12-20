@@ -29,6 +29,20 @@ enum Request {
     Command(String),
     Clips,
     History,
+    GraphAddKey(String, f64, f64),
+    GraphSetHandle {
+        curve: String,
+        key_index: usize,
+        in_dt: f64,
+        in_dv: f64,
+        out_dt: f64,
+        out_dv: f64,
+        broken: bool,
+    },
+    GraphEase(String, usize, String),
+    GraphFrameAll,
+    GraphEval(String, f64),
+    GraphCurveRon(String),
 }
 
 #[derive(Debug)]
@@ -167,6 +181,87 @@ fn serve(shell: &mut UiShellState, req: Request) -> Response {
             Ok(Reply::Clips(rows.collect()))
         }
         Request::History => Ok(Reply::Lines(shell.project_history())),
+        Request::GraphAddKey(name, t, v) => {
+            let cid = shell.edit_curves_mut(|curves| {
+                let id =
+                    curves.iter().find(|(_, c)| c.name == name).map(|(&id, _)| id).unwrap_or_else(
+                        || {
+                            let c = umbra_core::keyframe::Curve::new(&name);
+                            let id = c.id;
+                            curves.insert(id, c);
+                            id
+                        },
+                    );
+                if let Some(c) = curves.get_mut(&id) {
+                    c.set_key(umbra_core::keyframe::Key::new(t, v));
+                }
+                Ok(id)
+            })?;
+            if !shell.panel_content().graph_editor.active_curves.contains(&cid) {
+                shell.panel_content_mut().graph_editor.active_curves.push(cid);
+            }
+            text(&name)
+        }
+        Request::GraphSetHandle { curve, key_index, in_dt, in_dv, out_dt, out_dv, broken } => {
+            shell.edit_curves_mut(|curves| {
+                let c = curves
+                    .values_mut()
+                    .find(|c| c.name == curve)
+                    .ok_or_else(|| format!("curve not found: {curve}"))?;
+                crate::graph_editor::set_key_handles(
+                    c,
+                    key_index,
+                    umbra_core::keyframe::Handle { dt: in_dt, dv: in_dv },
+                    umbra_core::keyframe::Handle { dt: out_dt, dv: out_dv },
+                    broken,
+                )
+            })?;
+            text(&curve)
+        }
+        Request::GraphEase(name, key_index, preset_str) => {
+            let preset = match preset_str.as_str() {
+                "auto" => crate::graph_editor::EasePreset::Auto,
+                "linear" => crate::graph_editor::EasePreset::Linear,
+                "constant" => crate::graph_editor::EasePreset::Constant,
+                "ease_in" => crate::graph_editor::EasePreset::EaseIn,
+                "ease_out" => crate::graph_editor::EasePreset::EaseOut,
+                "ease_in_out" => crate::graph_editor::EasePreset::EaseInOut,
+                other => return Err(format!("unknown ease preset {other}")),
+            };
+            shell.edit_curves_mut(|curves| {
+                let c = curves
+                    .values_mut()
+                    .find(|c| c.name == name)
+                    .ok_or_else(|| format!("curve not found: {name}"))?;
+                crate::graph_editor::apply_ease_preset(c, key_index, preset);
+                Ok(())
+            })?;
+            text(&preset_str)
+        }
+        Request::GraphFrameAll => {
+            let curves = shell.current_project().ok_or("no project is open")?.curves.clone();
+            shell.panel_content_mut().graph_editor.frame_all(&curves);
+            text("framed")
+        }
+        Request::GraphEval(name, t) => {
+            let project = shell.current_project().ok_or("no project is open")?;
+            let c = project
+                .curves
+                .values()
+                .find(|c| c.name == name)
+                .ok_or_else(|| format!("curve not found: {name}"))?;
+            Ok(Reply::Text(format!("{:.6}", c.eval(t))))
+        }
+        Request::GraphCurveRon(name) => {
+            let project = shell.current_project().ok_or("no project is open")?;
+            let c = project
+                .curves
+                .values()
+                .find(|c| c.name == name)
+                .ok_or_else(|| format!("curve not found: {name}"))?;
+            let ron_s = c.to_ron_pretty()?;
+            Ok(Reply::Text(ron_s))
+        }
     }
 }
 
@@ -266,6 +361,58 @@ fn run(
     });
     engine.register_fn("check", |ok: bool, what: &str| -> Result<(), Box<EvalAltResult>> {
         if ok { Ok(()) } else { Err(format!("check failed: {what}").into()) }
+    });
+    let b = Rc::clone(&bridge);
+    engine.register_fn("graph_add_key", move |curve: &str, t: f64, v: f64| {
+        b.text(Request::GraphAddKey(curve.into(), t, v)).map(|_| ())
+    });
+    let b = Rc::clone(&bridge);
+    engine.register_fn(
+        "graph_set_handle",
+        move |curve: &str,
+              key_index: i64,
+              in_dt: f64,
+              in_dv: f64,
+              out_dt: f64,
+              out_dv: f64,
+              broken: bool|
+              -> Result<(), Box<EvalAltResult>> {
+            let idx = usize::try_from(key_index)
+                .map_err(|_| format!("negative key index {key_index}"))?;
+            b.text(Request::GraphSetHandle {
+                curve: curve.into(),
+                key_index: idx,
+                in_dt,
+                in_dv,
+                out_dt,
+                out_dv,
+                broken,
+            })
+            .map(|_| ())
+        },
+    );
+    let b = Rc::clone(&bridge);
+    engine.register_fn(
+        "graph_ease",
+        move |curve: &str, key_index: i64, preset: &str| -> Result<(), Box<EvalAltResult>> {
+            let idx = usize::try_from(key_index)
+                .map_err(|_| format!("negative key index {key_index}"))?;
+            b.text(Request::GraphEase(curve.into(), idx, preset.into())).map(|_| ())
+        },
+    );
+    let b = Rc::clone(&bridge);
+    engine.register_fn("graph_frame_all", move || b.text(Request::GraphFrameAll).map(|_| ()));
+    let b = Rc::clone(&bridge);
+    engine.register_fn(
+        "graph_eval",
+        move |curve: &str, t: f64| -> Result<f64, Box<EvalAltResult>> {
+            let s = b.text(Request::GraphEval(curve.into(), t))?;
+            s.parse::<f64>().map_err(|e| format!("bad eval '{s}': {e}").into())
+        },
+    );
+    let b = Rc::clone(&bridge);
+    engine.register_fn("graph_curve_ron", move |curve: &str| {
+        b.text(Request::GraphCurveRon(curve.into()))
     });
 
     engine.run(source).map_err(|e| e.to_string())?;

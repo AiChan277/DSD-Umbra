@@ -974,6 +974,46 @@ impl UiShellState {
         self.current_project.as_ref().map(|(_, p)| p)
     }
 
+    /// Mutate the open project's keyframe curves map (`M6-08` Graph Editor).
+    pub fn edit_curves_mut<R>(
+        &mut self,
+        f: impl FnOnce(
+            &mut std::collections::BTreeMap<umbra_core::ids::CurveId, umbra_core::keyframe::Curve>,
+        ) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let (_, proj) = self.current_project.as_mut().ok_or("no project is open")?;
+        f(&mut proj.curves)
+    }
+
+    /// Apply a queued [`crate::graph_editor::GraphEditorAction`] to the active project.
+    pub fn apply_graph_editor_action(
+        &mut self,
+        action: crate::graph_editor::GraphEditorAction,
+    ) -> Result<(), String> {
+        self.edit_curves_mut(|curves| match action {
+            crate::graph_editor::GraphEditorAction::SetPreset { curve, key_index, preset } => {
+                let c = curves.get_mut(&curve).ok_or("curve not found")?;
+                crate::graph_editor::apply_ease_preset(c, key_index, preset);
+                Ok(())
+            }
+            crate::graph_editor::GraphEditorAction::SetKeyHandles {
+                curve,
+                key_index,
+                in_handle,
+                out_handle,
+                broken,
+            } => {
+                let c = curves.get_mut(&curve).ok_or("curve not found")?;
+                crate::graph_editor::set_key_handles(c, key_index, in_handle, out_handle, broken)
+            }
+            crate::graph_editor::GraphEditorAction::MoveKey { curve, key_index, t, v } => {
+                let c = curves.get_mut(&curve).ok_or("curve not found")?;
+                let _ = crate::graph_editor::move_curve_key(c, key_index, t, v);
+                Ok(())
+            }
+        })
+    }
+
     /// Install the media probe used by `app.import_media` (the app passes FFmpeg's probe).
     pub fn set_media_probe(&mut self, probe: MediaProbe) {
         self.media_probe = Some(probe);
@@ -3524,6 +3564,11 @@ impl UiShellState {
         }
         for action in std::mem::take(&mut self.panel_content.color.pending) {
             if let Err(e) = self.apply_node_editor_action(action) {
+                self.last_command_status = Some((e, true));
+            }
+        }
+        for action in std::mem::take(&mut self.panel_content.graph_editor.pending) {
+            if let Err(e) = self.apply_graph_editor_action(action) {
                 self.last_command_status = Some((e, true));
             }
         }

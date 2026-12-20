@@ -1,11 +1,13 @@
 //! Project root, settings and media pool.
 
 use crate::color_graph::{Grade, GradeOwner};
-use crate::ids::{BinId, MediaId, ProjectId, TimelineId};
+use crate::ids::{BinId, CurveId, MediaId, ProjectId, TimelineId};
+use crate::keyframe::Curve;
 use crate::scene::StageScene;
 use crate::time::Rational;
 use crate::timeline::Timeline;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Working color science, mirroring Resolve's "DaVinci YRGB Color Managed"
 /// project modes (`SPEC_COLOR_PAGE.md` §3).
@@ -551,6 +553,9 @@ pub struct Project {
     pub stage_scenes: Vec<StageScene>,
     /// All Color page grades, keyed by their owner (clip / group / timeline).
     pub grades: Vec<(GradeOwner, Grade)>,
+    /// Keyframe curves shared by Stage, Rig, Composite, and Inspector properties (M6-08).
+    #[serde(default)]
+    pub curves: BTreeMap<CurveId, Curve>,
 }
 
 impl Project {
@@ -565,6 +570,7 @@ impl Project {
             active_timeline: None,
             stage_scenes: Vec::new(),
             grades: Vec::new(),
+            curves: BTreeMap::new(),
         }
     }
 

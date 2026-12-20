@@ -56,6 +56,8 @@ pub struct PanelContentState {
     pub photo: crate::photo_page::PhotoState,
     /// Color page Node Editor and Clip Strip state (M4-04).
     pub color: crate::node_editor::ColorEditorState,
+    /// Stage Graph Editor state (M6-08).
+    pub graph_editor: crate::graph_editor::GraphEditorState,
     /// Inspector changes of this frame (M3-13), applied by the shell.
     pub pending_inspector: Vec<crate::inspector::InspectorAction>,
     /// Timeline (record) transport: playhead, JKL and the timeline In/Out (M3-04).

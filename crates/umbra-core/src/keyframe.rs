@@ -160,6 +160,12 @@ impl Curve {
         (self.eval(t + H) - self.eval(t - H)) / (2.0 * H)
     }
 
+    /// Serialize this curve to pretty RON (used by Graph Editor scripting & tests).
+    pub fn to_ron_pretty(&self) -> Result<String, String> {
+        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+            .map_err(|e| e.to_string())
+    }
+
     fn slope_at_index(&self, i: usize) -> f64 {
         let k = self.keys[i];
         if i == 0 {

@@ -14,6 +14,7 @@ pub mod color_palettes;
 pub mod commands;
 pub mod cut_page;
 pub mod deliver;
+pub mod graph_editor;
 pub mod hardware;
 pub mod i18n;
 pub mod icons;
