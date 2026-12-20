@@ -42,10 +42,11 @@ pub fn segment_subtitles(words: &[WordToken], rules: SubtitleRules) -> Vec<Subti
     if words.is_empty() {
         return Vec::new();
     }
-    let max_total = rules.max_chars_per_line * rules.max_lines.max(1);
+    let max_lines = rules.max_lines.max(1);
     let mut cues = Vec::new();
     let mut cur_words: Vec<&WordToken> = Vec::new();
-    let mut cur_len = 0usize;
+    let mut cur_line_idx = 0usize;
+    let mut cur_line_chars = 0usize;
 
     let flush = |batch: &[&WordToken], out: &mut Vec<SubtitleCue>| {
         if batch.is_empty() {
@@ -62,13 +63,15 @@ pub fn segment_subtitles(words: &[WordToken], rules: SubtitleRules) -> Vec<Subti
         let mut lines = vec![String::new()];
         for w in batch {
             let last_idx = lines.len() - 1;
-            let add_len = if lines[last_idx].is_empty() { w.text.len() } else { 1 + w.text.len() };
-            if lines[last_idx].len() + add_len <= rules.max_chars_per_line {
-                if !lines[last_idx].is_empty() {
+            let cur_chars = lines[last_idx].chars().count();
+            let w_chars = w.text.chars().count();
+            let add_chars = if cur_chars == 0 { w_chars } else { 1 + w_chars };
+            if cur_chars + add_chars <= rules.max_chars_per_line {
+                if cur_chars > 0 {
                     lines[last_idx].push(' ');
                 }
                 lines[last_idx].push_str(&w.text);
-            } else if lines.len() < rules.max_lines {
+            } else if lines.len() < max_lines {
                 lines.push(w.text.clone());
             } else {
                 lines[last_idx].push(' ');
@@ -79,15 +82,26 @@ pub fn segment_subtitles(words: &[WordToken], rules: SubtitleRules) -> Vec<Subti
     };
 
     for w in words {
-        let extra = if cur_words.is_empty() { w.text.len() } else { 1 + w.text.len() };
+        let w_chars = w.text.chars().count();
+        let need_same = if cur_line_chars == 0 { w_chars } else { 1 + w_chars };
+        let fits_same = cur_line_chars + need_same <= rules.max_chars_per_line;
+        let can_wrap = cur_line_idx + 1 < max_lines;
         let dur_if = cur_words.first().map_or(0.0, |f| w.end_sec - f.start_sec);
-        if !cur_words.is_empty() && (cur_len + extra > max_total || dur_if > rules.max_duration_sec)
-        {
+
+        if !cur_words.is_empty() && (dur_if > rules.max_duration_sec || (!fits_same && !can_wrap)) {
             flush(&cur_words, &mut cues);
             cur_words.clear();
-            cur_len = 0;
+            cur_line_idx = 0;
+            cur_line_chars = 0;
         }
-        cur_len += if cur_words.is_empty() { w.text.len() } else { 1 + w.text.len() };
+
+        let need_now = if cur_line_chars == 0 { w_chars } else { 1 + w_chars };
+        if cur_line_chars + need_now <= rules.max_chars_per_line || cur_words.is_empty() {
+            cur_line_chars += need_now;
+        } else {
+            cur_line_idx += 1;
+            cur_line_chars = w_chars;
+        }
         cur_words.push(w);
     }
     flush(&cur_words, &mut cues);
@@ -120,12 +134,29 @@ mod tests {
         for (idx, c) in cues.iter().enumerate() {
             assert!(c.lines.len() <= rules.max_lines);
             for l in &c.lines {
-                assert!(l.len() <= rules.max_chars_per_line);
+                assert!(l.chars().count() <= rules.max_chars_per_line);
             }
             let dur = c.end_sec - c.start_sec;
             assert!(dur >= rules.min_duration_sec - 1e-9 && dur <= rules.max_duration_sec + 1e-9);
             if idx > 0 {
                 assert!(c.start_sec - cues[idx - 1].end_sec >= rules.min_gap_sec - 1e-9);
+            }
+        }
+        // UTF-8 multi-byte words + tight line wrap must split cleanly into extra cues (A9-02).
+        let utf8_words: Vec<WordToken> = (0..10)
+            .map(|i| WordToken {
+                text: "cafe\u{00e9}\u{3042}".to_owned(), // 6 chars, 9 UTF-8 bytes
+                start_sec: i as f64 * 0.25,
+                end_sec: i as f64 * 0.25 + 0.2,
+            })
+            .collect();
+        let tight = SubtitleRules { max_chars_per_line: 14, max_lines: 2, ..rules };
+        let utf8_cues = segment_subtitles(&utf8_words, tight);
+        assert!(utf8_cues.len() >= 2);
+        for c in &utf8_cues {
+            assert!(c.lines.len() <= tight.max_lines);
+            for l in &c.lines {
+                assert!(l.chars().count() <= tight.max_chars_per_line, "overflowed line '{l}'");
             }
         }
         assert_eq!(active_word_at_frame(&words, 0, 24.0), Some(0));

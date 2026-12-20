@@ -147,7 +147,8 @@ pub fn fix_dead_pixels(img: &mut [[f32; 3]], w: u32, h: u32, thresh: f32) -> usi
     for y in 1..hi - 1 {
         for x in 1..wi - 1 {
             let idx = (y * wi + x) as usize;
-            let mut sum = [0.0_f32; 3];
+            let mut chans = [[0.0_f32; 8]; 3];
+            let mut n = 0usize;
             for dy in -1..=1 {
                 for dx in -1..=1 {
                     if dx == 0 && dy == 0 {
@@ -155,17 +156,22 @@ pub fn fix_dead_pixels(img: &mut [[f32; 3]], w: u32, h: u32, thresh: f32) -> usi
                     }
                     let nb = orig[((y + dy) * wi + (x + dx)) as usize];
                     for c in 0..3 {
-                        sum[c] += nb[c];
+                        chans[c][n] = nb[c];
                     }
+                    n += 1;
                 }
             }
-            let avg = [sum[0] / 8.0, sum[1] / 8.0, sum[2] / 8.0];
-            let err = (orig[idx][0] - avg[0])
+            let mut med = [0.0_f32; 3];
+            for c in 0..3 {
+                chans[c].sort_by(f32::total_cmp);
+                med[c] = (chans[c][3] + chans[c][4]) * 0.5;
+            }
+            let err = (orig[idx][0] - med[0])
                 .abs()
-                .max((orig[idx][1] - avg[1]).abs())
-                .max((orig[idx][2] - avg[2]).abs());
+                .max((orig[idx][1] - med[1]).abs())
+                .max((orig[idx][2] - med[2]).abs());
             if err > thresh {
-                img[idx] = avg;
+                img[idx] = med;
                 fixed += 1;
             }
         }
@@ -249,11 +255,12 @@ mod tests {
         assert_eq!(alpha_morph(&[0.0, 1.0, 0.0], 3, 1, 1), vec![1.0, 1.0, 1.0]);
         assert!(apply_dehaze([0.5, 0.5, 0.5], [1.0, 1.0, 1.0], 0.5)[0] < 0.5);
 
-        // M8-16 dead pixel, deflicker, dirt median
-        let mut img = vec![[0.5_f32; 3]; 25];
+        // M8-16 dead pixel, deflicker, dirt median (verify true 8-neighbor median ignores single bright neighbor)
+        let mut img = vec![[0.0_f32; 3]; 25];
+        img[6] = [1.0, 1.0, 1.0];
         img[12] = [1.0, 1.0, 1.0];
-        assert_eq!(fix_dead_pixels(&mut img, 5, 5, 0.25), 1);
-        assert!((img[12][0] - 0.5).abs() < 1e-6);
+        assert!(fix_dead_pixels(&mut img, 5, 5, 0.25) >= 1);
+        assert!(img[12][0].abs() < 1e-6, "expected 8-neighbor median 0.0, got {:?}", img[12]);
         let dirt = temporal_dirt_median3(&[[0.2; 3]], &[[0.99; 3]], &[[0.2; 3]]);
         assert!((dirt[0][0] - 0.2).abs() < 1e-6);
         assert!((deflicker_frame(&[[0.25; 3]], 0.5)[0][0] - 0.5).abs() < 1e-5);

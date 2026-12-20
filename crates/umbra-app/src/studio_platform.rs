@@ -188,8 +188,15 @@ impl ExternalRpcState {
                 serde_json::json!({ "timeline": param0, "count": self.timelines.len() })
             }
             "render.queue" => {
-                self.queued_renders.push(param0.clone());
-                serde_json::json!({ "job": param0, "status": "completed" })
+                return serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "error": {
+                        "code": -32001,
+                        "message": "Unsupported: render.queue requires headless Deliver runner (M8-03)"
+                    },
+                    "id": id
+                })
+                .to_string();
             }
             _ => {
                 return serde_json::json!({
@@ -410,6 +417,12 @@ mod tests {
             true,
         );
         assert!(ok.contains("\"count\":1"));
+        let rq = rpc.handle_request(
+            r#"{"jsonrpc":"2.0","method":"render.queue","params":["job1"],"id":2}"#,
+            Some("secret-token"),
+            true,
+        );
+        assert!(rq.contains("-32001") && rq.contains("Unsupported"));
 
         // M8-04 remote monitor token revocation
         let mut rm = RemoteMonitorSession::new("tok1");

@@ -194,19 +194,17 @@ pub fn retime_music_to_duration(
     while out.len() < target_samples {
         let rem = target_samples - out.len();
         let avail = src.len() - loop_pt;
-        let take = rem.min(avail);
-        let f = fade.min(take).min(out.len());
+        if avail == 0 {
+            break;
+        }
+        let f = fade.min(out.len()).min(avail - 1);
+        let add = rem.min(avail - f);
         for i in 0..f {
             let t = i as f32 / f.max(1) as f32;
             let ol = out.len() - f + i;
             out[ol] = out[ol] * (1.0 - t) + src[loop_pt + i] * t;
         }
-        if take > f {
-            out.extend_from_slice(&src[loop_pt + f..loop_pt + take]);
-        }
-        if take == 0 {
-            break;
-        }
+        out.extend_from_slice(&src[loop_pt + f..loop_pt + f + add]);
     }
     out
 }
@@ -273,5 +271,8 @@ mod tests {
         assert!(f1 >= 0.85, "beat F-measure {f1:.3} < 0.85 (found={found:?})");
         let retimed = retime_music_to_duration(&audio, &found, fs as usize * 3, 256);
         assert_eq!(retimed.len(), fs as usize * 3);
+        // Lengthening with tail remainder <= fade must terminate cleanly at exact target_samples (A8-03).
+        let lengthened = retime_music_to_duration(&audio, &found, audio.len() + 100, 256);
+        assert_eq!(lengthened.len(), audio.len() + 100);
     }
 }
