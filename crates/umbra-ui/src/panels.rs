@@ -252,6 +252,9 @@ pub(crate) fn render_panel_body(
         if panel == Panel::PhotoViewer {
             crate::photo_page::draw_viewer_toolbar(ui, &mut content.photo);
         }
+        if panel == Panel::ColorViewer {
+            crate::node_editor::draw_color_viewer_toolbar(ui, theme, &mut content.color);
+        }
         render_viewer_panel(ui, theme, metrics, title, handles.viewer_tex, viewer);
     } else if panel == Panel::RenderSettings {
         render_deliver_settings_panel(ui, theme, metrics, deliver_probe, deliver_settings);

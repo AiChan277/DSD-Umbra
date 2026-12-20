@@ -24,6 +24,7 @@ pub mod photo;
 pub mod primaries;
 pub mod scopes;
 pub mod transfer;
+pub mod viewer_tools;
 pub mod ycbcr;
 
 /// Linear-light value of 18% grey — the pivot of every stop-based control.

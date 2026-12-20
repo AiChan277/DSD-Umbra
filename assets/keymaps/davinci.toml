@@ -77,6 +77,7 @@ name = "davinci"
 "color.highlight_bw" = ["Alt+Shift+H"]   # RM18 p.3020
 "color.grab_still" = ["Ctrl+Alt+G"]
 "color.split_wipe" = ["Ctrl+W"]
+"color.enhanced_viewer" = ["Alt+F"]
 "color.reset_node" = ["Shift+Home"]      # PAR
 "color.prev_node" = ["Alt+;"]
 "color.next_node" = ["Alt+'"]

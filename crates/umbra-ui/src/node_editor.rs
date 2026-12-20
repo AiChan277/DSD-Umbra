@@ -66,6 +66,193 @@ pub enum NodeEditorAction {
     AddNodeKind(&'static str),
 }
 
+/// Display-only Highlight mode on the Color viewer (`SPEC_COLOR 12.3`, M4-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HighlightViewMode {
+    #[default]
+    Off,
+    GreyColor,
+    BlackWhite,
+    Matte,
+}
+
+/// Wipe mode on the Color viewer (`SPEC_COLOR 12.2`, M4-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WipeViewMode {
+    #[default]
+    Horizontal,
+    Vertical,
+    Mix,
+    Box,
+    Alpha,
+    Difference,
+    VenetianBlinds,
+}
+
+impl WipeViewMode {
+    pub const ALL: [Self; 7] = [
+        Self::Horizontal,
+        Self::Vertical,
+        Self::Mix,
+        Self::Box,
+        Self::Alpha,
+        Self::Difference,
+        Self::VenetianBlinds,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Horizontal => "H",
+            Self::Vertical => "V",
+            Self::Mix => "Mix",
+            Self::Box => "Box",
+            Self::Alpha => "Alpha",
+            Self::Difference => "Diff",
+            Self::VenetianBlinds => "Blinds",
+        }
+    }
+}
+
+/// Split-screen comparison mode (`SPEC_COLOR 12.2`, M4-11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitScreenViewMode {
+    #[default]
+    Off,
+    SelectedClips,
+    Versions,
+    BeforeAfter,
+    SelectedNodes,
+    HighlightFourUp,
+}
+
+impl SplitScreenViewMode {
+    pub const ALL: [Self; 6] = [
+        Self::Off,
+        Self::SelectedClips,
+        Self::Versions,
+        Self::BeforeAfter,
+        Self::SelectedNodes,
+        Self::HighlightFourUp,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Split Off",
+            Self::SelectedClips => "Clips",
+            Self::Versions => "Versions",
+            Self::BeforeAfter => "B/A",
+            Self::SelectedNodes => "Nodes",
+            Self::HighlightFourUp => "HL 4-up",
+        }
+    }
+}
+
+/// Display-only Color viewer tools state (`SPEC_COLOR 12`, M4-11).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorViewerToolsState {
+    pub highlight: HighlightViewMode,
+    pub wipe_enabled: bool,
+    pub wipe_mode: WipeViewMode,
+    pub wipe_pos: f32,
+    pub wipe_invert: bool,
+    pub split_screen: SplitScreenViewMode,
+    pub enhanced_viewer: bool,
+    pub unmix: bool,
+}
+
+impl Default for ColorViewerToolsState {
+    fn default() -> Self {
+        Self {
+            highlight: HighlightViewMode::Off,
+            wipe_enabled: false,
+            wipe_mode: WipeViewMode::Horizontal,
+            wipe_pos: 0.5,
+            wipe_invert: false,
+            split_screen: SplitScreenViewMode::Off,
+            enhanced_viewer: false,
+            unmix: false,
+        }
+    }
+}
+
+/// Draw the compact Color viewer tools strip (bypass, highlight, wipe, split, enhanced, unmix).
+pub fn draw_color_viewer_toolbar(ui: &Ui, theme: &Theme, state: &mut ColorEditorState) {
+    let toggle = |label: &str, active: bool| -> bool {
+        let bg = if active { theme.colors.accent } else { theme.colors.tile };
+        let _c = ui.push_style_color(dear_imgui_rs::StyleColor::Button, bg.to_rgba_f32());
+        ui.small_button(label)
+    };
+    if toggle("Bypass", state.bypass_all) {
+        state.bypass_all = !state.bypass_all;
+    }
+    ui.same_line();
+    if toggle("HL", state.viewer_tools.highlight == HighlightViewMode::GreyColor) {
+        state.viewer_tools.highlight =
+            if state.viewer_tools.highlight == HighlightViewMode::GreyColor {
+                HighlightViewMode::Off
+            } else {
+                HighlightViewMode::GreyColor
+            };
+    }
+    ui.same_line();
+    if toggle("HL B/W", state.viewer_tools.highlight == HighlightViewMode::BlackWhite) {
+        state.viewer_tools.highlight =
+            if state.viewer_tools.highlight == HighlightViewMode::BlackWhite {
+                HighlightViewMode::Off
+            } else {
+                HighlightViewMode::BlackWhite
+            };
+    }
+    ui.same_line();
+    if toggle("Matte", state.viewer_tools.highlight == HighlightViewMode::Matte) {
+        state.viewer_tools.highlight = if state.viewer_tools.highlight == HighlightViewMode::Matte {
+            HighlightViewMode::Off
+        } else {
+            HighlightViewMode::Matte
+        };
+    }
+    ui.same_line();
+    if toggle("Wipe", state.viewer_tools.wipe_enabled) {
+        state.viewer_tools.wipe_enabled = !state.viewer_tools.wipe_enabled;
+    }
+    if state.viewer_tools.wipe_enabled {
+        ui.same_line();
+        if ui.small_button(format!("{}##wm", state.viewer_tools.wipe_mode.label())) {
+            let idx = WipeViewMode::ALL
+                .iter()
+                .position(|&m| m == state.viewer_tools.wipe_mode)
+                .unwrap_or(0);
+            state.viewer_tools.wipe_mode = WipeViewMode::ALL[(idx + 1) % WipeViewMode::ALL.len()];
+        }
+        ui.same_line();
+        if toggle("Inv", state.viewer_tools.wipe_invert) {
+            state.viewer_tools.wipe_invert = !state.viewer_tools.wipe_invert;
+        }
+        ui.same_line();
+        ui.set_next_item_width(90.0);
+        ui.slider("##wipe_pos", &mut state.viewer_tools.wipe_pos, 0.0, 1.0);
+    }
+    ui.same_line();
+    if ui.small_button(format!("{}##ss", state.viewer_tools.split_screen.label())) {
+        let idx = SplitScreenViewMode::ALL
+            .iter()
+            .position(|&m| m == state.viewer_tools.split_screen)
+            .unwrap_or(0);
+        state.viewer_tools.split_screen =
+            SplitScreenViewMode::ALL[(idx + 1) % SplitScreenViewMode::ALL.len()];
+    }
+    ui.same_line();
+    if toggle("Enh", state.viewer_tools.enhanced_viewer) {
+        state.viewer_tools.enhanced_viewer = !state.viewer_tools.enhanced_viewer;
+    }
+    ui.same_line();
+    if toggle("Unmix", state.viewer_tools.unmix) {
+        state.viewer_tools.unmix = !state.viewer_tools.unmix;
+    }
+}
+
 /// Runtime state of the Color page Node Editor and Clip Strip.
 #[derive(Debug, Clone)]
 pub struct ColorEditorState {
@@ -79,6 +266,7 @@ pub struct ColorEditorState {
     pub label_edit: Option<(ColorNodeId, String)>,
     pub palette_tab: crate::color_palettes::PaletteTab,
     pub scopes: crate::scopes_panel::ScopesPanelState,
+    pub viewer_tools: ColorViewerToolsState,
     pub bypass_all: bool,
     pub pending: Vec<NodeEditorAction>,
 }
@@ -96,6 +284,7 @@ impl Default for ColorEditorState {
             label_edit: None,
             palette_tab: crate::color_palettes::PaletteTab::default(),
             scopes: crate::scopes_panel::ScopesPanelState::default(),
+            viewer_tools: ColorViewerToolsState::default(),
             bypass_all: false,
             pending: Vec::new(),
         }

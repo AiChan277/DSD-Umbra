@@ -1189,6 +1189,45 @@ impl UiShellState {
                 }
                 Ok(id.to_owned())
             }
+            "color.bypass_all" => {
+                self.panel_content.color.bypass_all = !self.panel_content.color.bypass_all;
+                Ok(id.to_owned())
+            }
+            "color.highlight" => {
+                use crate::node_editor::HighlightViewMode;
+                let vt = &mut self.panel_content.color.viewer_tools;
+                vt.highlight = if vt.highlight == HighlightViewMode::GreyColor {
+                    HighlightViewMode::Off
+                } else {
+                    HighlightViewMode::GreyColor
+                };
+                Ok(id.to_owned())
+            }
+            "color.highlight_bw" => {
+                use crate::node_editor::HighlightViewMode;
+                let vt = &mut self.panel_content.color.viewer_tools;
+                vt.highlight = if vt.highlight == HighlightViewMode::BlackWhite {
+                    HighlightViewMode::Off
+                } else {
+                    HighlightViewMode::BlackWhite
+                };
+                Ok(id.to_owned())
+            }
+            "color.split_wipe" => {
+                let vt = &mut self.panel_content.color.viewer_tools;
+                vt.wipe_enabled = !vt.wipe_enabled;
+                Ok(id.to_owned())
+            }
+            "color.enhanced_viewer" => {
+                let vt = &mut self.panel_content.color.viewer_tools;
+                vt.enhanced_viewer = !vt.enhanced_viewer;
+                Ok(id.to_owned())
+            }
+            "color.unmix" => {
+                let vt = &mut self.panel_content.color.viewer_tools;
+                vt.unmix = !vt.unmix;
+                Ok(id.to_owned())
+            }
             other => Err(format!("color command not implemented: {other}")),
         }
     }
