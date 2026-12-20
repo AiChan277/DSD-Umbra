@@ -263,7 +263,7 @@ fn m4_11_highlight_and_wipe_gpu_match_cpu() {
         })
         .collect();
 
-    let gpu = GpuDevice::new(&GpuConfig::default()).expect("open GPU");
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU");
     let live_tex = upload_rgba32f(&gpu, W, H, &live);
     let still_tex = upload_rgba32f(&gpu, W, H, &still);
     let live_view = live_tex.create_view(&wgpu::TextureViewDescriptor::default());

@@ -50,7 +50,7 @@ fn exposure_ramp(width: u32, height: u32) -> Vec<[f32; 4]> {
 fn m4_02_csc_output_spaces_tone_map_and_gamut_compress_match_cpu() {
     let (w, h) = (128u32, 16u32);
     let src_px = exposure_ramp(w, h);
-    let gpu = GpuDevice::new(&GpuConfig::default()).expect("open GPU device");
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU device");
     let mut pool = TexturePool::new(gpu.default_pool_budget());
     let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
     let mut shaders = ShaderCache::new(shaders_dir);

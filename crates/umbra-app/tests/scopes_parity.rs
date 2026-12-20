@@ -26,7 +26,7 @@ fn vg_clr_007_scopes_smpte_bars_bin_exact() {
     const H: u32 = 360;
     let bars = smpte_bars_75(W, H);
 
-    let gpu = GpuDevice::new(&GpuConfig::default()).expect("open GPU device");
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU device");
     let device = gpu.device();
     let queue = gpu.queue();
     let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");

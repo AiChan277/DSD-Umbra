@@ -178,7 +178,7 @@ fn m4_01_ocio_cpu_vs_baked_gpu_1m_samples() {
     )
     .expect("OCIO CPU eval");
 
-    let gpu = GpuDevice::new(&GpuConfig::default()).expect("open GPU device");
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU device");
     let mut pool = TexturePool::new(gpu.default_pool_budget());
     let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
     let mut shaders = ShaderCache::new(shaders_dir);

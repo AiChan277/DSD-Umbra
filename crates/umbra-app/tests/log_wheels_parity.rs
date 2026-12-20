@@ -43,7 +43,7 @@ fn m4_07_log_wheels_gpu_matches_cpu_parity() {
         .map(|_| [-0.05 + rnd() * 1.15, -0.05 + rnd() * 1.15, -0.05 + rnd() * 1.15, 1.0])
         .collect();
 
-    let gpu = GpuDevice::new(&GpuConfig::default()).expect("open GPU device");
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU device");
     let mut pool = TexturePool::new(gpu.default_pool_budget());
     let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
     let mut shaders = ShaderCache::new(shaders_dir);

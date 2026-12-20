@@ -89,7 +89,7 @@ fn vg_clr_005_lut_tetrahedral_parity() {
         rgba_in.extend_from_slice(&[r, g, b, 1.0]);
     }
 
-    let gpu = GpuDevice::new(&GpuConfig::default()).expect("open GPU device");
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU device");
     let mut pool = TexturePool::new(gpu.default_pool_budget());
     let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
     let mut shaders = ShaderCache::new(shaders_dir);
