@@ -22,6 +22,7 @@ pub mod luma;
 pub mod lut;
 pub mod node_graph;
 pub mod photo;
+pub mod power_window;
 pub mod primaries;
 pub mod qualifier;
 pub mod scopes;

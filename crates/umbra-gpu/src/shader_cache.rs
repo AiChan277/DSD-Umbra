@@ -22,6 +22,8 @@ pub enum BindingKind {
     StorageWriteRgba16Float,
     /// `var<uniform>` buffer binding.
     UniformBuffer,
+    /// Read-only `var<storage, read>` buffer binding (`power_window.wgsl`, M5-03).
+    StorageReadBuffer,
 }
 
 /// One entry in a [`BindGroupLayoutKey`].
@@ -169,6 +171,11 @@ impl ShaderCache {
                     },
                     BindingKind::UniformBuffer => wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    BindingKind::StorageReadBuffer => wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },

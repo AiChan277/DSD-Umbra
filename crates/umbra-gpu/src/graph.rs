@@ -73,6 +73,8 @@ pub enum BindingResourceDesc {
     ExternalSampledView3d(std::sync::Arc<wgpu::TextureView>),
     StorageWriteTexture(VirtualImageId),
     Uniform(Vec<u8>),
+    /// External read-only storage buffer (`var<storage, read>`, e.g. `power_window.wgsl`).
+    ExternalReadOnlyBuffer(std::sync::Arc<GpuBuffer>),
 }
 
 /// Buffer-to-texture staging copy scheduled before compute passes on the frame's `CommandEncoder`.
@@ -242,6 +244,7 @@ impl RenderGraph {
                 BindingResourceDesc::PoolSampledTexture(_)
                 | BindingResourceDesc::ExternalSampledView(_)
                 | BindingResourceDesc::ExternalSampledView3d(_)
+                | BindingResourceDesc::ExternalReadOnlyBuffer(_)
                 | BindingResourceDesc::TileInfo => {}
                 BindingResourceDesc::Uniform(ref data) => {
                     if data.is_empty() {
@@ -296,7 +299,8 @@ impl RenderGraph {
                     | BindingResourceDesc::TileInfo
                     | BindingResourceDesc::PoolSampledTexture(_)
                     | BindingResourceDesc::ExternalSampledView(_)
-                    | BindingResourceDesc::ExternalSampledView3d(_) => {}
+                    | BindingResourceDesc::ExternalSampledView3d(_)
+                    | BindingResourceDesc::ExternalReadOnlyBuffer(_) => {}
                 }
             }
             for w in writes {
@@ -412,7 +416,8 @@ impl RenderGraph {
                     | BindingResourceDesc::TileInfo
                     | BindingResourceDesc::PoolSampledTexture(_)
                     | BindingResourceDesc::ExternalSampledView(_)
-                    | BindingResourceDesc::ExternalSampledView3d(_) => {}
+                    | BindingResourceDesc::ExternalSampledView3d(_)
+                    | BindingResourceDesc::ExternalReadOnlyBuffer(_) => {}
                 }
             }
         }
@@ -845,6 +850,7 @@ impl RenderGraph {
                     | BindingResourceDesc::ExternalSampledView3d(view) => {
                         wgpu::BindingResource::TextureView(view.as_ref())
                     }
+                    BindingResourceDesc::ExternalReadOnlyBuffer(buf) => buf.as_entire_binding(),
                     BindingResourceDesc::Uniform(_) | BindingResourceDesc::TileInfo => {
                         let buf = uniform_buffer.ok_or_else(|| {
                             GpuError::InvalidGraph("missing uniform buffer".to_owned())
@@ -1050,7 +1056,8 @@ impl RenderGraph {
                     BindingResourceDesc::SampledTexture(id) if whole[id.0] => return single(whole),
                     BindingResourceDesc::PoolSampledTexture(_)
                     | BindingResourceDesc::ExternalSampledView(_)
-                    | BindingResourceDesc::ExternalSampledView3d(_) => return single(whole),
+                    | BindingResourceDesc::ExternalSampledView3d(_)
+                    | BindingResourceDesc::ExternalReadOnlyBuffer(_) => return single(whole),
                     _ => {}
                 }
             }
@@ -1131,6 +1138,7 @@ fn build_pipeline_layout_key(bindings: &[PassBindingDesc]) -> Result<PipelineLay
             | BindingResourceDesc::PoolSampledTexture(_)
             | BindingResourceDesc::ExternalSampledView(_) => BindingKind::SampledTexture2d,
             BindingResourceDesc::ExternalSampledView3d(_) => BindingKind::SampledTexture3d,
+            BindingResourceDesc::ExternalReadOnlyBuffer(_) => BindingKind::StorageReadBuffer,
             BindingResourceDesc::StorageWriteTexture(_) => BindingKind::StorageWriteRgba32f,
             BindingResourceDesc::Uniform(_) | BindingResourceDesc::TileInfo => {
                 BindingKind::UniformBuffer

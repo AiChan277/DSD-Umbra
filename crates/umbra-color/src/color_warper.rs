@@ -341,7 +341,9 @@ mod tests {
         assert!(w.hue_sat_pins[2 * 12 + 2][0].abs() > 0.0);
         let out = apply(&w, [0.2, 0.8, 0.3], BT709);
         assert!(
-            (out[0] - 0.2).abs() > 1e-4 || (out[1] - 0.8).abs() > 1e-4 || (out[2] - 0.3).abs() > 1e-4
+            (out[0] - 0.2).abs() > 1e-4
+                || (out[1] - 0.8).abs() > 1e-4
+                || (out[2] - 0.3).abs() > 1e-4
         );
     }
 }

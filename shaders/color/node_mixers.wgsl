@@ -8,7 +8,7 @@
 //   4: splitter       replicate channel int(mode) of src to rgb, alpha preserved
 //   5: combiner       vec4f(acc.r, top.g, base.b, acc.a)
 //   6: key-op         alpha = clamp(key_gain * (invert ? 1 - src.a : src.a) + weight, 0, 1)
-//   7: key-combine    mode 0=Mask(union), 1=Matte(intersection) of acc.a and top.a
+//   7: key-combine    mode 0=Mask(union), 1=Matte(intersection), 2=Max(a, b) of acc.a and top.a
 //!include "common/bindings.wgsl"
 
 struct MixParams {
@@ -167,7 +167,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
         let a = clamp(acc.a, 0.0, 1.0);
         let b = clamp(top.a, 0.0, 1.0);
         var k: f32;
-        if (mode != 0) { k = a * b; } else { k = clamp(a + b - a * b, 0.0, 1.0); }
+        if (mode == 1) { k = a * b; } else if (mode == 2) { k = max(a, b); } else { k = clamp(a + b - a * b, 0.0, 1.0); }
         o = vec4f(acc.rgb, k);
     }
     textureStore(dst_img, p, o);

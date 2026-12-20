@@ -582,18 +582,27 @@ impl GpuGraphCompiler<'_, '_> {
     ) -> Result<VirtualImageId, RenderError> {
         validate_corrector_support(c).map_err(map_grade_err)?;
 
-        // Compute effective node key in `.a` (`SPEC_COLOR 6.6`, Qualifier M5-02).
+        // Compute effective node key in `.a` (`SPEC_COLOR 6.6`, Qualifier M5-02, Windows M5-03).
         let key_tex = {
             let ext_k = self.emit_node_key(inp, key_in, &c.key, force_input_invert)?;
-            if !matches!(c.qualifier, umbra_core::color_graph::Qualifier::None) {
+            let k_q = if !matches!(c.qualifier, umbra_core::color_graph::Qualifier::None) {
                 let qk = self.emit_qualifier(inp, &c.qualifier, &c.matte_finesse)?;
                 let comb = self.new_img("qcomb")?;
                 let cname = self.next_name("qcomb_p");
-                let mode = if c.key.input_matte { 1.0 } else { 2.0 };
+                let mode = if c.key.input_matte { 1.0 } else { 0.0 };
                 add_mix(self.graph, qk, ext_k, qk, comb, &cname, [7.0, mode, 0.0, 1.0])?;
                 comb
             } else {
                 ext_k
+            };
+            if c.windows.iter().any(|w| w.enabled) {
+                let wk = self.emit_windows(inp, &c.windows)?;
+                let comb = self.new_img("wcomb")?;
+                let cname = self.next_name("wcomb_p");
+                add_mix(self.graph, wk, k_q, wk, comb, &cname, [7.0, 1.0, 0.0, 1.0])?;
+                comb
+            } else {
+                k_q
             }
         };
 
@@ -853,6 +862,72 @@ impl GpuGraphCompiler<'_, '_> {
             [0.0; 4],
         )?;
         Ok(out)
+    }
+
+    fn emit_windows(
+        &mut self,
+        src: VirtualImageId,
+        windows: &[umbra_core::color_graph::PowerWindow],
+    ) -> Result<VirtualImageId, RenderError> {
+        let aspect = self.dims.0 as f32 / (self.dims.1.max(1) as f32);
+        let enabled: Vec<_> = windows.iter().filter(|w| w.enabled).collect();
+        let has_add = enabled.iter().any(|w| !w.mask_mode);
+        let mut acc = self.solid_key(src, if has_add { 0.0 } else { 1.0 })?;
+        for w in enabled {
+            let (uni, poly) = umbra_color::power_window::pack_window_gpu(w, aspect);
+            let poly_bytes = bytemuck::cast_slice(&poly);
+            let pbuf = Arc::new(self.gpu.alloc_buffer(
+                MemPool::RenderGraph,
+                &wgpu::BufferDescriptor {
+                    label: Some("umbra-win-poly"),
+                    size: poly_bytes.len().max(16) as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            ));
+            self.gpu.queue().write_buffer(&pbuf, 0, poly_bytes);
+            let win_out = self.new_img("win")?;
+            let wname = self.next_name("win_p");
+            self.graph.add_compute_pass(ComputePassDesc {
+                name: wname,
+                shader_path: "color/power_window.wgsl".to_owned(),
+                entry_point: "cs_main".to_owned(),
+                dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+                bindings: vec![
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResourceDesc::SampledTexture(src),
+                    },
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 1,
+                        resource: BindingResourceDesc::StorageWriteTexture(win_out),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 0,
+                        resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni).to_vec()),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 1,
+                        resource: BindingResourceDesc::ExternalReadOnlyBuffer(pbuf),
+                    },
+                ],
+            })?;
+            let next = self.new_img("win_acc")?;
+            let nname = self.next_name("win_acc_p");
+            if w.mask_mode {
+                let inv_w = self.key_op(win_out, 1.0, 0.0, true)?;
+                add_mix(self.graph, acc, inv_w, acc, next, &nname, [7.0, 1.0, 0.0, 1.0])?;
+            } else {
+                // Union multiple additive windows via `max(acc, win_out)` (`op = 7`, mode `2`).
+                add_mix(self.graph, acc, win_out, acc, next, &nname, [7.0, 2.0, 0.0, 1.0])?;
+            }
+            acc = next;
+        }
+        Ok(acc)
     }
 
     fn emit_qualifier(

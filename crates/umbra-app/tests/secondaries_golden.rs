@@ -292,3 +292,147 @@ fn secondaries_golden_qualifier_hsl_matches_cpu() {
     }
     assert!(max_err <= 1e-5, "M5-02 Qualifier GPU vs CPU max err {max_err} > 1e-5");
 }
+
+#[test]
+fn secondaries_golden_power_windows_match_cpu() {
+    use umbra_color::power_window::{eval_packed_pixel, pack_window_gpu};
+    use umbra_core::color_graph::{PowerWindow, WindowShape};
+
+    const W: u32 = 64;
+    const H: u32 = 36;
+    let aspect = W as f32 / H as f32;
+    let src = vec![[0.5_f32, 0.5, 0.5, 1.0]; (W * H) as usize];
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU");
+    let mut pool = TexturePool::new(gpu.default_pool_budget());
+    let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+    let mut shaders = ShaderCache::new(shaders_dir);
+    let src_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("win-src"),
+            size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &src_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&src),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(W * 16),
+            rows_per_image: Some(H),
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+    let src_view = Arc::new(src_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+
+    let shapes = [
+        WindowShape::Circle {
+            center: [0.5, 0.5],
+            size: [0.3, 0.25],
+            rotate_deg: 20.0,
+            soft_inside: 0.05,
+            soft_outside: 0.08,
+        },
+        WindowShape::Linear {
+            center: [0.45, 0.55],
+            size: [0.35, 0.22],
+            rotate_deg: -15.0,
+            soft: [0.06; 4],
+        },
+        WindowShape::Polygon {
+            points: vec![[0.2, 0.2], [0.8, 0.25], [0.7, 0.85], [0.25, 0.75]],
+            soft_inside: 0.04,
+            soft_outside: 0.04,
+        },
+        WindowShape::Curve {
+            points: vec![
+                [[0.3, 0.5], [0.3, 0.3], [0.3, 0.7]],
+                [[0.7, 0.5], [0.7, 0.7], [0.7, 0.3]],
+            ],
+            soft_inside: 0.05,
+            soft_outside: 0.05,
+        },
+        WindowShape::Gradient { origin: [0.5, 0.5], angle_deg: 35.0, softness: 0.25 },
+    ];
+    for (idx, shape) in shapes.into_iter().enumerate() {
+        let win = PowerWindow {
+            name: format!("w{idx}"),
+            enabled: true,
+            shape,
+            opacity: 0.9,
+            invert: idx == 1,
+            mask_mode: false,
+            track: Vec::new(),
+        };
+        let (uni, poly) = pack_window_gpu(&win, aspect);
+        let poly_bytes = bytemuck::cast_slice(&poly);
+        let pbuf = Arc::new(gpu.alloc_buffer(
+            MemPool::RenderGraph,
+            &wgpu::BufferDescriptor {
+                label: Some("win-poly"),
+                size: poly_bytes.len().max(16) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        ));
+        gpu.queue().write_buffer(&pbuf, 0, poly_bytes);
+        let mut graph = RenderGraph::new();
+        let dst = graph.create_image(ImageDesc::rgba32f(W, H, "win_dst")).expect("dst");
+        graph
+            .add_compute_pass(ComputePassDesc {
+                name: format!("win_{idx}"),
+                shader_path: "color/power_window.wgsl".to_owned(),
+                entry_point: "cs_main".to_owned(),
+                dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+                bindings: vec![
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResourceDesc::ExternalSampledView(Arc::clone(&src_view)),
+                    },
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 1,
+                        resource: BindingResourceDesc::StorageWriteTexture(dst),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 0,
+                        resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni).to_vec()),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 1,
+                        resource: BindingResourceDesc::ExternalReadOnlyBuffer(pbuf),
+                    },
+                ],
+            })
+            .expect("pass");
+        pool.begin_frame();
+        let got = graph
+            .execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, dst)
+            .expect("readback");
+        pool.end_frame();
+        let mut max_err = 0.0_f32;
+        for y in 0..H {
+            let v = (y as f32 + 0.5) / H as f32;
+            for x in 0..W {
+                let u = (x as f32 + 0.5) / W as f32;
+                let exp = eval_packed_pixel([u, v], &uni, &poly);
+                max_err = max_err.max((got[(y * W + x) as usize][3] - exp).abs());
+            }
+        }
+        assert!(max_err <= 1e-5, "M5-03 window {idx} GPU vs CPU max err {max_err} > 1e-5");
+    }
+}
