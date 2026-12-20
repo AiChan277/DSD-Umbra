@@ -1017,7 +1017,7 @@ mod tests {
         let mut undo = UndoStack::new(100_000);
         let c = NewTimeline::new(&p);
         undo.execute(&mut p, Box::new(c))?;
-        for _ in 0..500 {
+        for _ in 0..2_000 {
             let kind = KINDS[rng.below(7) as usize];
             let mut src = solid_src(50 + rng.below(200));
             src.mark_in = (rng.below(2) == 0).then(|| rng.below(40));

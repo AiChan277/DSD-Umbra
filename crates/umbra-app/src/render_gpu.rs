@@ -1927,7 +1927,7 @@ mod tests {
     #[test]
     fn viewer_display_transforms_match_cpu_and_solid_grey_golden()
     -> Result<(), Box<dyn std::error::Error>> {
-        let gpu = GpuDevice::new(&GpuConfig::default())?;
+        let gpu = GpuDevice::new(&GpuConfig::from_env()?)?;
         let shaders_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
         let mut session = ViewerGpuSession::new(&gpu, shaders_root, None);
 
@@ -2009,7 +2009,7 @@ mod tests {
     /// 1.5, so the excess rule is exercised) equals the CPU twin within 1e-5 (relative above 1).
     #[test]
     fn composite_modes_gpu_match_cpu_vg_edt_002() -> Result<(), Box<dyn std::error::Error>> {
-        let gpu = GpuDevice::new(&GpuConfig::default())?;
+        let gpu = GpuDevice::new(&GpuConfig::from_env()?)?;
         let mut pool = TexturePool::new(256 << 20);
         let mut shaders =
             ShaderCache::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders"));
@@ -2105,7 +2105,7 @@ mod tests {
     fn simulated_device_loss_recovers_and_matches_golden() -> Result<(), Box<dyn std::error::Error>>
     {
         let shaders_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
-        let mut renderer = GpuRenderer::new(&GpuConfig::default(), shaders_root)?;
+        let mut renderer = GpuRenderer::new(&GpuConfig::from_env()?, shaders_root)?;
         assert!(renderer.pool_budget_bytes() > 0);
         let project = scenes::build("solid_grey")?;
         let golden_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

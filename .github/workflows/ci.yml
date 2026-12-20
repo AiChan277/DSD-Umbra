@@ -17,34 +17,55 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
       - name: G0 static gates
         run: python tools/check_gates.py
+      - name: G0.5 cargo deny (licenses, bans, sources)
+        run: cargo deny check licenses bans sources
       - name: G1 fmt
         run: cargo fmt --all -- --check
       - name: G2 clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: G3 test
-        run: cargo test --workspace
+        env:
+          UMBRA_GPU_ADAPTER: warp
+          UMBRA_GPU_BACKEND: dx12
+          CARGO_BUILD_JOBS: "2"
+        run: cargo test --workspace -- --test-threads=1
       - name: G4 WGSL validation
         run: target/debug/umbra-app.exe --validate-shaders --shaders shaders
       - name: G5 headless render-test
         run: target/debug/umbra-app.exe --render-test tests/scenes/solid_grey.umbra --frame 0 --out "$env:RUNNER_TEMP/solid_grey.png"
-      - name: M1-13 GPU WARP matrix tests
+      - name: M1-13 and M3-M7 GPU WARP matrix tests
         env:
           UMBRA_GPU_ADAPTER: warp
           UMBRA_GPU_BACKEND: dx12
+          CARGO_BUILD_JOBS: "2"
         run: |
-          cargo test -p umbra-gpu -- --nocapture
-          cargo test -p umbra-app --test render_test gpu_matches_cpu_reference -- --nocapture
+          cargo test -p umbra-gpu -- --test-threads=1 --nocapture
+          cargo test -p umbra-app --bin umbra-app composite_modes_gpu_match_cpu_vg_edt_002 -- --test-threads=1 --nocapture
+          cargo test -p umbra-app --bin umbra-app node_graph_golden_twelve_graphs_match_cpu -- --test-threads=1 --nocapture
+          cargo test -p umbra-app --test render_test --test secondaries_golden --test primaries_parity --test curves_parity --test hdr_wheels_parity --test log_wheels_parity --test scopes_parity --test color_viewer_tools --test stage_noise_parity --test stage_multiplane --test stage_shadow_optics --test stage_keying --test stage_timeline --test flat3d_toon_gpu --test composite_nodes_golden -- --test-threads=1 --nocapture
           target/debug/umbra-app.exe --render-test tests/scenes/solid_grey.umbra --frame 0 --backend gpu --gpu-adapter warp --out "$env:RUNNER_TEMP/warp_solid_grey.png"
           target/debug/umbra-app.exe --render-test tests/scenes/gradient_over_solid.umbra --frame 0 --backend gpu --gpu-adapter warp --out "$env:RUNNER_TEMP/warp_gradient.png"
           target/debug/umbra-app.exe tests/scenes/solid_grey.umbra --gui-smoke --offscreen --gpu-adapter warp --debug-lose-device-after 30
+          Get-ChildItem tests/ui/*.rhai | ForEach-Object {
+            target/debug/umbra-app.exe --gui-smoke --offscreen --gpu-adapter warp --script $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: G6-G8 native CMake + CTest
         run: |
           cmake --preset ci

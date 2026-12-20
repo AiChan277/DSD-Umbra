@@ -56,13 +56,34 @@ try {
     if (Test-Path $vcpkgBin) { $env:PATH = "$vcpkgBin;$env:PATH" }
     $app = Join-Path $RepoRoot 'target\debug\umbra-app.exe'
 
+    if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '2' }
+    if (-not $env:CARGO_PROFILE_DEV_DEBUG) { $env:CARGO_PROFILE_DEV_DEBUG = 'line-tables-only' }
+    if (-not $env:CARGO_PROFILE_TEST_DEBUG) { $env:CARGO_PROFILE_TEST_DEBUG = 'line-tables-only' }
+    $jobs = $env:CARGO_BUILD_JOBS
+    $prevRequireFull = $env:UMBRA_REQUIRE_FULL_BACKENDS
+
     Invoke-Step 'G0 static gates (no emoji, task-tagged TODOs, STATUS.md)' {
         python "$RepoRoot\tools\check_gates.py"
     }
+    if (Get-Command cargo-deny -ErrorAction SilentlyContinue) {
+        Invoke-Step 'G0.5 cargo deny (licenses, bans, sources)' {
+            cargo deny check licenses bans sources
+        }
+    }
     Invoke-Step 'G1 cargo fmt --check' { cargo fmt --all -- --check }
-    Invoke-Step 'G2 cargo clippy -D warnings' { cargo clippy -j 4 --workspace --all-targets -- -D warnings }
+    Invoke-Step 'G2 cargo clippy -D warnings' { cargo clippy -j $jobs --workspace --all-targets -- -D warnings }
+    if ($Full) {
+        if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT is required for -Full' }
+        Invoke-Step 'G9 native full configure' { cmake --preset windows-full }
+        Invoke-Step 'G10 native full build' { cmake --build --preset windows-full }
+        Invoke-Step 'G11 native full CTest' { ctest --preset windows-full }
+        Invoke-Step 'Generate -Full test media fixtures (if missing)' {
+            & "$RepoRoot\tools\generate_test_media.ps1"
+        }
+        $env:UMBRA_REQUIRE_FULL_BACKENDS = '1'
+    }
     Invoke-Step 'G3 cargo test --workspace' {
-        $jsonLines = cargo test -j 4 --workspace --no-run --message-format=json
+        $jsonLines = cargo test -j $jobs --workspace --no-run --message-format=json
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $exes = @()
         foreach ($line in $jsonLines) {
@@ -120,9 +141,14 @@ try {
     Invoke-Step 'G5 headless render-test (CLI)' {
         $tmp = Join-Path $env:TEMP "umbra-ci-$PID.png"
         & $app --render-test "$RepoRoot\tests\scenes\solid_grey.umbra" --frame 0 --out $tmp
-        if ($Full -and (Test-Path "$RepoRoot\target\test-media\prores_hq_10bit.mov")) {
+        if ($LASTEXITCODE -ne 0) { throw "G5 solid_grey failed ($LASTEXITCODE)" }
+        if ($Full) {
+            if (-not (Test-Path "$RepoRoot\target\test-media\prores_hq_10bit.mov")) {
+                throw 'Missing fixture target\test-media\prores_hq_10bit.mov under -Full'
+            }
             $tmpMedia = Join-Path $env:TEMP "umbra-ci-media-$PID.png"
             & $app --render-test "$RepoRoot\tests\scenes\media_testsrc2.umbra" --frame 47 --out $tmpMedia
+            if ($LASTEXITCODE -ne 0) { throw "G5 media_testsrc2 failed ($LASTEXITCODE)" }
         }
     }
 
@@ -132,16 +158,11 @@ try {
         Invoke-Step 'G8 native CTest' { ctest --preset windows-debug }
     }
     if ($Full) {
-        if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT is required for -Full' }
-        $vcpkgBin = Join-Path $RepoRoot 'vcpkg_installed\x64-windows\bin'
-        if (Test-Path $vcpkgBin) { $env:PATH = "$vcpkgBin;$env:PATH" }
-        Invoke-Step 'G9 native full configure' { cmake --preset windows-full }
-        Invoke-Step 'G10 native full build' { cmake --build --preset windows-full }
-        Invoke-Step 'G11 native full CTest' { ctest --preset windows-full }
-        Invoke-Step 'G12 cargo test with native backends' { cargo test -p umbra-ffi --features 'ffmpeg ocio assimp ozz' }
+        Invoke-Step 'G12 cargo test with native backends' { cargo test -j $jobs -p umbra-ffi --features 'ffmpeg ocio assimp ozz' }
     }
     Write-Host "`nALL GATES PASSED" -ForegroundColor Green
 }
 finally {
+    $env:UMBRA_REQUIRE_FULL_BACKENDS = $prevRequireFull
     Pop-Location
 }
