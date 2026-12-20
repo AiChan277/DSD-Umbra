@@ -183,8 +183,10 @@ fn serial_chain_aliases_and_respects_budget() {
     let mut g = RenderGraph::new();
     let mut cur = g.create_image(ImageDesc::rgba32f(w, h, "v0")).expect("image");
     g.add_compute_pass(solid_pass("gen", cur, [0.18, 0.18, 0.18, 1.0], w, h)).expect("pass");
-    let identity_csc: [f32; 16] =
-        [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let identity_csc: [f32; 20] = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0,
+    ];
     for step in 1..=4 {
         let next = g.create_image(ImageDesc::rgba32f(w, h, format!("v{step}"))).expect("image");
         g.add_compute_pass(ComputePassDesc {

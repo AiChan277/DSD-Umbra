@@ -49,6 +49,14 @@ fn bt1886_decode(v: f32) -> f32 {
     return pow(max(v, 0.0), 2.4);
 }
 
+fn gamma22_encode(l: f32) -> f32 {
+    return pow(max(l, 0.0), 1.0 / 2.2);
+}
+
+fn gamma22_decode(v: f32) -> f32 {
+    return pow(max(v, 0.0), 2.2);
+}
+
 // SMPTE ST 2084, input/output normalized 1.0 = 10000 cd/m^2
 fn pq_encode(y: f32) -> f32 {
     let m1 = 2610.0 / 16384.0;

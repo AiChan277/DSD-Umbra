@@ -4,7 +4,7 @@
 
 use crate::gamut::{self, BT470_BG, DMat3, DVec3, Primaries, SMPTE_170M};
 use crate::luma::{BT601, BT709, BT2020, LumaWeights};
-use crate::transfer::{acescct, bt1886, hlg, pq, srgb, umbra_intermediate};
+use crate::transfer::{acescct, bt1886, gamma22, hlg, pq, srgb, umbra_intermediate};
 
 /// Y'CbCr luma/chroma matrix standard (NCL).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,6 +400,7 @@ pub enum InputTransfer {
     Bt1886,
     Pq100,
     Hlg,
+    Gamma22,
 }
 
 impl InputTransfer {
@@ -414,6 +415,7 @@ impl InputTransfer {
             Self::Bt1886 => 4,
             Self::Pq100 => 5,
             Self::Hlg => 6,
+            Self::Gamma22 => 7,
         }
     }
 
@@ -443,6 +445,9 @@ impl InputTransfer {
             }
             if ov.contains("hlg") || ov.contains("b67") {
                 return Self::Hlg;
+            }
+            if ov.contains("2.2") || ov.contains("gamma22") {
+                return Self::Gamma22;
             }
             if ov.contains("709") || ov.contains("1886") || ov.contains("2.4") {
                 return Self::Bt1886;
@@ -476,6 +481,7 @@ impl InputTransfer {
             Self::Bt1886 => bt1886::decode(v),
             Self::Pq100 => pq::decode(v) * (10_000.0 / ref_white_nits.max(1.0)),
             Self::Hlg => hlg::decode(v),
+            Self::Gamma22 => gamma22::decode(v),
         }
     }
 
@@ -490,8 +496,73 @@ impl InputTransfer {
             Self::Bt1886 => bt1886::encode(l.clamp(0.0, 1.0)),
             Self::Pq100 => pq::encode(l * ref_white_nits / 10_000.0),
             Self::Hlg => hlg::encode(l),
+            Self::Gamma22 => gamma22::encode(l.clamp(0.0, 1.0)),
         }
     }
+}
+
+/// Returns `true` when `input_color_space` is empty or handled by analytic `csc.wgsl` math.
+/// Returns `false` for camera logs / named OCIO spaces (`ARRI LogC4`, `Sony S-Log3 ...`, etc.).
+#[must_use]
+pub fn is_analytic_color_space(input_color_space: &str) -> bool {
+    let ov = input_color_space.trim().to_ascii_lowercase();
+    if ov.is_empty() {
+        return true;
+    }
+    const ANALYTIC_TOKENS: &[&str] = &[
+        "linear",
+        "rec.709",
+        "rec709",
+        "bt.709",
+        "bt709",
+        "1886",
+        "srgb",
+        "gamma 2.4",
+        "gamma24",
+        "gamma 2.2",
+        "gamma22",
+        "rec.2020",
+        "rec2020",
+        "rec.2100",
+        "rec2100",
+        "pq",
+        "2084",
+        "hlg",
+        "b67",
+        "p3",
+        "uwg",
+        "umbra wide gamut",
+        "umbra intermediate",
+        "acescct",
+        "acescg",
+        "aces2065",
+        "ap0",
+        "ap1",
+        "raw",
+    ];
+    // Explicitly exclude camera log names that also mention Rec.2020 / BT.2020 (e.g. Nikon N-Log BT.2020).
+    const OCIO_ONLY_TOKENS: &[&str] = &[
+        "logc",
+        "s-log",
+        "slog",
+        "c-log",
+        "canon log",
+        "v-log",
+        "vlog",
+        "log3g10",
+        "film gen",
+        "f-log",
+        "flog",
+        "n-log",
+        "nlog",
+        "d-log",
+        "dlog",
+        "cineon",
+    ];
+    if OCIO_ONLY_TOKENS.iter().any(|t| ov.contains(t)) {
+        return false;
+    }
+    ANALYTIC_TOKENS.iter().any(|t| ov.contains(t))
 }
 
 /// Resolve CIE 1931 chromaticities from FFmpeg `color_primaries` or `input_color_space` override.

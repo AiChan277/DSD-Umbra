@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use umbra_color::gamut::{self, DMat3, DVec3, Primaries};
 use umbra_color::ycbcr::{
     InputTransfer, StreamColorTags, YuvFrameDesc, cpu_yuv_to_working_rgba32f,
+    is_analytic_color_space,
 };
 use umbra_core::ids::MediaId;
 use umbra_core::project::{ColorScience, MediaItem, MediaKind, Project};
@@ -381,16 +382,53 @@ fn map_ffi_err(err: FfiError) -> MediaLoadError {
     }
 }
 
+/// Return the clip's explicit OCIO input color space name when it is not handled analytically.
+#[must_use]
+pub fn ocio_input_color_space(project: &Project, media_id: MediaId) -> Option<&str> {
+    let item = project.media_pool.item(media_id)?;
+    let name = item.metadata.input_color_space.trim();
+    if name.is_empty() || is_analytic_color_space(name) { None } else { Some(name) }
+}
+
+/// Canonical OCIO working linear space name for a project colour science.
+#[must_use]
+pub const fn ocio_working_linear_space(color_science: ColorScience) -> &'static str {
+    match color_science {
+        ColorScience::UmbraManaged => "Umbra Wide Gamut Linear",
+        ColorScience::AcesCct => "ACEScg",
+        ColorScience::Unmanaged => "Rec.709 Linear",
+    }
+}
+
 /// CPU conversion of any [`LoadedMediaFrame`] into `(width, height, working_rgba32f)`.
 pub fn loaded_frame_to_cpu_working_rgba32f(
     frame: &LoadedMediaFrame,
     color_science: ColorScience,
 ) -> Result<(u32, u32, Vec<[f32; 4]>), MediaLoadError> {
-    let dst_primaries = match color_science {
-        ColorScience::UmbraManaged => Some(&gamut::UMBRA_WIDE_GAMUT),
-        ColorScience::Unmanaged => None,
-        ColorScience::AcesCct => {
-            return Err(MediaLoadError::Unsupported("ACEScct project (M4-02)".to_owned()));
+    loaded_frame_to_cpu_working_rgba32f_with_ocio(
+        frame,
+        color_science,
+        "builtin://umbra-studio-v1",
+        None,
+    )
+}
+
+/// CPU conversion of any [`LoadedMediaFrame`] into `(width, height, working_rgba32f)`,
+/// applying an OCIO camera-space input transform when `ocio_input_space` is `Some`.
+pub fn loaded_frame_to_cpu_working_rgba32f_with_ocio(
+    frame: &LoadedMediaFrame,
+    color_science: ColorScience,
+    ocio_config: &str,
+    ocio_input_space: Option<&str>,
+) -> Result<(u32, u32, Vec<[f32; 4]>), MediaLoadError> {
+    let use_ocio = ocio_input_space.is_some() && color_science != ColorScience::Unmanaged;
+    let dst_primaries = if use_ocio {
+        None
+    } else {
+        match color_science {
+            ColorScience::UmbraManaged => Some(&gamut::UMBRA_WIDE_GAMUT),
+            ColorScience::AcesCct => Some(&gamut::ACES_AP1),
+            ColorScience::Unmanaged => None,
         }
     };
     let target = WorkingColorTarget {
@@ -399,18 +437,22 @@ pub fn loaded_frame_to_cpu_working_rgba32f(
         ref_white_nits: 100.0,
     };
 
-    match frame {
+    let (w, h, mut rgba) = match frame {
         LoadedMediaFrame::Video { decoded, desc } => {
+            let mut effective_desc = *desc;
+            if use_ocio {
+                effective_desc.in_transfer = InputTransfer::Linear;
+            }
             let planes = extract_decoded_planes(decoded).map_err(MediaLoadError::Failed)?;
             let rgba = cpu_yuv_to_working_rgba32f(
-                desc,
+                &effective_desc,
                 &planes,
                 target.dst_primaries,
                 target.out_transfer,
                 target.ref_white_nits,
             )
             .map_err(MediaLoadError::Failed)?;
-            Ok((desc.width, desc.height, rgba))
+            (desc.width, desc.height, rgba)
         }
         LoadedMediaFrame::VideoGpu { decoded, desc } => {
             if decoded.is_gpu_surface {
@@ -418,17 +460,21 @@ pub fn loaded_frame_to_cpu_working_rgba32f(
                     "GPU surface frame cannot be converted by CPU reference path".to_owned(),
                 ));
             }
+            let mut effective_desc = *desc;
+            if use_ocio {
+                effective_desc.in_transfer = InputTransfer::Linear;
+            }
             let planes =
                 extract_decoded_planes(&decoded.cpu_frame).map_err(MediaLoadError::Failed)?;
             let rgba = cpu_yuv_to_working_rgba32f(
-                desc,
+                &effective_desc,
                 &planes,
                 target.dst_primaries,
                 target.out_transfer,
                 target.ref_white_nits,
             )
             .map_err(MediaLoadError::Failed)?;
-            Ok((desc.width, desc.height, rgba))
+            (desc.width, desc.height, rgba)
         }
         LoadedMediaFrame::PngRgba {
             width,
@@ -441,6 +487,7 @@ pub fn loaded_frame_to_cpu_working_rgba32f(
             let mat = target
                 .dst_primaries
                 .map_or(DMat3::IDENTITY, |dst| gamut::conversion(src_primaries, dst));
+            let eff_tf = if use_ocio { InputTransfer::Linear } else { *in_transfer };
             let px_count = (*width as usize) * (*height as usize);
             let mut out = Vec::with_capacity(px_count);
             if *bit_depth > 8 {
@@ -449,7 +496,7 @@ pub fn loaded_frame_to_cpu_working_rgba32f(
                     let g = f64::from(u16::from_le_bytes([px[2], px[3]])) / 65535.0;
                     let b = f64::from(u16::from_le_bytes([px[4], px[5]])) / 65535.0;
                     let a = f64::from(u16::from_le_bytes([px[6], px[7]])) / 65535.0;
-                    out.push(apply_csc_pixel(r, g, b, a, *in_transfer, mat));
+                    out.push(apply_csc_pixel(r, g, b, a, eff_tf, mat));
                 }
             } else {
                 for px in bytes.as_chunks::<4>().0 {
@@ -457,15 +504,16 @@ pub fn loaded_frame_to_cpu_working_rgba32f(
                     let g = f64::from(px[1]) / 255.0;
                     let b = f64::from(px[2]) / 255.0;
                     let a = f64::from(px[3]) / 255.0;
-                    out.push(apply_csc_pixel(r, g, b, a, *in_transfer, mat));
+                    out.push(apply_csc_pixel(r, g, b, a, eff_tf, mat));
                 }
             }
-            Ok((*width, *height, out))
+            (*width, *height, out)
         }
         LoadedMediaFrame::ExrLinearRgba { width, height, pixels, src_primaries, in_transfer } => {
             let mat = target
                 .dst_primaries
                 .map_or(DMat3::IDENTITY, |dst| gamut::conversion(src_primaries, dst));
+            let eff_tf = if use_ocio { InputTransfer::Linear } else { *in_transfer };
             let mut out = Vec::with_capacity((*width as usize) * (*height as usize));
             for px in pixels.as_chunks::<4>().0 {
                 out.push(apply_csc_pixel(
@@ -473,13 +521,31 @@ pub fn loaded_frame_to_cpu_working_rgba32f(
                     f64::from(px[1]),
                     f64::from(px[2]),
                     f64::from(px[3]),
-                    *in_transfer,
+                    eff_tf,
                     mat,
                 ));
             }
-            Ok((*width, *height, out))
+            (*width, *height, out)
+        }
+    };
+
+    if use_ocio && let Some(src_space) = ocio_input_space {
+        let dst_space = ocio_working_linear_space(color_science);
+        let mut rgb_in = Vec::with_capacity(rgba.len() * 3);
+        for px in &rgba {
+            rgb_in.push(px[0]);
+            rgb_in.push(px[1]);
+            rgb_in.push(px[2]);
+        }
+        let rgb_out = umbra_ffi::ocio_eval_cpu(ocio_config, src_space, dst_space, &rgb_in)
+            .map_err(map_ffi_err)?;
+        for (i, px) in rgba.iter_mut().enumerate() {
+            px[0] = rgb_out[i * 3];
+            px[1] = rgb_out[i * 3 + 1];
+            px[2] = rgb_out[i * 3 + 2];
         }
     }
+    Ok((w, h, rgba))
 }
 
 fn apply_csc_pixel(

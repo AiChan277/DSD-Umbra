@@ -190,10 +190,16 @@ timeline):
 | Timeline colour space | Umbra Wide Gamut / Umbra Intermediate |
 | Output colour space | Rec.709 Gamma 2.4 |
 | Input DRT | None |
-| Output DRT | Umbra Tone Map (section 4.3) |
+| Output DRT | Umbra Tone Map (section 4.3); default `OutputDrt::None` until `M4-PAR-02` calibrates SDR white rolloff (`PAR-COL-DRT-1`) |
 | Use inverse DRT for SDR to HDR conversion | on |
 | Timeline working luminance | 1000 nits (HDR range for tone mapping) |
 | Process node LUTs in | grading space (Resolve's "Process Node LUTs In" [RM18 p.1540], default "Timeline color space") |
+
+Note `PAR-COL-DRT-1`: the closed-form extended Reinhard in section 4.3 anchors `0.18 -> 0.18` and
+`10.0 -> 1.0`, which pulls SDR diffuse white `1.0` down to `~0.535`. `ProjectSettings.color_management`
+therefore exposes `output_drt: OutputDrt` and `gamut_mapping: GamutMapping` defaulting to `None`
+so existing SDR generators, text and Photo goldens preserve 1.0 white until `M4-PAR-02` measures
+Resolve 21's DaVinci Tone Mapping ramp.
 
 ### 4.2 Input and output transforms
 

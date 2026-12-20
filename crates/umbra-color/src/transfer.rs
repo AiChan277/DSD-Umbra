@@ -66,6 +66,18 @@ pub mod bt1886 {
     }
 }
 
+/// Pure 2.2 power curve — Rec.709 Gamma 2.2 display option (`SPEC_COLOR_PAGE.md` §4).
+pub mod gamma22 {
+    #[must_use]
+    pub fn encode(l: f64) -> f64 {
+        l.max(0.0).powf(1.0 / 2.2)
+    }
+    #[must_use]
+    pub fn decode(v: f64) -> f64 {
+        v.max(0.0).powf(2.2)
+    }
+}
+
 /// SMPTE ST 2084 (PQ). Linear input in cd/m^2 / 10000.
 pub mod pq {
     const M1: f64 = 2610.0 / 16384.0;

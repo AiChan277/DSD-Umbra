@@ -6,11 +6,13 @@
 //! and CPU disagree, the CPU reference is the oracle and the spec decides who is wrong.
 //!
 //! * [`transfer`] — OETFs/EOTFs: Umbra/DaVinci Intermediate, ACEScct, sRGB, BT.1886, PQ, HLG.
+//! * [`color_mgmt`] — output transforms, Umbra Tone Map, and ACES-style gamut compression.
 //! * [`gamut`] — primaries, RGB<->XYZ matrices derived from chromaticities, Bradford CAT.
 //! * [`primaries`] — Lift/Gamma/Gain/Offset, Contrast/Pivot, Saturation, Hue, Temp/Tint.
 //! * [`luma`] — luma coefficients and YCbCr conversions used by qualifiers and scopes.
 //! * [`ycbcr`] — planar Y'CbCr upsampling (4-tap Catmull-Rom + chroma siting) and input CSC.
 
+pub mod color_mgmt;
 pub mod gamut;
 pub mod luma;
 pub mod photo;

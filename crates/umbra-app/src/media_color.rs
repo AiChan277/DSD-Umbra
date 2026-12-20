@@ -52,6 +52,7 @@ struct InputCscUniformGpu {
     m1: [f32; 4],
     m2: [f32; 4],
     tf: [f32; 4],
+    mode: [f32; 4],
 }
 
 #[repr(C)]
@@ -448,6 +449,7 @@ pub fn enqueue_yuv_compute_passes(
             0.0,
             target.ref_white_nits as f32,
         ],
+        mode: [0.0; 4],
     };
     graph.add_compute_pass(ComputePassDesc {
         name: "input_csc".to_owned(),
@@ -830,6 +832,7 @@ impl GpuYuvEncodeSession {
                     0.0,
                     cfg.ref_white_nits as f32,
                 ],
+                mode: [0.0; 4],
             };
             let ubuf = gpu.alloc_buffer(
                 MemPool::Codec,

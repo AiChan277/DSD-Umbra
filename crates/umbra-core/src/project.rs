@@ -133,6 +133,58 @@ pub struct MediaFingerprint {
     pub sha256: String,
 }
 
+/// Output display rendering transform (`SPEC_COLOR_PAGE.md` §4.1, §4.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum OutputDrt {
+    /// No output tone mapping; working linear maps directly to display transfer (`PAR-COL-DRT-1`).
+    #[default]
+    None,
+    /// Closed-form Umbra Tone Map (`SPEC_COLOR_PAGE.md` §4.3).
+    UmbraToneMap,
+}
+
+/// Output gamut compression mode (`SPEC_COLOR_PAGE.md` §4.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GamutMapping {
+    #[default]
+    None,
+    /// ACES S-2021-001 style saturation compression above distance 0.8.
+    SaturationCompression,
+}
+
+/// Working space in which node LUTs are evaluated (`SPEC_COLOR_PAGE.md` §4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LutProcessSpace {
+    #[default]
+    GradingSpace,
+    TimelineLinear,
+}
+
+/// Project colour management controls (`SPEC_COLOR_PAGE.md` §4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColorManagement {
+    pub output_drt: OutputDrt,
+    pub gamut_mapping: GamutMapping,
+    /// Timeline working peak luminance in nits (default `1000.0` = 10.0 normalized).
+    pub working_luminance_nits: f32,
+    /// Umbra Tone Map adaptation slider (default `9.0`, range `0..=20`).
+    pub adaptation: f32,
+    pub process_node_luts_in: LutProcessSpace,
+}
+
+impl Default for ColorManagement {
+    fn default() -> Self {
+        Self {
+            output_drt: OutputDrt::None,
+            gamut_mapping: GamutMapping::None,
+            working_luminance_nits: 1000.0,
+            adaptation: 9.0,
+            process_node_luts_in: LutProcessSpace::GradingSpace,
+        }
+    }
+}
+
 /// Project-wide settings. Values are normative defaults from
 /// `SPEC_EDIT_MEDIA_AUDIO_DELIVER.md` §2.2.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,6 +198,9 @@ pub struct ProjectSettings {
     pub output_space: OutputSpace,
     /// OCIO config path relative to the project or `builtin://umbra-studio-v1`.
     pub ocio_config: String,
+    /// Tone mapping, gamut mapping and working luminance settings (`M4-02`).
+    #[serde(default)]
+    pub color_management: ColorManagement,
     /// Proxy generation preset name (`assets/proxies.toml`).
     pub proxy_preset: String,
     /// Active playback proxy selection mode (`M2-06`).
@@ -176,6 +231,7 @@ impl Default for ProjectSettings {
             color_science: ColorScience::UmbraManaged,
             output_space: OutputSpace::Rec709Gamma24,
             ocio_config: "builtin://umbra-studio-v1".to_owned(),
+            color_management: ColorManagement::default(),
             proxy_preset: "prores_proxy_half".to_owned(),
             proxy_mode: ProxyMode::Off,
             cache_root: None,

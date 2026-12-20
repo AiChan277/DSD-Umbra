@@ -5,15 +5,18 @@
 //! executes in one submit, and converts the display-referred readback to 8-bit PNG.
 
 use crate::hardware;
-use crate::render_ref::{FramePlan, Image, OutputTransfer, RenderError, prepare_frame_plan};
+use crate::render_ref::{FramePlan, Image, RenderError, ResolvedOutput, prepare_frame_plan};
 use bytemuck::{Pod, Zeroable};
 use image::Rgba;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use umbra_app::media_color::{
     WorkingColorTarget, create_shared_hw_device, enqueue_gpu_frame_to_working_rgb,
     enqueue_planes_to_working_rgb, extract_decoded_planes,
 };
-use umbra_app::media_source::{LoadedMediaFrame, load_media_source_frame};
+use umbra_app::media_source::{
+    LoadedMediaFrame, load_media_source_frame, ocio_input_color_space, ocio_working_linear_space,
+};
 use umbra_color::gamut::{self, DMat3, DVec3};
 use umbra_color::luma::BT709;
 use umbra_color::transfer::{acescct, bt1886, srgb, umbra_intermediate};
@@ -71,6 +74,7 @@ struct CscParams {
     m1: [f32; 4],
     m2: [f32; 4],
     tf: [f32; 4],
+    mode: [f32; 4],
 }
 
 #[repr(C)]
@@ -264,12 +268,33 @@ impl GpuRenderer {
             )?;
 
             let out_img = graph.create_image(ImageDesc::rgba32f(w, h, "display_out"))?;
-            let m = plan.to_display.unwrap_or(DMat3::IDENTITY);
-            let out_tf = match plan.output_transfer {
-                OutputTransfer::Srgb => 3.0,
-                OutputTransfer::Rec709Gamma24 => 4.0,
-            };
-            add_csc_pass(&mut graph, acc, out_img, "output_csc", m, 0.0, out_tf)?;
+            match &plan.output {
+                ResolvedOutput::Analytic(xf) => {
+                    add_csc_pass_with_mode(
+                        &mut graph,
+                        acc,
+                        out_img,
+                        "output_csc",
+                        xf.matrix,
+                        [0.0, xf.transfer.shader_id() as f32, 0.0, xf.ref_white_nits as f32],
+                        xf.shader_mode(),
+                    )?;
+                }
+                ResolvedOutput::Ocio { view, .. } => {
+                    let src_space = ocio_working_linear_space(plan.color_science);
+                    enqueue_ocio_lut_pass(
+                        &self.gpu,
+                        &mut graph,
+                        acc,
+                        out_img,
+                        "output_ocio_lut",
+                        &plan.ocio_config,
+                        src_space,
+                        view,
+                        true,
+                    )?;
+                }
+            }
             Ok(out_img)
         })();
         let out_img = match build_res {
@@ -771,11 +796,14 @@ impl SceneCtx<'_, '_> {
                         true,
                         me.shared_hw,
                     )?;
+                    let ocio_in = ocio_input_color_space(me.project, *media_id);
                     enqueue_media_working(
                         me.gpu,
                         me.pool,
                         me.graph,
                         me.project.settings.color_science,
+                        &me.project.settings.ocio_config,
+                        ocio_in,
                         &loaded,
                         idx,
                         me.frames_copied_cpu,
@@ -846,20 +874,26 @@ impl SceneCtx<'_, '_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn enqueue_media_working(
     gpu: &GpuDevice,
     pool: &mut TexturePool,
     graph: &mut RenderGraph,
     color_science: ColorScience,
+    ocio_config: &str,
+    ocio_input_space: Option<&str>,
     loaded: &LoadedMediaFrame,
     clip_idx: usize,
     frames_copied_cpu: &mut u64,
 ) -> Result<(u32, u32, VirtualImageId), RenderError> {
-    let dst_primaries = match color_science {
-        ColorScience::UmbraManaged => Some(&gamut::UMBRA_WIDE_GAMUT),
-        ColorScience::Unmanaged => None,
-        ColorScience::AcesCct => {
-            return Err(RenderError::Unsupported("ACEScct project (M4-02)".into()));
+    let use_ocio = ocio_input_space.is_some() && color_science != ColorScience::Unmanaged;
+    let dst_primaries = if use_ocio {
+        None
+    } else {
+        match color_science {
+            ColorScience::UmbraManaged => Some(&gamut::UMBRA_WIDE_GAMUT),
+            ColorScience::AcesCct => Some(&gamut::ACES_AP1),
+            ColorScience::Unmanaged => None,
         }
     };
     let target = WorkingColorTarget {
@@ -868,31 +902,39 @@ fn enqueue_media_working(
         ref_white_nits: 100.0,
     };
 
-    match loaded {
+    let (w, h, img) = match loaded {
         LoadedMediaFrame::Video { decoded, desc } => {
+            let mut eff_desc = *desc;
+            if use_ocio {
+                eff_desc.in_transfer = InputTransfer::Linear;
+            }
             let planes = extract_decoded_planes(decoded).map_err(RenderError::Media)?;
             let img = enqueue_planes_to_working_rgb(
                 gpu,
                 pool,
                 graph,
-                desc,
+                &eff_desc,
                 &planes,
                 &target,
                 frames_copied_cpu,
             )?;
-            Ok((desc.width, desc.height, img))
+            (desc.width, desc.height, img)
         }
         LoadedMediaFrame::VideoGpu { decoded, desc } => {
+            let mut eff_desc = *desc;
+            if use_ocio {
+                eff_desc.in_transfer = InputTransfer::Linear;
+            }
             let img = enqueue_gpu_frame_to_working_rgb(
                 gpu,
                 pool,
                 graph,
-                desc,
+                &eff_desc,
                 decoded,
                 &target,
                 frames_copied_cpu,
             )?;
-            Ok((desc.width, desc.height, img))
+            (desc.width, desc.height, img)
         }
         LoadedMediaFrame::PngRgba {
             width,
@@ -904,6 +946,7 @@ fn enqueue_media_working(
         } => {
             let mat =
                 dst_primaries.map_or(DMat3::IDENTITY, |dst| gamut::conversion(src_primaries, dst));
+            let eff_tf = if use_ocio { InputTransfer::Linear } else { *in_transfer };
             let has_norm16 =
                 gpu.enabled_features().contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM);
             let handle = if *bit_depth > 8 && !has_norm16 {
@@ -959,14 +1002,15 @@ fn enqueue_media_working(
                 working_img,
                 &format!("media_png_csc_{clip_idx}"),
                 mat,
-                in_transfer.shader_id() as f32,
+                eff_tf.shader_id() as f32,
                 0.0,
             )?;
-            Ok((*width, *height, working_img))
+            (*width, *height, working_img)
         }
         LoadedMediaFrame::ExrLinearRgba { width, height, pixels, src_primaries, in_transfer } => {
             let mat =
                 dst_primaries.map_or(DMat3::IDENTITY, |dst| gamut::conversion(src_primaries, dst));
+            let eff_tf = if use_ocio { InputTransfer::Linear } else { *in_transfer };
             let handle = stage_plane_upload(
                 gpu,
                 pool,
@@ -992,12 +1036,186 @@ fn enqueue_media_working(
                 working_img,
                 &format!("media_exr_csc_{clip_idx}"),
                 mat,
-                in_transfer.shader_id() as f32,
+                eff_tf.shader_id() as f32,
                 0.0,
             )?;
-            Ok((*width, *height, working_img))
+            (*width, *height, working_img)
         }
+    };
+
+    if use_ocio && let Some(src_space) = ocio_input_space {
+        let dst_space = ocio_working_linear_space(color_science);
+        let out =
+            graph.create_image(ImageDesc::rgba32f(w, h, format!("media_ocio_work_{clip_idx}")))?;
+        enqueue_ocio_lut_pass(
+            gpu,
+            graph,
+            img,
+            out,
+            &format!("media_ocio_csc_{clip_idx}"),
+            ocio_config,
+            src_space,
+            dst_space,
+            false,
+        )?;
+        Ok((w, h, out))
+    } else {
+        Ok((w, h, img))
     }
+}
+
+fn pack_lut_rgba32f(rgb: &[f32]) -> Vec<f32> {
+    let n = rgb.len() / 3;
+    let mut out = Vec::with_capacity(n * 4);
+    for i in 0..n {
+        out.push(rgb[i * 3]);
+        out.push(rgb[i * 3 + 1]);
+        out.push(rgb[i * 3 + 2]);
+        out.push(1.0);
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn enqueue_ocio_lut_pass(
+    gpu: &GpuDevice,
+    graph: &mut RenderGraph,
+    src: VirtualImageId,
+    dst: VirtualImageId,
+    name: &str,
+    ocio_config: &str,
+    src_space: &str,
+    dst_space: &str,
+    input_is_linear: bool,
+) -> Result<(), RenderError> {
+    let baked =
+        umbra_ffi::ocio_bake_transform(ocio_config, src_space, dst_space, 65, input_is_linear)
+            .map_err(|e| match e {
+                umbra_ffi::FfiError::Native { status: umbra_ffi::Status::Unsupported, message } => {
+                    RenderError::Unsupported(message)
+                }
+                other => RenderError::Media(format!(
+                    "OCIO bake failed ({src_space} -> {dst_space}): {other}"
+                )),
+            })?;
+    let desc = graph.image_desc(dst).ok_or(RenderError::InvalidDimensions(0, 0))?;
+    let dispatch = [desc.width.div_ceil(8), desc.height.div_ceil(8), 1];
+
+    let s3 = baked.size_3d;
+    let lut3_rgba = pack_lut_rgba32f(&baked.table_3d);
+    let lut3_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("umbra-ocio-lut3d"),
+            size: wgpu::Extent3d { width: s3, height: s3, depth_or_array_layers: s3 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &lut3_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&lut3_rgba),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(s3 * 16),
+            rows_per_image: Some(s3),
+        },
+        wgpu::Extent3d { width: s3, height: s3, depth_or_array_layers: s3 },
+    );
+    let lut3_view = Arc::new(lut3_tex.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D3),
+        ..Default::default()
+    }));
+
+    let s1 = baked.size_1d.max(2);
+    let lut1_rgba = if baked.table_1d.is_empty() {
+        vec![0.0_f32, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    } else {
+        pack_lut_rgba32f(&baked.table_1d)
+    };
+    let lut1_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("umbra-ocio-shaper1d"),
+            size: wgpu::Extent3d { width: s1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &lut1_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&lut1_rgba),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(s1 * 16),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d { width: s1, height: 1, depth_or_array_layers: 1 },
+    );
+    let lut1_view = Arc::new(lut1_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+
+    let params: [f32; 8] = [
+        baked.size_3d as f32,
+        baked.size_1d as f32,
+        baked.domain_min,
+        baked.domain_max,
+        baked.shaper_min,
+        baked.shaper_max,
+        1.0,
+        baked.shaper_mode as f32,
+    ];
+    graph.add_compute_pass(ComputePassDesc {
+        name: name.to_owned(),
+        shader_path: "color/lut3d.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch,
+        bindings: vec![
+            PassBindingDesc {
+                group: 0,
+                binding: 0,
+                resource: BindingResourceDesc::SampledTexture(src),
+            },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(dst),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&params).to_vec()),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 1,
+                resource: BindingResourceDesc::ExternalSampledView(lut3_view),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 2,
+                resource: BindingResourceDesc::ExternalSampledView(lut1_view),
+            },
+        ],
+    })?;
+    Ok(())
 }
 
 fn add_csc_pass_from_handle(
@@ -1016,6 +1234,7 @@ fn add_csc_pass_from_handle(
         m1: [m.row(1).x as f32, m.row(1).y as f32, m.row(1).z as f32, 0.0],
         m2: [m.row(2).x as f32, m.row(2).y as f32, m.row(2).z as f32, 0.0],
         tf: [in_tf, out_tf, 0.0, 100.0],
+        mode: [0.0; 4],
     };
     graph.add_compute_pass(ComputePassDesc {
         name: name.to_owned(),
@@ -1052,13 +1271,26 @@ fn add_csc_pass(
     in_tf: f32,
     out_tf: f32,
 ) -> Result<(), RenderError> {
+    add_csc_pass_with_mode(graph, src, dst, name, m, [in_tf, out_tf, 0.0, 100.0], [0.0; 4])
+}
+
+fn add_csc_pass_with_mode(
+    graph: &mut RenderGraph,
+    src: VirtualImageId,
+    dst: VirtualImageId,
+    name: &str,
+    m: DMat3,
+    tf: [f32; 4],
+    mode: [f32; 4],
+) -> Result<(), RenderError> {
     let desc = graph.image_desc(dst).ok_or(RenderError::InvalidDimensions(0, 0))?;
     let dispatch = [desc.width.div_ceil(8), desc.height.div_ceil(8), 1];
     let csc_params = CscParams {
         m0: [m.row(0).x as f32, m.row(0).y as f32, m.row(0).z as f32, 0.0],
         m1: [m.row(1).x as f32, m.row(1).y as f32, m.row(1).z as f32, 0.0],
         m2: [m.row(2).x as f32, m.row(2).y as f32, m.row(2).z as f32, 0.0],
-        tf: [in_tf, out_tf, 0.0, 0.0],
+        tf,
+        mode,
     };
     graph.add_compute_pass(ComputePassDesc {
         name: name.to_owned(),
@@ -1684,18 +1916,18 @@ mod tests {
             let (_, _, gpu) = r.render_frame_rgba32f(&project, t, Some(&dir))?;
             // The readback is display-encoded: encode the CPU scene-linear frame the same way.
             let plan = prepare_frame_plan(&project, t)?;
-            let encode: fn(f64) -> f64 = match plan.output_transfer {
-                OutputTransfer::Rec709Gamma24 => bt1886::encode,
-                OutputTransfer::Srgb => srgb::encode,
+            let ResolvedOutput::Analytic(xf) = plan.output else {
+                return Err("expected analytic output".into());
             };
             let cpu = crate::render_ref::render_linear(&project, t, Some(&dir))?;
             for (g, c) in gpu.iter().zip(&cpu) {
-                let lin = DVec3::new(f64::from(c[0]), f64::from(c[1]), f64::from(c[2]));
-                let d = plan.to_display.map_or(lin, |m| m * lin);
-                for (k, v) in [d.x, d.y, d.z].into_iter().enumerate() {
-                    let want = encode(v.clamp(0.0, 1.0));
+                let want = umbra_color::color_mgmt::apply_output_transform(
+                    [f64::from(c[0]), f64::from(c[1]), f64::from(c[2])],
+                    &xf,
+                );
+                for (k, v) in want.into_iter().enumerate() {
                     assert!(
-                        (f64::from(g[k]) - want).abs() < 1e-4,
+                        (f64::from(g[k]) - v.clamp(0.0, 1.0)).abs() < 1e-4,
                         "frame {t}: gpu {g:?} cpu {c:?}"
                     );
                 }

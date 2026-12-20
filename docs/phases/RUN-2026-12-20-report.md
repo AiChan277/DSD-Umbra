@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 07:14 +07:00 |
-| Start commit / last commit | `3d26c7e` / `3d26c7e` |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 07:57 +07:00 |
+| Start commit / last commit | `3d26c7e` / `9cba7ab` (committing M4-02) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -18,7 +18,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-01 OpenColorIO backend - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `tools/generate_ocio_config.py`, `assets/ocio/umbra-studio-v1/config.ocio` + 5 `.spi1d` LUTs (`clog2`, `clog3`, `nlog`, `pq`, `hlg`), `cpp/color_ocio/include/umbra/ocio_backend.hpp`, `cpp/color_ocio/src/ocio_backend.cpp`, `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `shaders/color/lut3d.wgsl` (`shaper_mode=1` Umbra Intermediate log pre-warp), `tests/cpp/test_ocio.cpp`, `tests/cpp/CMakeLists.txt`, `crates/umbra-app/tests/color_ocio.rs`, `docs/STATUS.md`.
   - What I thought: Used OCIO v2.3 `LogCameraTransform` / `LogAffineTransform` / `ExponentTransform` / `ExponentWithLinearTransform` for analytic curves (UWG/UI, ACEScct, ARRI LogC3/LogC4, S-Log3, V-Log, RED Log3G10, BMD Film Gen 5, F-Log/F-Log2, D-Log, Cineon) and exact 8192-entry `.spi1d` tables for curves OCIO's two-segment `LogCameraTransform` cannot express (Canon Log 2/3, Nikon N-Log, PQ, HLG). Adding `shaper_mode=1` in `lut3d.wgsl` keeps `.cube` LUTs untouched while giving scene-linear OCIO transforms 20+ stops of dynamic range. Matrix derivations come straight from published CIE 1931 chromaticities (RP 177 + Bradford).
-- [ ] M4-02 Colour science and output spaces - NOT STARTED
+- [ ] M4-02 Colour science and output spaces - IMPLEMENTED (Accept: run at the M4 gate)
+  - Changed: `crates/umbra-color/src/color_mgmt.rs` (`TransferKind`, `OutputTransform`, `umbra_tone_map`, `gamut_compress`, `apply_output_transform`), `crates/umbra-color/src/transfer.rs` (`gamma22`), `crates/umbra-color/src/lib.rs`, `crates/umbra-color/src/ycbcr.rs` (`InputTransfer::Gamma22`, `is_analytic_color_space`), `crates/umbra-core/src/project.rs` (`OutputDrt`, `GamutMapping`, `LutProcessSpace`, `ColorManagement` on `ProjectSettings`), `shaders/common/color.wgsl` (`gamma22_encode`/`decode`), `shaders/color/csc.wgsl` (case 7, `mode: vec4f`, `umbra_tone_map`, `gamut_compress`), `crates/umbra-gpu/tests/gpu_engine.rs`, `crates/umbra-app/src/media_color.rs`, `crates/umbra-app/src/media_source.rs` (`ocio_input_color_space`, `ocio_working_linear_space`, `loaded_frame_to_cpu_working_rgba32f_with_ocio`), `crates/umbra-app/src/text.rs`, `crates/umbra-app/src/render_ref.rs` (all `OutputSpace` variants, `AcesCct`, `UmbraToneMap`, `GamutMapping`, OCIO input/output), `crates/umbra-app/src/render_gpu.rs` (`add_csc_pass_with_mode`, `enqueue_ocio_lut_pass`), `crates/umbra-app/tests/color_spaces.rs`, `docs/SPEC_COLOR_PAGE.md` (`PAR-COL-DRT-1`), `docs/STATUS.md`.
+  - What I thought: Extended `CscParams` with a backwards-compatible zero-default `mode: vec4f` so all input/encoder CSC callers stay unaffected while output transforms gain tone mapping and saturation compression. Defaulted `OutputDrt` and `GamutMapping` to `None` (`PAR-COL-DRT-1`) because the uncalibrated extended Reinhard in SPEC_COLOR 4.3 anchors 0.18->0.18 and 10.0->1.0, pulling SDR diffuse white 1.0 down to 0.535; keeping `None` preserves existing M1-M3 SDR/text/Photo goldens without weakening any gate until `M4-PAR-02` measures Resolve's DaVinci Tone Mapping ramp. Detected OCIO camera logs explicitly in `is_analytic_color_space` (excluding logs like `Nikon N-Log BT.2020`) and routed them through `ocio_eval_cpu` / `lut3d.wgsl` cleanly.
 - [ ] M4-03 Node graph compiler - NOT STARTED
 - [ ] M4-04 Node editor UI - NOT STARTED
 - [ ] M4-05 LUT parity - NOT STARTED
@@ -130,7 +132,7 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 | Debug build | `D:\Project\DSD-Umbra\target\debug\umbra-app.exe` | development only |
 | Installer / portable zip (after M7-18) | `D:\Project\DSD-Umbra\dist\installer\` | pending M7-18 |
 | Milestone reports | `D:\Project\DSD-Umbra\docs\phases\` | |
-| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` (not yet pushed; local main ahead by 28 commits from `origin/main`) | |
+| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` (pushed through M3 gate `59f7ec2`; M4 commits local until M4 gate) | |
 
 ## 5. Needs the Licensor
 
@@ -152,7 +154,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Investigate and fix the two M3-PAR watch items (`m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode` and `vg_med_002_seek_lookahead_vfr_and_pool`).
-2. Clean `target/` and run M3 Verification Gate rows 1 to 7 (with 10-minute per-test timer).
-3. Attempt clean-room PAR checks for PAR-EDT-10, PAR-PHO-3, PAR-EDT-2, and M3-09 composite modes using Resolve 21.1.1 if drivable.
-4. Write `docs/phases/M3-report.md` sections 1-6, update `docs/STATUS.md` (including M1 ADR-0010 wording), build `dist\latest\`, push `main`, then proceed into M4 (`M4-01`..`M4-PAR-03`).
+1. Implement M4-03 (node graph compiler, fused/split Corrector rule, VG-CLR-004, VG-CLR-006 12 reference graphs).
+2. Continue through M4-04..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
+3. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.

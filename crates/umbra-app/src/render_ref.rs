@@ -10,11 +10,14 @@
 use std::path::Path;
 
 use image::{ImageBuffer, Rgba};
-use umbra_app::media_source::{MediaLoadError, loaded_frame_to_cpu_working_rgba32f};
-use umbra_color::gamut::{self, DMat3, DVec3};
+use umbra_app::media_source::{
+    MediaLoadError, loaded_frame_to_cpu_working_rgba32f_with_ocio, ocio_input_color_space,
+    ocio_working_linear_space,
+};
+use umbra_color::color_mgmt::{OutputTransform, TransferKind, apply_output_transform};
+use umbra_color::gamut;
 use umbra_color::luma::BT709;
-use umbra_color::transfer::{bt1886, srgb};
-use umbra_core::project::{ColorScience, OutputSpace, Project};
+use umbra_core::project::{ColorScience, GamutMapping, OutputDrt, OutputSpace, Project};
 use umbra_core::timeline::{Clip, ClipSource, Generator, RetimeInterpolation};
 use umbra_core::transition::{Layer, video_layers_at};
 
@@ -61,17 +64,18 @@ impl From<MediaLoadError> for RenderError {
 
 pub type Image = ImageBuffer<Rgba<u8>, Vec<u8>>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OutputTransfer {
-    Rec709Gamma24,
-    Srgb,
+#[derive(Debug, Clone)]
+pub(crate) enum ResolvedOutput {
+    Analytic(OutputTransform),
+    Ocio { view: String },
 }
 
 pub(crate) struct FramePlan<'a> {
     pub width: u32,
     pub height: u32,
-    pub output_transfer: OutputTransfer,
-    pub to_display: Option<DMat3>,
+    pub color_science: ColorScience,
+    pub output: ResolvedOutput,
+    pub ocio_config: String,
     pub stack: Vec<Layer<'a>>,
 }
 
@@ -87,26 +91,92 @@ pub(crate) fn prepare_frame_plan(
         return Err(RenderError::InvalidDimensions(width, height));
     }
 
-    let output_transfer = match project.settings.output_space {
-        OutputSpace::Rec709Gamma24 => OutputTransfer::Rec709Gamma24,
-        OutputSpace::Srgb => OutputTransfer::Srgb,
-        ref other => {
-            return Err(RenderError::Unsupported(format!("output space {other:?} (M4-02)")));
-        }
-    };
-    let to_display = match project.settings.color_science {
-        ColorScience::UmbraManaged => {
-            Some(gamut::conversion(&gamut::UMBRA_WIDE_GAMUT, &gamut::REC709))
-        }
+    let color_science = project.settings.color_science;
+    let working_primaries = match color_science {
+        ColorScience::UmbraManaged => Some(gamut::UMBRA_WIDE_GAMUT),
+        ColorScience::AcesCct => Some(gamut::ACES_AP1),
         ColorScience::Unmanaged => None,
-        ColorScience::AcesCct => {
-            return Err(RenderError::Unsupported("ACEScct project (M4-02)".into()));
+    };
+    let cm = project.settings.color_management;
+    let tone_map = cm.output_drt == OutputDrt::UmbraToneMap;
+    let gamut_compress = cm.gamut_mapping == GamutMapping::SaturationCompression;
+    let lmax_in = (f64::from(cm.working_luminance_nits) / 100.0).max(0.2);
+
+    let output = match &project.settings.output_space {
+        OutputSpace::Rec709Gamma24 => ResolvedOutput::Analytic(OutputTransform::new(
+            working_primaries.as_ref(),
+            &gamut::REC709,
+            TransferKind::Rec709Gamma24,
+            lmax_in,
+            1.0,
+            tone_map,
+            gamut_compress,
+        )),
+        OutputSpace::Rec709Gamma22 => ResolvedOutput::Analytic(OutputTransform::new(
+            working_primaries.as_ref(),
+            &gamut::REC709,
+            TransferKind::Rec709Gamma22,
+            lmax_in,
+            1.0,
+            tone_map,
+            gamut_compress,
+        )),
+        OutputSpace::Srgb => ResolvedOutput::Analytic(OutputTransform::new(
+            working_primaries.as_ref(),
+            &gamut::REC709,
+            TransferKind::Srgb,
+            lmax_in,
+            1.0,
+            tone_map,
+            gamut_compress,
+        )),
+        OutputSpace::P3D65Pq1000 => ResolvedOutput::Analytic(OutputTransform::new(
+            working_primaries.as_ref(),
+            &gamut::P3_D65,
+            TransferKind::Pq,
+            lmax_in,
+            10.0,
+            tone_map,
+            gamut_compress,
+        )),
+        OutputSpace::Rec2100Pq1000 => ResolvedOutput::Analytic(OutputTransform::new(
+            working_primaries.as_ref(),
+            &gamut::REC2020,
+            TransferKind::Pq,
+            lmax_in,
+            10.0,
+            tone_map,
+            gamut_compress,
+        )),
+        OutputSpace::Rec2100Hlg => ResolvedOutput::Analytic(OutputTransform::new(
+            working_primaries.as_ref(),
+            &gamut::REC2020,
+            TransferKind::Hlg,
+            lmax_in,
+            10.0,
+            tone_map,
+            gamut_compress,
+        )),
+        OutputSpace::Ocio { view, .. } => {
+            if !umbra_ffi::color_backend_info().ocio_enabled {
+                return Err(RenderError::Unsupported(
+                    "OCIO output space requires UMBRA_WITH_OCIO=ON (M4-01)".into(),
+                ));
+            }
+            ResolvedOutput::Ocio { view: view.clone() }
         }
     };
 
     let stack = video_layers_at(tl, frame);
     validate_stack(project, &stack, frame, 0)?;
-    Ok(FramePlan { width, height, output_transfer, to_display, stack })
+    Ok(FramePlan {
+        width,
+        height,
+        color_science,
+        output,
+        ocio_config: project.settings.ocio_config.clone(),
+        stack,
+    })
 }
 
 /// Lay out a text clip with its colours in the project's scene-linear space (EMAD 11).
@@ -119,16 +189,22 @@ pub(crate) fn text_layer(
     style: &umbra_core::timeline::TextStyle,
     frame_size: (u32, u32),
 ) -> Result<std::sync::Arc<crate::text::TextLayer>, RenderError> {
-    let transfer = match project.settings.output_space {
-        OutputSpace::Srgb => OutputTransfer::Srgb,
-        _ => OutputTransfer::Rec709Gamma24,
+    let working = match project.settings.color_science {
+        ColorScience::UmbraManaged => Some(gamut::UMBRA_WIDE_GAMUT),
+        ColorScience::AcesCct => Some(gamut::ACES_AP1),
+        ColorScience::Unmanaged => None,
     };
-    let to_display = match project.settings.color_science {
-        ColorScience::UmbraManaged => {
-            Some(gamut::conversion(&gamut::UMBRA_WIDE_GAMUT, &gamut::REC709))
+    let (transfer, dst) = match project.settings.output_space {
+        OutputSpace::Srgb => (TransferKind::Srgb, gamut::REC709),
+        OutputSpace::Rec709Gamma22 => (TransferKind::Rec709Gamma22, gamut::REC709),
+        OutputSpace::P3D65Pq1000 => (TransferKind::Pq, gamut::P3_D65),
+        OutputSpace::Rec2100Pq1000 => (TransferKind::Pq, gamut::REC2020),
+        OutputSpace::Rec2100Hlg => (TransferKind::Hlg, gamut::REC2020),
+        OutputSpace::Rec709Gamma24 | OutputSpace::Ocio { .. } => {
+            (TransferKind::Rec709Gamma24, gamut::REC709)
         }
-        _ => None,
     };
+    let to_display = working.map(|src| gamut::conversion(&src, &dst));
     let spec = crate::text::TextSpec { text, font, size_px, rgba, style };
     crate::text::layout(&spec, frame_size, &|c| {
         crate::text::to_scene_linear(c, transfer, to_display)
@@ -193,6 +269,14 @@ fn validate_clip(project: &Project, c: &Clip, frame: i64, depth: usize) -> Resul
                 {
                     return Err(RenderError::LicenceRequired(g.message(&m.name)));
                 }
+                if ocio_input_color_space(project, *id).is_some()
+                    && project.settings.color_science != ColorScience::Unmanaged
+                    && !umbra_ffi::color_backend_info().ocio_enabled
+                {
+                    return Err(RenderError::Unsupported(
+                        "OCIO input color space requires UMBRA_WITH_OCIO=ON (M4-01)".into(),
+                    ));
+                }
             }
             ClipSource::Generator(Generator::Text { .. }) => {}
             ClipSource::Compound(id) => {
@@ -235,21 +319,37 @@ pub fn render_frame(
 ) -> Result<Image, RenderError> {
     let plan = prepare_frame_plan(project, frame)?;
     let (w, h) = (plan.width, plan.height);
-    let encode: fn(f64) -> f64 = match plan.output_transfer {
-        OutputTransfer::Rec709Gamma24 => bt1886::encode,
-        OutputTransfer::Srgb => srgb::encode,
-    };
     let black = [0.0_f32, 0.0, 0.0, 1.0];
     let acc = render_stack(project, &plan.stack, frame, base_dir, (w, h), black)?;
     let mut img = Image::new(w, h);
-    for (i, px) in acc.iter().enumerate() {
-        let mut rgb = [f64::from(px[0]), f64::from(px[1]), f64::from(px[2])];
-        if let Some(m) = plan.to_display {
-            let o = m * DVec3::from_array(rgb);
-            rgb = [o.x, o.y, o.z];
+    match &plan.output {
+        ResolvedOutput::Analytic(xf) => {
+            for (i, px) in acc.iter().enumerate() {
+                let enc = apply_output_transform(
+                    [f64::from(px[0]), f64::from(px[1]), f64::from(px[2])],
+                    xf,
+                );
+                let out = enc.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                img.put_pixel(i as u32 % w, i as u32 / w, Rgba([out[0], out[1], out[2], 255]));
+            }
         }
-        let out = rgb.map(|c| (encode(c.clamp(0.0, 1.0)) * 255.0).round() as u8);
-        img.put_pixel(i as u32 % w, i as u32 / w, Rgba([out[0], out[1], out[2], 255]));
+        ResolvedOutput::Ocio { view } => {
+            let src_space = ocio_working_linear_space(plan.color_science);
+            let mut rgb_in = Vec::with_capacity(acc.len() * 3);
+            for px in &acc {
+                rgb_in.push(px[0]);
+                rgb_in.push(px[1]);
+                rgb_in.push(px[2]);
+            }
+            let rgb_out = umbra_ffi::ocio_eval_cpu(&plan.ocio_config, src_space, view, &rgb_in)
+                .map_err(|e| RenderError::Media(format!("OCIO output eval failed: {e}")))?;
+            for i in 0..acc.len() {
+                let r = (rgb_out[i * 3].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let g = (rgb_out[i * 3 + 1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let b = (rgb_out[i * 3 + 2].clamp(0.0, 1.0) * 255.0).round() as u8;
+                img.put_pixel(i as u32 % w, i as u32 / w, Rgba([r, g, b, 255]));
+            }
+        }
     }
     Ok(img)
 }
@@ -331,11 +431,17 @@ fn clip_layer(
             (w, h, px)
         }
         ClipSource::Media(media_id) => {
+            let ocio_in = ocio_input_color_space(project, *media_id);
             let load = |f: i64| {
                 let l = umbra_app::media_source::load_media_source_frame(
                     project, c, *media_id, f, base_dir, false, None,
                 )?;
-                loaded_frame_to_cpu_working_rgba32f(&l, project.settings.color_science)
+                loaded_frame_to_cpu_working_rgba32f_with_ocio(
+                    &l,
+                    project.settings.color_science,
+                    &project.settings.ocio_config,
+                    ocio_in,
+                )
             };
             let (a, b, wgt) = umbra_core::retime::blend_frames(c, frame);
             let (sw, sh, px) = if c.retime == RetimeInterpolation::FrameBlend && wgt > 1e-6 {
@@ -552,14 +658,21 @@ mod tests {
             CompositeMode::Normal,
         );
         aces_proj.settings.color_science = ColorScience::AcesCct;
-        assert!(matches!(prepare_frame_plan(&aces_proj, 0), Err(RenderError::Unsupported(_))));
+        assert!(prepare_frame_plan(&aces_proj, 0).is_ok(), "ACEScct supported (M4-02)");
 
         let mut pq_proj = sample_project(
             ClipSource::Generator(Generator::Solid { rgba: [0.5; 4] }),
             CompositeMode::Normal,
         );
         pq_proj.settings.output_space = OutputSpace::Rec2100Pq1000;
-        assert!(matches!(prepare_frame_plan(&pq_proj, 0), Err(RenderError::Unsupported(_))));
+        assert!(prepare_frame_plan(&pq_proj, 0).is_ok(), "Rec2100 PQ supported (M4-02)");
+
+        let mut hlg_proj = sample_project(
+            ClipSource::Generator(Generator::Solid { rgba: [0.5; 4] }),
+            CompositeMode::Normal,
+        );
+        hlg_proj.settings.output_space = OutputSpace::Rec2100Hlg;
+        assert!(prepare_frame_plan(&hlg_proj, 0).is_ok(), "Rec2100 HLG supported (M4-02)");
 
         let compound_proj = sample_project(
             ClipSource::Compound(umbra_core::ids::TimelineId::from_u128(99)),

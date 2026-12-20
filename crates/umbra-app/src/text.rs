@@ -7,11 +7,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use umbra_color::color_mgmt::TransferKind;
 use umbra_color::gamut::{DMat3, DVec3};
-use umbra_color::transfer::{bt1886, srgb};
 use umbra_core::timeline::{TextAlign, TextStyle};
 
-use crate::render_ref::{OutputTransfer, RenderError};
+use crate::render_ref::RenderError;
 
 /// Em size of the atlas glyphs in atlas pixels.
 pub const SDF_EM: f32 = 64.0;
@@ -64,17 +64,13 @@ pub struct TextSpec<'a> {
 #[must_use]
 pub fn to_scene_linear(
     rgba: [f32; 4],
-    transfer: OutputTransfer,
+    transfer: TransferKind,
     to_display: Option<DMat3>,
 ) -> [f32; 4] {
-    let decode: fn(f64) -> f64 = match transfer {
-        OutputTransfer::Rec709Gamma24 => bt1886::decode,
-        OutputTransfer::Srgb => srgb::decode,
-    };
     let d = DVec3::new(
-        decode(f64::from(rgba[0]).clamp(0.0, 1.0)),
-        decode(f64::from(rgba[1]).clamp(0.0, 1.0)),
-        decode(f64::from(rgba[2]).clamp(0.0, 1.0)),
+        transfer.decode(f64::from(rgba[0]).clamp(0.0, 1.0), 100.0),
+        transfer.decode(f64::from(rgba[1]).clamp(0.0, 1.0), 100.0),
+        transfer.decode(f64::from(rgba[2]).clamp(0.0, 1.0), 100.0),
     );
     let l = to_display.map_or(d, |m| m.inverse() * d);
     [l.x as f32, l.y as f32, l.z as f32, rgba[3].clamp(0.0, 1.0)]
@@ -440,7 +436,7 @@ mod tests {
 
     #[test]
     fn white_text_is_display_white_and_glyphs_cover_their_centre() -> Result<(), RenderError> {
-        let lin = to_scene_linear([1.0; 4], OutputTransfer::Rec709Gamma24, None);
+        let lin = to_scene_linear([1.0; 4], TransferKind::Rec709Gamma24, None);
         assert!(lin.iter().all(|c| (c - 1.0).abs() < 1e-6));
         let style = TextStyle::default();
         let spec =
