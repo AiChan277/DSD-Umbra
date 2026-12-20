@@ -37,8 +37,8 @@ spade            = { version = "2.15.1",  license = "MIT OR Apache-2.0", status 
 lyon             = { version = "1.0.19",  license = "MIT OR Apache-2.0", status = "active",   first_use = "M6-03" }
 kurbo            = { version = "0.13.1",  license = "MIT OR Apache-2.0", status = "active",   first_use = "M6-03" }
 cpal             = { version = "0.18.2",  license = "Apache-2.0",        status = "active",   first_use = "M3-10" }
-ebur128          = { version = "0.1.11",  license = "MIT",               status = "reserved", first_use = "M7-13", note = "cross-check only; umbra-audio owns the meter" }
-biquad           = { version = "0.6.0",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-11", note = "cross-check only" }
+ebur128          = { version = "0.1.11",  license = "MIT",               status = "active",   first_use = "M7-13", note = "cross-check only; umbra-audio owns the meter" }
+biquad           = { version = "0.6.0",   license = "MIT OR Apache-2.0", status = "active",   first_use = "M7-11", note = "cross-check only" }
 rubato           = { version = "5.1.0",   license = "MIT",               status = "active",   first_use = "M2-05" }
 mlua             = { version = "0.12.3",  license = "MIT",               status = "reserved", first_use = "M7-17" }
 rhai             = { version = "1.27.0",  license = "MIT OR Apache-2.0", status = "active",   first_use = "M3-gate", note = "pulled forward from M7-17 by the Licensor (2026-12-18) for the M3 gate 5 `--gui-smoke --script`" }

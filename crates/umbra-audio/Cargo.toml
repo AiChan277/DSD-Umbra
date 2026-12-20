@@ -16,6 +16,8 @@ umbra-core.workspace = true
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
+biquad.workspace = true
+ebur128.workspace = true
 
 [lints]
 workspace = true

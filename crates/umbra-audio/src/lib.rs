@@ -16,6 +16,7 @@
 pub mod biquad;
 pub mod cache;
 pub mod dynamics;
+pub mod eq;
 pub mod loudness;
 pub mod mixer;
 pub mod playback;

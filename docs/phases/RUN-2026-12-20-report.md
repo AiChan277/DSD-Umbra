@@ -147,7 +147,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-10 Assimp import - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `cpp/model_3d/src/model_3d.cpp` (`import_model` with `Assimp::Importer`, triangulate/normals/limit bone weights/skeleton inverse bind/animations), `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs` (`import_model_summary`), `tests/cpp/test_model3d.cpp`, `tests/cpp/CMakeLists.txt`, `docs/STATUS.md`.
   - What I thought: Implemented real Assimp import supporting FBX/OBJ/DAE/glTF/VRM while preserving `Status::Unsupported` when `UMBRA_WITH_ASSIMP=OFF` (`windows-debug` CI).
-- [ ] M7-11 Audio page: EQ - NOT STARTED
+- [~] M7-11 Audio page: EQ - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `Cargo.toml` (enabled pinned `biquad = "0.6.0"` and `ebur128 = "0.1.11"` for M7-11/M7-13 dev cross-checks), `docs/dependencies_allowlist.toml`, `crates/umbra-audio/Cargo.toml`, `crates/umbra-audio/src/eq.rs` (`SixBandEq`, `EqBandParams`, half-cosine block crossfade, zero allocation in `process_block`, cross-check vs `biquad` crate + zipper-free test), `crates/umbra-audio/src/lib.rs`.
+  - What I thought: Used half-cosine output crossfading between old and new `f64` `Tdf2` filters across one block per `EMAD 5.3` so gain sweeps stay stable and click-free without allocating on the audio callback (`HR-02`).
 - [ ] M7-12 Dynamics - NOT STARTED
 - [ ] M7-13 Loudness metering - NOT STARTED
 - [ ] M7-14 Buses, sends and automation - NOT STARTED

@@ -117,8 +117,8 @@ cpal = "0.18.2"
 rustybuzz = "0.20.1"
 swash = "0.2.11"
 assert_no_alloc = "1.1.2"
-# ebur128 = "0.1.11"
-# biquad = "0.6.0"
+ebur128 = "0.1.11"
+biquad = "0.6.0"
 rubato = "5.1.0"
 
 # Scripting / hot reload (M7)
