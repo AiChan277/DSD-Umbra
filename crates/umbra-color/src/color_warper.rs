@@ -339,11 +339,14 @@ mod tests {
         smooth_hue_sat(&mut w, 0.5);
         assert_eq!(w.hue_sat_pins[2 * 12 + 3], before);
         assert!(w.hue_sat_pins[2 * 12 + 2][0].abs() > 0.0);
-        let out = apply(&w, [0.2, 0.8, 0.3], BT709);
+        // Probe a colour sitting right on grabbed spoke 3 (h = 0.25, +Cr axis, ring 2 s = 0.75).
+        let probe = BT709.from_ycbcr([0.5, 0.0, 0.45]);
+        let out = apply(&w, probe, BT709);
         assert!(
-            (out[0] - 0.2).abs() > 1e-4
-                || (out[1] - 0.8).abs() > 1e-4
-                || (out[2] - 0.3).abs() > 1e-4
+            (out[0] - probe[0]).abs() > 1e-2
+                || (out[1] - probe[1]).abs() > 1e-2
+                || (out[2] - probe[2]).abs() > 1e-2,
+            "probe {probe:?} -> out {out:?}"
         );
     }
 }

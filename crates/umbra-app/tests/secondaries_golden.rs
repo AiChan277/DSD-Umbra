@@ -285,12 +285,24 @@ fn secondaries_golden_qualifier_hsl_matches_cpu() {
     pool.end_frame();
 
     let mut max_err = 0.0_f32;
+    let mut worst = (0usize, 0.0_f32, 0.0_f32);
     for (i, &g) in got.iter().enumerate() {
         let raw = eval_raw_pixel(&q, [src[i][0], src[i][1], src[i][2]], BT709);
         let exp = apply_scalar_finesse(raw, &fin);
-        max_err = max_err.max((g[3] - exp).abs());
+        let err = (g[3] - exp).abs();
+        if err > max_err {
+            max_err = err;
+            worst = (i, g[3], exp);
+        }
     }
-    assert!(max_err <= 1e-5, "M5-02 Qualifier GPU vs CPU max err {max_err} > 1e-5");
+    assert!(
+        max_err <= 1e-5,
+        "M5-02 Qualifier GPU vs CPU max err {max_err} > 1e-5 at idx {} px {:?} gpu={} cpu={}",
+        worst.0,
+        src[worst.0],
+        worst.1,
+        worst.2
+    );
 }
 
 #[test]

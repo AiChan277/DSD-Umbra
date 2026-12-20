@@ -37,7 +37,7 @@ fn soft_range_circ(x: f32, r: vec4f) -> f32 {
 
 fn hsl(c: vec3f, k: vec3f) -> vec3f {
     let ycc = to_ycbcr(c, k);
-    let h = fract(atan2(ycc.z, ycc.y) / 6.28318530718 + 1.0);
+    let h = fract(atan2_exact(ycc.z, ycc.y) / 6.28318530718 + 1.0);
     let s = clamp(length(ycc.yz) * 2.0, 0.0, 1.0);
     return vec3f(h, s, ycc.x);
 }

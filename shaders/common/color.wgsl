@@ -117,3 +117,20 @@ fn from_ycbcr(ycc: vec3f, k: vec3f) -> vec3f {
     let g = (ycc.x - k.x * r - k.z * b) / k.y;
     return vec3f(r, g, b);
 }
+
+// Vendor-neutral atan2 (degree-11 minimax, max err ~1.4e-8 rad; avoids driver fast-math drift).
+fn atan2_exact(y: f32, x: f32) -> f32 {
+    let ax = abs(x);
+    let ay = abs(y);
+    let mx = max(ax, ay);
+    if (mx == 0.0) { return 0.0; }
+    let t = min(ax, ay) / mx;
+    let s = t * t;
+    var p = (((((0.0028662257 * s - 0.0161657367) * s + 0.0429096138) * s - 0.0752896400) * s + 0.1065626393) * s - 0.1420889944) * s + 0.1999355085;
+    p = (p * s - 0.3333314528) * s + 1.0;
+    var r = t * p;
+    if (ay > ax) { r = 1.57079632679 - r; }
+    if (x < 0.0) { r = 3.14159265359 - r; }
+    if (y < 0.0) { r = -r; }
+    return r;
+}

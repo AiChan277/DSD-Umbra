@@ -40,7 +40,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let k = WP.luma_k.xyz;
     let ycc = to_ycbcr(px.rgb, k);
     let chroma = length(ycc.yz);
-    let h = fract(atan2(ycc.z, ycc.y) / 6.28318530718 + 1.0);
+    let h = fract(atan2_exact(ycc.z, ycc.y) / 6.28318530718 + 1.0);
     let s = chroma / max(WP.a.z, 1e-4);
     let f = field_at(h, s);
     let nh = (h + f.x) * 6.28318530718;

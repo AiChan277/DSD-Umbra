@@ -202,25 +202,26 @@ mod tests {
 
     #[test]
     fn blur_smooths_edge_and_sharpen_boosts_contrast() {
-        let mut img = vec![[0.2, 0.2, 0.2]; 16 * 16];
-        for y in 0..16 {
-            for x in 8..16 {
-                img[y * 16 + x] = [0.8, 0.8, 0.8];
+        let (w, h) = (64_u32, 64_u32);
+        let mut img = vec![[0.2, 0.2, 0.2]; (w * h) as usize];
+        for y in 0..h {
+            for x in (w / 2)..w {
+                img[(y * w + x) as usize] = [0.8, 0.8, 0.8];
             }
         }
         let bl = apply_blur_tab(
             &BlurTab { mode: BlurMode::Blur, radius: [0.9; 3], ..Default::default() },
-            16,
-            16,
+            w,
+            h,
             &img,
         );
-        assert!(bl[8 * 16 + 7][0] > 0.21 && bl[8 * 16 + 8][0] < 0.79);
+        assert!(bl[(32 * w + 31) as usize][0] > 0.21 && bl[(32 * w + 32) as usize][0] < 0.79);
         let sh = apply_blur_tab(
             &BlurTab { mode: BlurMode::Sharpen, radius: [0.1; 3], ..Default::default() },
-            16,
-            16,
+            w,
+            h,
             &img,
         );
-        assert!(sh[8 * 16 + 8][0] > 0.8 && sh[8 * 16 + 7][0] < 0.2);
+        assert!(sh[(32 * w + 32) as usize][0] > 0.8 && sh[(32 * w + 31) as usize][0] < 0.2);
     }
 }
