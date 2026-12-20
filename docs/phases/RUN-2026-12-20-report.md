@@ -120,7 +120,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-01 Delaunay meshing - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `Cargo.toml` & `Cargo.lock` (enabled pinned `spade = "2.15.1"`), `docs/dependencies_allowlist.toml` (marked `spade` `active`), `crates/umbra-stage/Cargo.toml` (added `spade`), `crates/umbra-stage/src/lib.rs` (`pub mod rig`), `crates/umbra-stage/src/rig.rs` (`build_puppet_mesh`, `triangulate_outline`, `validate_mesh`, `douglas_peucker_closed`, interior Steiner spacing control, guaranteed CCW winding).
   - What I thought: Used `spade::ConstrainedDelaunayTriangulation` with constrained outline edges and interior Steiner distance filtering so zero degenerate or flipped triangles are emitted. Douglas-Peucker keeps outline vertex counts clean before triangulation.
-- [ ] M7-02 Mesh deform and weights - NOT STARTED
+- [~] M7-02 Mesh deform and weights - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-stage/src/rig.rs` (`WeightBrushMode`, `RigPin`, `bone_rest_matrices`, `normalize_influences`, `compute_auto_weights` inverse-distance `p=4` + 3 Laplacian smoothing passes, `paint_bone_weights`, `deform_mesh_lbs` + unit test for normalization, rest identity, brush, and pins).
+  - What I thought: Kept 2D bone skinning strictly top-4 normalized influences with Laplacian smoothing over triangle adjacency so joints bend smoothly without creasing.
 - [ ] M7-03 Bones, FK and IK - NOT STARTED
 - [ ] M7-04 Rig editor UI - NOT STARTED
 - [ ] M7-05 Flattened 3D renderer - NOT STARTED

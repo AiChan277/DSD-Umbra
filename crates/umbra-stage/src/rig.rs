@@ -321,3 +321,307 @@ mod tests {
         assert!(fine.vertices.len() > coarse.vertices.len());
     }
 }
+
+/// Brush mode for interactive weight painting (`SPEC_STAGE_PAGE.md` §10.2; M7-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeightBrushMode {
+    Add,
+    Subtract,
+    Smooth,
+}
+
+/// Pin constraint overriding a vertex's deformed position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RigPin {
+    pub vertex: usize,
+    pub target: [f32; 2],
+    pub strength: f32,
+}
+
+fn dist_point_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let abx = b[0] - a[0];
+    let aby = b[1] - a[1];
+    let len2 = (abx * abx + aby * aby).max(1e-8);
+    let t = (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2).clamp(0.0, 1.0);
+    (p[0] - (a[0] + abx * t)).hypot(p[1] - (a[1] + aby * t))
+}
+
+/// Compute 2D bone rest-pose world matrices (`Mat3`) from hierarchy (`SPEC_STAGE 10.3`).
+#[must_use]
+pub fn bone_rest_matrices(rig: &Rig2d) -> Vec<glam::Mat3> {
+    let n = rig.bones.len();
+    let mut locals = Vec::with_capacity(n);
+    for b in &rig.bones {
+        locals.push(
+            glam::Mat3::from_translation(glam::Vec2::from_array(b.rest_pos))
+                * glam::Mat3::from_angle(b.rest_angle_deg.to_radians()),
+        );
+    }
+    let mut worlds = vec![glam::Mat3::IDENTITY; n];
+    let mut done = vec![false; n];
+    for i in 0..n {
+        resolve_bone_world(i, &rig.bones, &locals, &mut worlds, &mut done, 0);
+    }
+    worlds
+}
+
+fn resolve_bone_world(
+    i: usize,
+    bones: &[umbra_core::scene::Bone2d],
+    locals: &[glam::Mat3],
+    worlds: &mut [glam::Mat3],
+    done: &mut [bool],
+    depth: usize,
+) -> glam::Mat3 {
+    if done[i] {
+        return worlds[i];
+    }
+    let w = if depth > bones.len() {
+        locals[i]
+    } else if let Some(pid) = bones[i].parent {
+        if (pid as usize) < bones.len() {
+            resolve_bone_world(pid as usize, bones, locals, worlds, done, depth + 1) * locals[i]
+        } else {
+            locals[i]
+        }
+    } else {
+        locals[i]
+    };
+    worlds[i] = w;
+    done[i] = true;
+    w
+}
+
+/// Normalize up to 4 bone influences so weights sum to `1.0`.
+pub fn normalize_influences(inf: &mut [(u16, f32); 4]) {
+    let sum: f32 = inf.iter().map(|&(_, w)| w.max(0.0)).sum();
+    if sum <= 1e-8 {
+        inf[0].1 = 1.0;
+        for slot in &mut inf[1..] {
+            slot.1 = 0.0;
+        }
+    } else {
+        for slot in inf.iter_mut() {
+            slot.1 = slot.1.max(0.0) / sum;
+        }
+    }
+}
+
+/// Compute automatic inverse-distance bone weights (`p = 4`), keep top 4 influences,
+/// normalize, and smooth with 3 Laplacian passes (`SPEC_STAGE_PAGE.md` §10.2; M7-02).
+pub fn compute_auto_weights(rig: &mut Rig2d) {
+    let nv = rig.vertices.len();
+    let nb = rig.bones.len();
+    if nb == 0 {
+        rig.weights = vec![[(0, 0.0); 4]; nv];
+        return;
+    }
+    let rest_m = bone_rest_matrices(rig);
+    let segments: Vec<([f32; 2], [f32; 2])> = rig
+        .bones
+        .iter()
+        .zip(rest_m.iter())
+        .map(|(b, &m)| {
+            let a = m.transform_point2(glam::Vec2::ZERO);
+            let e = m.transform_point2(glam::Vec2::new(b.length, 0.0));
+            ([a.x, a.y], [e.x, e.y])
+        })
+        .collect();
+
+    let mut dense = vec![vec![0.0_f32; nb]; nv];
+    for (vi, &v) in rig.vertices.iter().enumerate() {
+        for (bi, &(a, b)) in segments.iter().enumerate() {
+            let d = dist_point_segment(v, a, b) + 1.0;
+            dense[vi][bi] = 1.0 / (d * d * d * d);
+        }
+        let s: f32 = dense[vi].iter().sum();
+        if s > 1e-8 {
+            for w in &mut dense[vi] {
+                *w /= s;
+            }
+        }
+    }
+
+    // Build vertex adjacency for 3 Laplacian smoothing passes.
+    let mut adj = vec![Vec::<usize>::new(); nv];
+    for &[i0, i1, i2] in &rig.triangles {
+        let (a, b, c) = (i0 as usize, i1 as usize, i2 as usize);
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            if !adj[u].contains(&v) {
+                adj[u].push(v);
+            }
+            if !adj[v].contains(&u) {
+                adj[v].push(u);
+            }
+        }
+    }
+    for _ in 0..3 {
+        let prev = dense.clone();
+        for vi in 0..nv {
+            if adj[vi].is_empty() {
+                continue;
+            }
+            let inv_deg = 1.0 / adj[vi].len() as f32;
+            for bi in 0..nb {
+                let nb_avg: f32 = adj[vi].iter().map(|&n| prev[n][bi]).sum::<f32>() * inv_deg;
+                dense[vi][bi] = 0.5 * prev[vi][bi] + 0.5 * nb_avg;
+            }
+        }
+    }
+
+    rig.weights.resize(nv, [(0, 0.0); 4]);
+    for vi in 0..nv {
+        let mut pairs: Vec<(u16, f32)> =
+            dense[vi].iter().enumerate().map(|(bi, &w)| (bi as u16, w)).collect();
+        pairs.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut top = [(0u16, 0.0_f32); 4];
+        for (k, &p) in pairs.iter().take(4).enumerate() {
+            top[k] = p;
+        }
+        normalize_influences(&mut top);
+        rig.weights[vi] = top;
+    }
+}
+
+/// Apply a weight paint brush stroke around `center` for `bone_idx` (`M7-02`).
+pub fn paint_bone_weights(
+    rig: &mut Rig2d,
+    bone_idx: u16,
+    center: [f32; 2],
+    radius_px: f32,
+    strength: f32,
+    mode: WeightBrushMode,
+) {
+    let r = radius_px.max(1.0);
+    let snapshot = rig.weights.clone();
+    for vi in 0..rig.vertices.len() {
+        let d = (rig.vertices[vi][0] - center[0]).hypot(rig.vertices[vi][1] - center[1]);
+        if d > r {
+            continue;
+        }
+        let falloff = (1.0 - d / r).powi(2) * strength.clamp(0.0, 1.0);
+        let inf = &mut rig.weights[vi];
+        let cur = inf.iter().find(|&&(b, _)| b == bone_idx).map_or(0.0, |&(_, w)| w);
+        let target = match mode {
+            WeightBrushMode::Add => (cur + falloff).clamp(0.0, 1.0),
+            WeightBrushMode::Subtract => (cur - falloff).clamp(0.0, 1.0),
+            WeightBrushMode::Smooth => {
+                let mut sum = 0.0_f32;
+                let mut cnt = 0.0_f32;
+                for (oi, o_inf) in snapshot.iter().enumerate() {
+                    let od = (rig.vertices[oi][0] - rig.vertices[vi][0])
+                        .hypot(rig.vertices[oi][1] - rig.vertices[vi][1]);
+                    if od <= r {
+                        sum += o_inf.iter().find(|&&(b, _)| b == bone_idx).map_or(0.0, |&(_, w)| w);
+                        cnt += 1.0;
+                    }
+                }
+                let avg = if cnt > 0.0 { sum / cnt } else { cur };
+                cur + (avg - cur) * falloff
+            }
+        };
+        if let Some(slot) = inf.iter_mut().find(|(b, _)| *b == bone_idx) {
+            slot.1 = target;
+        } else if let Some(min_slot) = inf.iter_mut().min_by(|a, b| a.1.total_cmp(&b.1))
+            && target > min_slot.1
+        {
+            *min_slot = (bone_idx, target);
+        }
+        normalize_influences(inf);
+    }
+}
+
+/// Deform mesh vertices with 2D Linear Blend Skinning and optional pin constraints (`M7-02`).
+#[must_use]
+pub fn deform_mesh_lbs(
+    rig: &Rig2d,
+    pose_world: &[glam::Mat3],
+    rest_world: &[glam::Mat3],
+    pins: &[RigPin],
+) -> Vec<[f32; 2]> {
+    let skin: Vec<glam::Mat3> =
+        pose_world.iter().zip(rest_world.iter()).map(|(&p, &r)| p * r.inverse()).collect();
+    let mut out = Vec::with_capacity(rig.vertices.len());
+    for (vi, &v) in rig.vertices.iter().enumerate() {
+        let p = glam::Vec2::from_array(v);
+        let mut acc = glam::Vec2::ZERO;
+        let inf = rig.weights.get(vi).copied().unwrap_or([(0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]);
+        let mut wsum = 0.0_f32;
+        for (bi, w) in inf {
+            if w > 0.0
+                && let Some(&m) = skin.get(bi as usize)
+            {
+                acc += m.transform_point2(p) * w;
+                wsum += w;
+            }
+        }
+        let mut res = if wsum > 1e-6 { [acc.x / wsum, acc.y / wsum] } else { v };
+        for pin in pins {
+            if pin.vertex == vi {
+                let s = pin.strength.clamp(0.0, 1.0);
+                res[0] = res[0] + (pin.target[0] - res[0]) * s;
+                res[1] = res[1] + (pin.target[1] - res[1]) * s;
+            }
+        }
+        out.push(res);
+    }
+    out
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod deform_tests {
+    use super::*;
+    use umbra_core::scene::{Anim, Bone2d};
+
+    #[test]
+    fn weights_normalize_and_rest_pose_is_identity() {
+        let mut rig = Rig2d {
+            vertices: vec![[0.0, 0.0], [50.0, 0.0], [50.0, 10.0], [0.0, 10.0]],
+            uvs: vec![[0.0; 2]; 4],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+            bones: vec![
+                Bone2d {
+                    name: "upper".into(),
+                    parent: None,
+                    rest_pos: [0.0, 0.0],
+                    rest_angle_deg: 0.0,
+                    length: 25.0,
+                    angle: Anim::fixed(0.0),
+                    stretch: Anim::fixed(1.0),
+                },
+                Bone2d {
+                    name: "lower".into(),
+                    parent: Some(0),
+                    rest_pos: [25.0, 0.0],
+                    rest_angle_deg: 0.0,
+                    length: 25.0,
+                    angle: Anim::fixed(0.0),
+                    stretch: Anim::fixed(1.0),
+                },
+            ],
+            weights: Vec::new(),
+            ik_chains: Vec::new(),
+        };
+        compute_auto_weights(&mut rig);
+        for w in &rig.weights {
+            let s: f32 = w.iter().map(|&(_, v)| v).sum();
+            assert!((s - 1.0).abs() < 1e-5, "weights sum {s}");
+        }
+        let rest = bone_rest_matrices(&rig);
+        let deformed = deform_mesh_lbs(&rig, &rest, &rest, &[]);
+        for (a, b) in rig.vertices.iter().zip(deformed.iter()) {
+            assert!((a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5);
+        }
+        paint_bone_weights(&mut rig, 1, [0.0, 0.0], 10.0, 0.8, WeightBrushMode::Add);
+        let s0: f32 = rig.weights[0].iter().map(|&(_, v)| v).sum();
+        assert!((s0 - 1.0).abs() < 1e-5);
+        let pinned = deform_mesh_lbs(
+            &rig,
+            &rest,
+            &rest,
+            &[RigPin { vertex: 0, target: [3.0, 4.0], strength: 1.0 }],
+        );
+        assert!((pinned[0][0] - 3.0).abs() < 1e-5 && (pinned[0][1] - 4.0).abs() < 1e-5);
+    }
+}
