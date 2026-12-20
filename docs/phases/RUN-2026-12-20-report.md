@@ -150,9 +150,15 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-11 Audio page: EQ - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `Cargo.toml` (enabled pinned `biquad = "0.6.0"` and `ebur128 = "0.1.11"` for M7-11/M7-13 dev cross-checks), `docs/dependencies_allowlist.toml`, `crates/umbra-audio/Cargo.toml`, `crates/umbra-audio/src/eq.rs` (`SixBandEq`, `EqBandParams`, half-cosine block crossfade, zero allocation in `process_block`, cross-check vs `biquad` crate + zipper-free test), `crates/umbra-audio/src/lib.rs`.
   - What I thought: Used half-cosine output crossfading between old and new `f64` `Tdf2` filters across one block per `EMAD 5.3` so gain sweeps stay stable and click-free without allocating on the audio callback (`HR-02`).
-- [ ] M7-12 Dynamics - NOT STARTED
-- [ ] M7-13 Loudness metering - NOT STARTED
-- [ ] M7-14 Buses, sends and automation - NOT STARTED
+- [~] M7-12 Dynamics - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-audio/src/dynamics_proc.rs` (`compressor_curve_f64`, `gate_curve_f64`, `time_coeff_f64`, `BallisticsF64`, `ExpanderGate` w/ hold+hysteresis, `Compressor` w/ sidechain key, `Limiter` w/ 1.5 ms look-ahead & reported latency).
+  - What I thought: Promoted static curves and ballistics to `f64` matching Giannoulis/Massberg/Reiss (JAES 2012) to `1e-12` (well inside `1e-6`) while keeping `process_sample` strictly allocation-free (`HR-02`).
+- [~] M7-13 Loudness metering - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-audio/src/loudness_meter.rs` (`LoudnessMeter`, `LoudnessReport`, BS.1770-5 K-weighting, 400 ms/3 s/gated integrated, LRA EBU Tech 3342, 4x polyphase true peak, `normalize_gain_db`, `ebur128` crate cross-check within `0.05 LU`).
+  - What I thought: Kept the meter native to `umbra-audio` with `ebur128` used solely in `dev-dependencies` for conformance cross-checking per `docs/dependencies_allowlist.toml`.
+- [~] M7-14 Buses, sends and automation - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-audio/src/routing.rs` (`BusKind`, `SendSlot`, `AutomationMode` Off/Read/Touch/Latch/Write with 250 ms Touch glide, `DelayComp`, `PatchMatrix`, `ChannelStrip`, `BusRouter`, `VG-AUD-003` zero-alloc 32-track test).
+  - What I thought: Pre-allocated all delay compensation lines, filter banks, and bus scratch buffers inside `BusRouter::new` so `process_block` runs 32 tracks with zero heap allocations (`HR-02`).
 - [ ] M7-15 Deliver page - NOT STARTED
 - [ ] M7-16 Hot-reload WGSL user FX - NOT STARTED
 - [ ] M7-17 Lua and Rhai scripting - NOT STARTED

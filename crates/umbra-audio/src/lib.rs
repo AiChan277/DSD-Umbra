@@ -16,11 +16,14 @@
 pub mod biquad;
 pub mod cache;
 pub mod dynamics;
+pub mod dynamics_proc;
 pub mod eq;
 pub mod loudness;
+pub mod loudness_meter;
 pub mod mixer;
 pub mod playback;
 pub mod resample;
 pub mod ring;
+pub mod routing;
 pub mod sync;
 pub mod units;
