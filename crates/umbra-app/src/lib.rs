@@ -11,3 +11,6 @@ pub mod image_seq;
 pub mod media_color;
 pub mod media_source;
 pub mod stage_gpu;
+pub mod studio_deliver;
+pub mod studio_edit;
+pub mod studio_platform;

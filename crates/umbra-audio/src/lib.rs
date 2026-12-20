@@ -18,6 +18,7 @@ pub mod cache;
 pub mod dynamics;
 pub mod dynamics_proc;
 pub mod eq;
+pub mod immersive;
 pub mod loudness;
 pub mod loudness_meter;
 pub mod mixer;
