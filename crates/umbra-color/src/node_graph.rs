@@ -234,18 +234,32 @@ pub fn combine_key(a: f32, b: f32, matte: bool) -> f32 {
     if matte { a * b } else { (a + b - a * b).clamp(0.0, 1.0) }
 }
 
-/// Compute a node's effective output key given optional incoming key and `KeyTab`.
+/// Compute a node's effective output key from optional qualifier, window, and incoming key
+/// per `SPEC_COLOR_PAGE.md` §6.6.
 #[must_use]
-pub fn eval_node_key(key_in: f32, tab: &KeyTab, force_input_invert: bool) -> f32 {
-    let kin = apply_key_op(
-        key_in,
-        tab.input_gain,
-        tab.input_offset,
-        tab.input_invert || force_input_invert,
-    );
-    let internal = 1.0_f32;
+pub fn eval_key_composition(
+    qual: Option<f32>,
+    win: Option<f32>,
+    key_in: Option<f32>,
+    tab: &KeyTab,
+    force_input_invert: bool,
+) -> f32 {
+    let q = qual.map_or(1.0, |v| {
+        apply_key_op(v, tab.qualifier_gain, tab.qualifier_offset, tab.qualifier_invert)
+    });
+    let w = win.unwrap_or(1.0);
+    let internal = combine_key(q, w, tab.qualifier_matte);
+    let kin = key_in.map_or(1.0, |v| {
+        apply_key_op(v, tab.input_gain, tab.input_offset, tab.input_invert || force_input_invert)
+    });
     let k = combine_key(internal, kin, tab.input_matte);
     apply_key_op(k, tab.output_gain, tab.output_offset, tab.output_invert)
+}
+
+/// Compute a node's effective output key given incoming key and `KeyTab` (no qualifier/window).
+#[must_use]
+pub fn eval_node_key(key_in: f32, tab: &KeyTab, force_input_invert: bool) -> f32 {
+    eval_key_composition(None, None, Some(key_in), tab, force_input_invert)
 }
 
 /// Find incoming edges to `node_id` matching RGB or Key ports, sorted by destination port index.
@@ -686,19 +700,22 @@ pub fn eval_node_graph(
                 outputs.insert((id, Port::Rgb(0)), acc.clone());
                 outputs.insert((id, Port::Key(0)), acc);
             }
-            ColorNodeKind::KeyMixer { ops } => {
+            ColorNodeKind::KeyMixer { ops, gains } => {
                 let base = source.clone();
                 let mut acc = vec![0.0_f32; base.key.len()];
                 for i in 0..key_ins.len() {
-                    let k_in = get_key_input(i).unwrap_or_else(|| vec![0.0; base.key.len()]);
+                    let raw_in = get_key_input(i).unwrap_or_else(|| vec![0.0; base.key.len()]);
+                    let g = gains.get(i).copied().unwrap_or(1.0);
                     let op = ops.get(i).copied().unwrap_or(KeyOp::Add);
                     if i == 0 && op == KeyOp::Multiply {
-                        acc.copy_from_slice(&k_in);
+                        for (a, &b) in acc.iter_mut().zip(&raw_in) {
+                            *a = apply_key_op(b, g, 0.0, false);
+                        }
                         continue;
                     }
-                    for (a, &b) in acc.iter_mut().zip(&k_in) {
+                    for (a, &b) in acc.iter_mut().zip(&raw_in) {
                         let ca = a.clamp(0.0, 1.0);
-                        let cb = b.clamp(0.0, 1.0);
+                        let cb = apply_key_op(b, g, 0.0, false);
                         *a = match op {
                             KeyOp::Add => (ca + cb).clamp(0.0, 1.0),
                             KeyOp::Subtract => (ca - cb).clamp(0.0, 1.0),
@@ -833,14 +850,10 @@ fn eval_corrector_node(
         graded_rgb = blur::apply_blur_tab(&c.blur, inp.width, inp.height, &graded_rgb);
     }
     for (i, (&px, graded)) in inp.rgb.iter().zip(graded_rgb).enumerate() {
-        let kin = key_in.and_then(|k| k.get(i).copied()).unwrap_or(1.0);
-        let k_ext = eval_node_key(kin, &c.key, force_input_invert);
-        let k_q = if let Some(ref qm) = qual_matte {
-            combine_key(qm[i], k_ext, c.key.input_matte)
-        } else {
-            k_ext
-        };
-        let k = if let Some(ref wm) = win_matte { combine_key(wm[i], k_q, true) } else { k_q };
+        let q = qual_matte.as_ref().map(|m| m[i]);
+        let w = win_matte.as_ref().map(|m| m[i]);
+        let kin = key_in.and_then(|k| k.get(i).copied());
+        let k = eval_key_composition(q, w, kin, &c.key, force_input_invert);
         proc_rgb.push([
             px[0] + (graded[0] - px[0]) * k,
             px[1] + (graded[1] - px[1]) * k,
@@ -946,5 +959,38 @@ mod tests {
         assert!(((a + b).clamp(0.0, 1.0) - 1.0).abs() < 1e-6);
         assert!((b - a).clamp(0.0, 1.0) - 0.3 < 1e-6);
         assert!((a * b - 0.28).abs() < 1e-6);
+    }
+
+    #[test]
+    fn key_composition_formula_spec_6_6() {
+        let mut tab = KeyTab::default();
+        assert!((tab.output_gain - 1.0).abs() < 1e-6);
+        assert!((eval_key_composition(None, None, None, &tab, false) - 1.0).abs() < 1e-6);
+
+        tab.qualifier_gain = 1.5;
+        tab.qualifier_offset = -0.1;
+        tab.qualifier_matte = true;
+        tab.input_gain = 0.8;
+        tab.input_matte = false;
+        tab.output_gain = 1.2;
+        tab.output_offset = 0.05;
+        let q = (1.5_f32 * 0.6 - 0.1).clamp(0.0, 1.0); // 0.8
+        let w = 0.5_f32;
+        let internal = q * w; // 0.4
+        let kin = (0.8_f32 * 0.5).clamp(0.0, 1.0); // 0.4
+        let k = internal + kin - internal * kin; // 0.64
+        let exp = (1.2_f32 * k + 0.05).clamp(0.0, 1.0); // 0.818
+        let got = eval_key_composition(Some(0.6), Some(0.5), Some(0.5), &tab, false);
+        assert!((got - exp).abs() < 1e-6, "got {got} exp {exp}");
+
+        tab.output_invert = true;
+        let exp_inv = (1.2_f32 * (1.0 - k) + 0.05).clamp(0.0, 1.0);
+        let got_inv = eval_key_composition(Some(0.6), Some(0.5), Some(0.5), &tab, false);
+        assert!((got_inv - exp_inv).abs() < 1e-6);
+
+        // Qualifier Mask (union) mode.
+        let mask_tab = KeyTab { qualifier_matte: false, ..KeyTab::default() };
+        let got_m = eval_key_composition(Some(0.4), Some(0.5), None, &mask_tab, false);
+        assert!((got_m - 0.7).abs() < 1e-6);
     }
 }

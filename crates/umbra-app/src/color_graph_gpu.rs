@@ -475,20 +475,22 @@ impl GpuGraphCompiler<'_, '_> {
                     outputs.insert((id, Port::Rgb(0)), acc);
                     outputs.insert((id, Port::Key(0)), acc);
                 }
-                ColorNodeKind::KeyMixer { ops } => {
+                ColorNodeKind::KeyMixer { ops, gains } => {
                     let mut acc_k = if key_ins.is_empty() {
                         self.solid_key(source, 0.0)?
                     } else {
                         let first = get_key(0).unwrap_or(source);
+                        let g0 = gains.first().copied().unwrap_or(1.0);
                         let op0 = ops.first().copied().unwrap_or(KeyOp::Add);
                         match op0 {
-                            KeyOp::Multiply => self.key_op(first, 1.0, 0.0, false)?,
-                            KeyOp::Add => self.key_op(first, 1.0, 0.0, false)?,
+                            KeyOp::Multiply | KeyOp::Add => self.key_op(first, g0, 0.0, false)?,
                             KeyOp::Subtract => self.solid_key(source, 0.0)?,
                         }
                     };
                     for i in 1..key_ins.len() {
-                        let ki = get_key(i).unwrap_or(source);
+                        let raw_k = get_key(i).unwrap_or(source);
+                        let gi = gains.get(i).copied().unwrap_or(1.0);
+                        let ki = self.key_op(raw_k, gi, 0.0, false)?;
                         let mode = match ops.get(i).copied().unwrap_or(KeyOp::Add) {
                             KeyOp::Add => 0.0,
                             KeyOp::Subtract => 1.0,
@@ -582,29 +584,8 @@ impl GpuGraphCompiler<'_, '_> {
     ) -> Result<VirtualImageId, RenderError> {
         validate_corrector_support(c).map_err(map_grade_err)?;
 
-        // Compute effective node key in `.a` (`SPEC_COLOR 6.6`, Qualifier M5-02, Windows M5-03).
-        let key_tex = {
-            let ext_k = self.emit_node_key(inp, key_in, &c.key, force_input_invert)?;
-            let k_q = if !matches!(c.qualifier, umbra_core::color_graph::Qualifier::None) {
-                let qk = self.emit_qualifier(inp, &c.qualifier, &c.matte_finesse)?;
-                let comb = self.new_img("qcomb")?;
-                let cname = self.next_name("qcomb_p");
-                let mode = if c.key.input_matte { 1.0 } else { 0.0 };
-                add_mix(self.graph, qk, ext_k, qk, comb, &cname, [7.0, mode, 0.0, 1.0])?;
-                comb
-            } else {
-                ext_k
-            };
-            if c.windows.iter().any(|w| w.enabled) {
-                let wk = self.emit_windows(inp, &c.windows)?;
-                let comb = self.new_img("wcomb")?;
-                let cname = self.next_name("wcomb_p");
-                add_mix(self.graph, wk, k_q, wk, comb, &cname, [7.0, 1.0, 0.0, 1.0])?;
-                comb
-            } else {
-                k_q
-            }
-        };
+        // Compute effective node key in `.a` (`SPEC_COLOR 6.6`, M5-06).
+        let key_tex = self.emit_node_key(inp, key_in, c, force_input_invert)?;
 
         let mut pre = if c.primaries.temp.abs() > 1e-6 || c.primaries.tint.abs() > 1e-6 {
             self.emit_extras(inp, c, true, false)?
@@ -661,18 +642,41 @@ impl GpuGraphCompiler<'_, '_> {
         &mut self,
         inp: VirtualImageId,
         key_in: Option<VirtualImageId>,
-        tab: &KeyTab,
+        c: &Corrector,
         force_input_invert: bool,
     ) -> Result<VirtualImageId, RenderError> {
-        let base_k = if let Some(k) = key_in { k } else { self.solid_key(inp, 1.0)? };
-        let k_in = self.key_op(
-            base_k,
-            tab.input_gain,
-            tab.input_offset,
-            tab.input_invert || force_input_invert,
-        )?;
-        let out_k = self.key_op(k_in, tab.output_gain, tab.output_offset, tab.output_invert)?;
-        Ok(out_k)
+        let tab: &KeyTab = &c.key;
+        let q = if !matches!(c.qualifier, umbra_core::color_graph::Qualifier::None) {
+            let raw_q = self.emit_qualifier(inp, &c.qualifier, &c.matte_finesse)?;
+            self.key_op(raw_q, tab.qualifier_gain, tab.qualifier_offset, tab.qualifier_invert)?
+        } else {
+            self.solid_key(inp, 1.0)?
+        };
+        let w = if c.windows.iter().any(|win| win.enabled) {
+            self.emit_windows(inp, &c.windows)?
+        } else {
+            self.solid_key(inp, 1.0)?
+        };
+        let internal = self.new_img("kint")?;
+        let iname = self.next_name("kint_p");
+        let q_mode = if tab.qualifier_matte { 1.0 } else { 0.0 };
+        add_mix(self.graph, q, w, q, internal, &iname, [7.0, q_mode, 0.0, 1.0])?;
+
+        let kin = if let Some(k) = key_in {
+            self.key_op(
+                k,
+                tab.input_gain,
+                tab.input_offset,
+                tab.input_invert || force_input_invert,
+            )?
+        } else {
+            self.solid_key(inp, 1.0)?
+        };
+        let combined = self.new_img("kcomb")?;
+        let cname = self.next_name("kcomb_p");
+        let in_mode = if tab.input_matte { 1.0 } else { 0.0 };
+        add_mix(self.graph, internal, kin, internal, combined, &cname, [7.0, in_mode, 0.0, 1.0])?;
+        self.key_op(combined, tab.output_gain, tab.output_offset, tab.output_invert)
     }
 
     fn solid_key(
@@ -1942,7 +1946,10 @@ mod tests {
                         node(
                             4,
                             3,
-                            ColorNodeKind::KeyMixer { ops: vec![KeyOp::Add, KeyOp::Subtract] },
+                            ColorNodeKind::KeyMixer {
+                                ops: vec![KeyOp::Add, KeyOp::Subtract],
+                                gains: vec![],
+                            },
                         ),
                         node(5, 4, corr(0.05, 0.1, 1.3, 70.0, 55.0, 1.0)),
                         o,

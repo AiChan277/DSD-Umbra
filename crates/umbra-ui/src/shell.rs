@@ -1385,7 +1385,7 @@ impl UiShellState {
                     "layer" => ColorNodeKind::LayerMixer {
                         modes: vec![CompositeMode::Normal, CompositeMode::Normal],
                     },
-                    "key" => ColorNodeKind::KeyMixer { ops: vec![] },
+                    "key" => ColorNodeKind::KeyMixer { ops: vec![], gains: vec![] },
                     "splitter" => ColorNodeKind::Splitter,
                     "combiner" => ColorNodeKind::Combiner,
                     _ => ColorNodeKind::Corrector(Box::default()),

@@ -15,6 +15,8 @@ pub enum PaletteTab {
     HdrWheels,
     Curves,
     RgbMixer,
+    Blur,
+    Key,
 }
 
 /// Apply a balanced wheel-ball drag delta (`dx`, `dy` normalized) where `dR + dG + dB = 0`
@@ -84,6 +86,14 @@ pub fn draw_primaries_palette(
     ui.same_line();
     if ui.small_button("RGB Mixer") {
         *tab = PaletteTab::RgbMixer;
+    }
+    ui.same_line();
+    if ui.small_button("Blur") {
+        *tab = PaletteTab::Blur;
+    }
+    ui.same_line();
+    if ui.small_button("Key") {
+        *tab = PaletteTab::Key;
     }
     ui.same_line();
     if ui.small_button("Auto") {
@@ -211,6 +221,65 @@ pub fn draw_primaries_palette(
         }
         PaletteTab::RgbMixer => {
             changed |= draw_rgb_mixer(&mut corrector.rgb_mixer, ui);
+        }
+        PaletteTab::Blur => {
+            let b = &mut corrector.blur;
+            for (label, m) in [
+                ("Blur", umbra_core::color_graph::BlurMode::Blur),
+                ("Sharpen", umbra_core::color_graph::BlurMode::Sharpen),
+                ("Mist", umbra_core::color_graph::BlurMode::Mist),
+            ] {
+                if ui.small_button(label) {
+                    b.mode = m;
+                    changed = true;
+                }
+                ui.same_line();
+            }
+            ui.checkbox("Gang", &mut b.ganged);
+            if b.ganged {
+                let mut r = b.radius[0];
+                if ui.slider("Radius", &mut r, 0.0, 1.0) {
+                    b.radius = [r; 3];
+                    changed = true;
+                }
+                let mut hv = b.hv_ratio[0];
+                if ui.slider("H/V Ratio", &mut hv, 0.0, 1.0) {
+                    b.hv_ratio = [hv; 3];
+                    changed = true;
+                }
+                let mut sc = b.scaling[0];
+                if ui.slider("Scaling", &mut sc, 0.0, 1.0) {
+                    b.scaling = [sc; 3];
+                    changed = true;
+                }
+            } else {
+                for (i, ch) in ["R", "G", "B"].iter().enumerate() {
+                    changed |= ui.slider(format!("Radius {ch}"), &mut b.radius[i], 0.0, 1.0);
+                    changed |= ui.slider(format!("H/V {ch}"), &mut b.hv_ratio[i], 0.0, 1.0);
+                }
+            }
+            changed |= ui.slider("Coring", &mut b.coring_softness, 0.0, 1.0);
+            changed |= ui.slider("Level", &mut b.level, 0.0, 100.0);
+            changed |= ui.slider("Mist Mix", &mut b.mix, 0.0, 100.0);
+        }
+        PaletteTab::Key => {
+            let k = &mut corrector.key;
+            ui.text("Key Input");
+            changed |= ui.slider("In Gain", &mut k.input_gain, 0.0, 2.0);
+            changed |= ui.slider("In Offset", &mut k.input_offset, -1.0, 1.0);
+            changed |= ui.checkbox("In Invert", &mut k.input_invert);
+            changed |= ui.checkbox("In Matte (off=Mask)", &mut k.input_matte);
+            ui.separator();
+            ui.text("Qualifier / Window");
+            changed |= ui.slider("Qual Gain", &mut k.qualifier_gain, 0.0, 2.0);
+            changed |= ui.slider("Qual Offset", &mut k.qualifier_offset, -1.0, 1.0);
+            changed |= ui.checkbox("Qual Invert", &mut k.qualifier_invert);
+            changed |= ui.checkbox("Qual Matte (off=Mask)", &mut k.qualifier_matte);
+            ui.separator();
+            ui.text("Key Output");
+            changed |= ui.slider("Out Gain", &mut k.output_gain, 0.0, 2.0);
+            changed |= ui.slider("Out Offset", &mut k.output_offset, -1.0, 1.0);
+            changed |= ui.checkbox("Out Invert", &mut k.output_invert);
         }
     }
     changed

@@ -555,9 +555,11 @@ pub enum ColorNodeKind {
     LayerMixer {
         modes: Vec<CompositeMode>,
     },
-    /// Combine keys (add/subtract/multiply) — §6.5.
+    /// Combine keys (add/subtract/multiply) with optional per-input gains — §6.5.
     KeyMixer {
         ops: Vec<KeyOp>,
+        #[serde(default)]
+        gains: Vec<f32>,
     },
     /// RGB -> three single-channel streams (Alt+Y creates the Splitter/Combiner pair).
     Splitter,

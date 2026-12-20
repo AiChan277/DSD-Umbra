@@ -56,7 +56,7 @@ impl NodeGraphSnapshot {
                     ColorNodeKind::Outside { .. } => "Outside".into(),
                     ColorNodeKind::ParallelMixer { inputs } => format!("ParallelMixer({inputs})"),
                     ColorNodeKind::LayerMixer { modes } => format!("LayerMixer({})", modes.len()),
-                    ColorNodeKind::KeyMixer { ops } => format!("KeyMixer({})", ops.len()),
+                    ColorNodeKind::KeyMixer { ops, .. } => format!("KeyMixer({})", ops.len()),
                     ColorNodeKind::Splitter => "Splitter".into(),
                     ColorNodeKind::Combiner => "Combiner".into(),
                     ColorNodeKind::Shared { .. } => "Shared".into(),

@@ -725,3 +725,246 @@ fn secondaries_golden_blur_sharpen_mist_and_local_tone() {
         .fold(0.0_f32, f32::max);
     assert!(max_err <= 1e-5, "M5-05 local_tone GPU vs CPU max err {max_err} > 1e-5");
 }
+
+#[test]
+fn secondaries_golden_key_mixer() {
+    use umbra_color::node_graph::{CompileMode, GradeImage, eval_node_graph};
+    use umbra_core::color_graph::{
+        ColorNode, ColorNodeKind, Corrector, Edge, KeyOp, NodeGraph, Port,
+    };
+    use umbra_core::ids::ColorNodeId;
+
+    const W: u32 = 16;
+    const H: u32 = 16;
+    let src_rgb: Vec<[f32; 3]> = (0..(W * H))
+        .map(|i| [((i % W) as f32) / W as f32, ((i / W) as f32) / H as f32, 0.35])
+        .collect();
+    let src_rgba: Vec<[f32; 4]> = src_rgb.iter().map(|c| [c[0], c[1], c[2], 1.0]).collect();
+
+    let mut c1 = Corrector::default();
+    c1.key.output_gain = 0.8;
+    let mut c2 = Corrector::default();
+    c2.key.output_gain = 0.5;
+    let mut c_out = Corrector::default();
+    c_out.primaries.gain.r = 1.6;
+    c_out.key.output_gain = 1.1;
+
+    let ng = NodeGraph {
+        nodes: vec![
+            ColorNode {
+                id: ColorNodeId::from_u128(1),
+                label_number: 0,
+                label: "S".into(),
+                enabled: true,
+                position: [0.0, 0.0],
+                kind: ColorNodeKind::Source,
+            },
+            ColorNode {
+                id: ColorNodeId::from_u128(2),
+                label_number: 1,
+                label: "K1".into(),
+                enabled: true,
+                position: [100.0, 0.0],
+                kind: ColorNodeKind::Corrector(Box::new(c1)),
+            },
+            ColorNode {
+                id: ColorNodeId::from_u128(3),
+                label_number: 2,
+                label: "K2".into(),
+                enabled: true,
+                position: [100.0, 100.0],
+                kind: ColorNodeKind::Corrector(Box::new(c2)),
+            },
+            ColorNode {
+                id: ColorNodeId::from_u128(4),
+                label_number: 3,
+                label: "KM".into(),
+                enabled: true,
+                position: [200.0, 50.0],
+                kind: ColorNodeKind::KeyMixer {
+                    ops: vec![KeyOp::Add, KeyOp::Subtract],
+                    gains: vec![0.9, 0.6],
+                },
+            },
+            ColorNode {
+                id: ColorNodeId::from_u128(5),
+                label_number: 4,
+                label: "G".into(),
+                enabled: true,
+                position: [300.0, 0.0],
+                kind: ColorNodeKind::Corrector(Box::new(c_out)),
+            },
+            ColorNode {
+                id: ColorNodeId::from_u128(6),
+                label_number: 0,
+                label: "O".into(),
+                enabled: true,
+                position: [400.0, 0.0],
+                kind: ColorNodeKind::Output,
+            },
+        ],
+        edges: vec![
+            Edge {
+                from: (ColorNodeId::from_u128(1), Port::Rgb(0)),
+                to: (ColorNodeId::from_u128(2), Port::Rgb(0)),
+            },
+            Edge {
+                from: (ColorNodeId::from_u128(1), Port::Rgb(0)),
+                to: (ColorNodeId::from_u128(3), Port::Rgb(0)),
+            },
+            Edge {
+                from: (ColorNodeId::from_u128(2), Port::Key(0)),
+                to: (ColorNodeId::from_u128(4), Port::Key(0)),
+            },
+            Edge {
+                from: (ColorNodeId::from_u128(3), Port::Key(0)),
+                to: (ColorNodeId::from_u128(4), Port::Key(1)),
+            },
+            Edge {
+                from: (ColorNodeId::from_u128(1), Port::Rgb(0)),
+                to: (ColorNodeId::from_u128(5), Port::Rgb(0)),
+            },
+            Edge {
+                from: (ColorNodeId::from_u128(4), Port::Key(0)),
+                to: (ColorNodeId::from_u128(5), Port::Key(0)),
+            },
+            Edge {
+                from: (ColorNodeId::from_u128(5), Port::Rgb(0)),
+                to: (ColorNodeId::from_u128(6), Port::Rgb(0)),
+            },
+        ],
+    };
+
+    let cpu = eval_node_graph(
+        &ng,
+        &GradeImage { width: W, height: H, rgb: src_rgb, key: vec![1.0; (W * H) as usize] },
+        &[],
+        BT709,
+        CompileMode::Auto,
+        0,
+    )
+    .expect("cpu eval");
+    // Expected key: clamp(clamp(0.8*0.9) - clamp(0.5*0.6)) = 0.42; then * 1.1 = 0.462.
+    assert!((cpu.key[0] - 0.462).abs() < 1e-5, "key {}", cpu.key[0]);
+
+    // Cross-check the GPU `node_mixers.wgsl` op=3 (key-mixer) on the exact same pair of keys.
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU");
+    let mut pool = TexturePool::new(gpu.default_pool_budget());
+    let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+    let mut shaders = ShaderCache::new(shaders_dir);
+    let upload = |data: &[[f32; 4]]| {
+        let tex = gpu.alloc_texture(
+            MemPool::RenderGraph,
+            &wgpu::TextureDescriptor {
+                label: Some("km-in"),
+                size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+        );
+        gpu.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(data),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(W * 16),
+                rows_per_image: Some(H),
+            },
+            wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+        );
+        Arc::new(tex.create_view(&wgpu::TextureViewDescriptor::default()))
+    };
+    let k1: Vec<[f32; 4]> = src_rgba.iter().map(|p| [p[0], p[1], p[2], 0.72]).collect();
+    let k2: Vec<[f32; 4]> = src_rgba.iter().map(|p| [p[0], p[1], p[2], 0.30]).collect();
+    let v1 = upload(&k1);
+    let v2 = upload(&k2);
+    let mut graph = RenderGraph::new();
+    let dst = graph.create_image(ImageDesc::rgba32f(W, H, "km_dst")).expect("dst");
+    let uni_sub: [f32; 4] = [3.0, 1.0, 0.0, 1.0];
+    let uni_gain: [f32; 4] = [6.0, 0.0, 0.0, 1.1];
+    let tmp = graph.create_image(ImageDesc::rgba32f(W, H, "km_tmp")).expect("tmp");
+    graph
+        .add_compute_pass(ComputePassDesc {
+            name: "km_sub".to_owned(),
+            shader_path: "color/node_mixers.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::ExternalSampledView(Arc::clone(&v1)),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(tmp),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni_sub).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::ExternalSampledView(v2),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 2,
+                    resource: BindingResourceDesc::ExternalSampledView(v1),
+                },
+            ],
+        })
+        .expect("sub");
+    graph
+        .add_compute_pass(ComputePassDesc {
+            name: "km_gain".to_owned(),
+            shader_path: "color/node_mixers.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(tmp),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(dst),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni_gain).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::SampledTexture(tmp),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 2,
+                    resource: BindingResourceDesc::SampledTexture(tmp),
+                },
+            ],
+        })
+        .expect("gain");
+    pool.begin_frame();
+    let got = graph.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, dst).expect("rb");
+    pool.end_frame();
+    let max_err = got.iter().zip(&cpu.key).map(|(g, &c)| (g[3] - c).abs()).fold(0.0_f32, f32::max);
+    assert!(max_err <= 1e-5, "M5-06 Key Mixer GPU vs CPU max err {max_err} > 1e-5");
+}
