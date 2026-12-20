@@ -34,8 +34,8 @@ serde_json       = { version = "1.0",     license = "MIT OR Apache-2.0", status 
 sha2             = { version = "0.10",    license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-06" }
 exr              = { version = "1.74.3",  license = "BSD-3-Clause",      status = "active",   first_use = "M2-08" }
 spade            = { version = "2.15.1",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-01" }
-lyon             = { version = "1.0.19",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M6-03" }
-kurbo            = { version = "0.13.1",  license = "MIT OR Apache-2.0", status = "reserved", first_use = "M6-03" }
+lyon             = { version = "1.0.19",  license = "MIT OR Apache-2.0", status = "active",   first_use = "M6-03" }
+kurbo            = { version = "0.13.1",  license = "MIT OR Apache-2.0", status = "active",   first_use = "M6-03" }
 cpal             = { version = "0.18.2",  license = "Apache-2.0",        status = "active",   first_use = "M3-10" }
 ebur128          = { version = "0.1.11",  license = "MIT",               status = "reserved", first_use = "M7-13", note = "cross-check only; umbra-audio owns the meter" }
 biquad           = { version = "0.6.0",   license = "MIT OR Apache-2.0", status = "reserved", first_use = "M7-11", note = "cross-check only" }

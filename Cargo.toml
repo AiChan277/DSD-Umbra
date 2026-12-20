@@ -109,8 +109,8 @@ exr = "1.74.3"
 
 # Stage (M6/M7)
 # spade = "2.15.1"
-# lyon = "1.0.19"
-# kurbo = "0.13.1"
+lyon = "1.0.19"
+kurbo = "0.13.1"
 
 # Audio (M2/M3/M7)
 cpal = "0.18.2"

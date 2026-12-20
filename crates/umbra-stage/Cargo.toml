@@ -13,6 +13,9 @@ publish.workspace = true
 umbra-core.workspace = true
 glam.workspace = true
 rhai.workspace = true
+lyon.workspace = true
+kurbo.workspace = true
+resvg.workspace = true
 
 [lints]
 workspace = true
