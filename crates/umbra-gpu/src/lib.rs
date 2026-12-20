@@ -36,6 +36,8 @@ pub mod shader_cache;
 #[forbid(unsafe_code)]
 pub mod shader_lib;
 #[forbid(unsafe_code)]
+pub mod tracker;
+#[forbid(unsafe_code)]
 pub mod upload;
 #[forbid(unsafe_code)]
 pub mod user_fx;

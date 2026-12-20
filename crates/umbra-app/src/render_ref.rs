@@ -460,6 +460,18 @@ fn clip_layer(
                     .map(|(x, y)| [0, 1, 2, 3].map(|i| x[i] + (y[i] - x[i]) * wgt))
                     .collect();
                 (sw, sh, mixed)
+            } else if c.retime == RetimeInterpolation::OpticalFlow && wgt > 1e-6 {
+                // Optical Flow (M5-04): bidirectional pyramidal LK retime sharing the tracker pyramid.
+                let (sw, sh, pa) = load(a)?;
+                let (_, _, pb) = load(b)?;
+                let mixed = umbra_gpu::tracker::optical_flow_blend_rgba(
+                    sw as usize,
+                    sh as usize,
+                    &pa,
+                    &pb,
+                    wgt,
+                );
+                (sw, sh, mixed)
             } else {
                 load(umbra_core::retime::source_frame(c, frame))?
             };

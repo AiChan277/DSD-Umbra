@@ -829,6 +829,107 @@ impl SceneCtx<'_, '_> {
                     let (sw, sh, first) = load(self, a)?;
                     let (_, _, second) = load(self, b)?;
                     (self.frame_blend(first, second, wgt, (sw, sh), idx)?, sw, sh)
+                } else if clip.retime == RetimeInterpolation::OpticalFlow && wgt > 1e-6 {
+                    // Optical Flow (M5-04): shares `umbra_gpu::tracker::GrayPyramid` with CPU oracle.
+                    let ocio_in = ocio_input_color_space(self.project, *media_id);
+                    let load_cpu = |f: i64| -> Result<(u32, u32, Vec<[f32; 4]>), RenderError> {
+                        let loaded = load_media_source_frame(
+                            self.project,
+                            clip,
+                            *media_id,
+                            f,
+                            self.base_dir,
+                            false,
+                            None,
+                        )?;
+                        Ok(umbra_app::media_source::loaded_frame_to_cpu_working_rgba32f_with_ocio(
+                            &loaded,
+                            self.project.settings.color_science,
+                            &self.project.settings.ocio_config,
+                            ocio_in,
+                        )?)
+                    };
+                    let (sw, sh, pa) = load_cpu(a)?;
+                    let (_, _, pb) = load_cpu(b)?;
+                    let mixed = umbra_gpu::tracker::optical_flow_blend_rgba(
+                        sw as usize,
+                        sh as usize,
+                        &pa,
+                        &pb,
+                        wgt,
+                    );
+                    *self.frames_copied_cpu += 1;
+                    let tex = self.gpu.alloc_texture(
+                        MemPool::RenderGraph,
+                        &wgpu::TextureDescriptor {
+                            label: Some("umbra-optflow-frame"),
+                            size: wgpu::Extent3d {
+                                width: sw,
+                                height: sh,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba32Float,
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_DST,
+                            view_formats: &[],
+                        },
+                    );
+                    self.gpu.queue().write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &tex,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        bytemuck::cast_slice(&mixed),
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(sw * 16),
+                            rows_per_image: Some(sh),
+                        },
+                        wgpu::Extent3d { width: sw, height: sh, depth_or_array_layers: 1 },
+                    );
+                    let view = std::sync::Arc::new(
+                        tex.create_view(&wgpu::TextureViewDescriptor::default()),
+                    );
+                    let dst = self.graph.create_image(ImageDesc::rgba32f(
+                        sw,
+                        sh,
+                        format!("optflow_{idx}"),
+                    ))?;
+                    let csc_uni: [f32; 20] = [
+                        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+                        100.0, 0.0, 0.0, 0.0, 0.0,
+                    ];
+                    self.graph.add_compute_pass(ComputePassDesc {
+                        name: format!("optflow_copy_{idx}"),
+                        shader_path: "color/csc.wgsl".to_owned(),
+                        entry_point: "cs_main".to_owned(),
+                        dispatch: [sw.div_ceil(8), sh.div_ceil(8), 1],
+                        bindings: vec![
+                            PassBindingDesc {
+                                group: 0,
+                                binding: 0,
+                                resource: BindingResourceDesc::ExternalSampledView(view),
+                            },
+                            PassBindingDesc {
+                                group: 0,
+                                binding: 1,
+                                resource: BindingResourceDesc::StorageWriteTexture(dst),
+                            },
+                            PassBindingDesc {
+                                group: 1,
+                                binding: 0,
+                                resource: BindingResourceDesc::Uniform(
+                                    bytemuck::cast_slice(&csc_uni).to_vec(),
+                                ),
+                            },
+                        ],
+                    })?;
+                    (dst, sw, sh)
                 } else {
                     let (sw, sh, img) = load(self, umbra_core::retime::source_frame(clip, frame))?;
                     (img, sw, sh)
