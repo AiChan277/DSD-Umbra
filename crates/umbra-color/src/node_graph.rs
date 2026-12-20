@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::blur;
 use crate::color_mgmt::{OutputTransform, TransferKind, apply_output_transform};
 use crate::color_warper;
 use crate::curves;
@@ -19,8 +20,8 @@ use crate::qualifier;
 use crate::transfer::umbra_intermediate;
 use crate::ycbcr::{InputTransfer, is_analytic_color_space, resolve_src_primaries};
 use umbra_core::color_graph::{
-    BlurMode, ColorNode, ColorNodeKind, Corrector, Curves, Edge, Grade, HdrWheels, KeyOp, KeyTab,
-    NodeGraph, NodeSizing, Port, Primaries as PrimariesParams, Qualifier,
+    ColorNode, ColorNodeKind, Corrector, Curves, Edge, Grade, HdrWheels, KeyOp, KeyTab, NodeGraph,
+    NodeSizing, Port, Primaries as PrimariesParams, Qualifier,
 };
 use umbra_core::ids::{ColorNodeId, GradeId};
 use umbra_core::timeline::CompositeMode;
@@ -212,18 +213,8 @@ pub fn split_hue_sat(c: &Corrector) -> PrimariesParams {
 
 /// Verify that a Corrector contains only operations implemented in the active renderer.
 pub fn validate_corrector_support(c: &Corrector) -> Result<(), GradeError> {
-    if has_local_tone(&c.primaries) {
-        return Err(GradeError::Unsupported(
-            "Midtone Detail / Shadows / Highlights blur pass in node graph (M5-05)".into(),
-        ));
-    }
     if c.lut.is_some() {
         return Err(GradeError::Unsupported("node LUT (M4-05)".into()));
-    }
-    let b = c.blur;
-    if b.radius.iter().any(|r| (*r - 0.5).abs() > 1e-6) || (b.mode != BlurMode::Blur && b.mix > 0.0)
-    {
-        return Err(GradeError::Unsupported("Blur/Sharpen/Mist (M5-05)".into()));
     }
     Ok(())
 }
@@ -832,8 +823,16 @@ fn eval_corrector_node(
     } else {
         None
     };
-    for (i, &px) in inp.rgb.iter().enumerate() {
-        let graded = eval_corrector_pixel(c, px, weights, mode);
+    let mut graded_rgb: Vec<[f32; 3]> =
+        inp.rgb.iter().map(|&px| eval_corrector_pixel(c, px, weights, mode)).collect();
+    if has_local_tone(&c.primaries) {
+        graded_rgb =
+            blur::apply_local_tone(&c.primaries, inp.width, inp.height, &graded_rgb, weights);
+    }
+    if !blur::is_neutral(&c.blur) {
+        graded_rgb = blur::apply_blur_tab(&c.blur, inp.width, inp.height, &graded_rgb);
+    }
+    for (i, (&px, graded)) in inp.rgb.iter().zip(graded_rgb).enumerate() {
         let kin = key_in.and_then(|k| k.get(i).copied()).unwrap_or(1.0);
         let k_ext = eval_node_key(kin, &c.key, force_input_invert);
         let k_q = if let Some(ref qm) = qual_matte {

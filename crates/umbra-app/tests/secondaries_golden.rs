@@ -436,3 +436,292 @@ fn secondaries_golden_power_windows_match_cpu() {
         assert!(max_err <= 1e-5, "M5-03 window {idx} GPU vs CPU max err {max_err} > 1e-5");
     }
 }
+
+#[test]
+fn secondaries_golden_blur_sharpen_mist_and_local_tone() {
+    use umbra_color::blur::{apply_blur_tab, apply_local_tone, blur_sigmas_px, combine_params};
+    use umbra_core::color_graph::{BlurMode, BlurTab, Primaries};
+
+    const W: u32 = 32;
+    const H: u32 = 24;
+    let src: Vec<[f32; 4]> = (0..H)
+        .flat_map(|y| {
+            (0..W).map(move |x| {
+                if ((x / 4) + (y / 4)) % 2 == 0 {
+                    [0.15, 0.25, 0.35, 1.0]
+                } else {
+                    [0.85, 0.72, 0.45, 1.0]
+                }
+            })
+        })
+        .collect();
+    let src_rgb: Vec<[f32; 3]> = src.iter().map(|p| [p[0], p[1], p[2]]).collect();
+
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU");
+    let mut pool = TexturePool::new(gpu.default_pool_budget());
+    let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+    let mut shaders = ShaderCache::new(shaders_dir);
+    let src_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("blur-src"),
+            size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &src_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&src),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(W * 16),
+            rows_per_image: Some(H),
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+    let src_view = Arc::new(src_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+
+    for (tag, b) in [
+        ("blur", BlurTab { mode: BlurMode::Blur, radius: [0.85; 3], ..Default::default() }),
+        (
+            "sharpen",
+            BlurTab {
+                mode: BlurMode::Sharpen,
+                radius: [0.2; 3],
+                coring_softness: 0.02,
+                ..Default::default()
+            },
+        ),
+        ("mist", BlurTab { mode: BlurMode::Mist, mix: 70.0, ..Default::default() }),
+    ] {
+        let (sx, sy) = blur_sigmas_px(&b, H);
+        let (amount, mist_mix, coring, level) = combine_params(&b);
+        let mode_id = match b.mode {
+            BlurMode::Blur => 0.0,
+            BlurMode::Sharpen => 1.0,
+            BlurMode::Mist => 2.0,
+        };
+        let mut graph = RenderGraph::new();
+        let bh = graph.create_image(ImageDesc::rgba32f(W, H, "bh")).expect("bh");
+        let bv = graph.create_image(ImageDesc::rgba32f(W, H, "bv")).expect("bv");
+        let out = graph.create_image(ImageDesc::rgba32f(W, H, "out")).expect("out");
+        let uh: [[f32; 4]; 2] = [[sx[0], 1.0, 0.0, mode_id], [0.0; 4]];
+        let uv: [[f32; 4]; 2] = [[sy[0], 0.0, 1.0, mode_id], [0.0; 4]];
+        let uc: [[f32; 4]; 2] = [[0.0, 0.0, 0.0, mode_id], [amount[0], mist_mix, coring, level]];
+        graph
+            .add_compute_pass(ComputePassDesc {
+                name: format!("{tag}_h"),
+                shader_path: "color/blur_sharpen_mist.wgsl".to_owned(),
+                entry_point: "cs_blur".to_owned(),
+                dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+                bindings: vec![
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResourceDesc::ExternalSampledView(Arc::clone(&src_view)),
+                    },
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 1,
+                        resource: BindingResourceDesc::StorageWriteTexture(bh),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 0,
+                        resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&uh).to_vec()),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 1,
+                        resource: BindingResourceDesc::ExternalSampledView(Arc::clone(&src_view)),
+                    },
+                ],
+            })
+            .expect("h");
+        graph
+            .add_compute_pass(ComputePassDesc {
+                name: format!("{tag}_v"),
+                shader_path: "color/blur_sharpen_mist.wgsl".to_owned(),
+                entry_point: "cs_blur".to_owned(),
+                dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+                bindings: vec![
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResourceDesc::SampledTextureWhole(bh),
+                    },
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 1,
+                        resource: BindingResourceDesc::StorageWriteTexture(bv),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 0,
+                        resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&uv).to_vec()),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 1,
+                        resource: BindingResourceDesc::ExternalSampledView(Arc::clone(&src_view)),
+                    },
+                ],
+            })
+            .expect("v");
+        graph
+            .add_compute_pass(ComputePassDesc {
+                name: format!("{tag}_c"),
+                shader_path: "color/blur_sharpen_mist.wgsl".to_owned(),
+                entry_point: "cs_combine".to_owned(),
+                dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+                bindings: vec![
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResourceDesc::SampledTextureWhole(bv),
+                    },
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 1,
+                        resource: BindingResourceDesc::StorageWriteTexture(out),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 0,
+                        resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&uc).to_vec()),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 1,
+                        resource: BindingResourceDesc::ExternalSampledView(Arc::clone(&src_view)),
+                    },
+                ],
+            })
+            .expect("c");
+        pool.begin_frame();
+        let got =
+            graph.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, out).expect("rb");
+        pool.end_frame();
+        let exp = apply_blur_tab(&b, W, H, &src_rgb);
+        let max_err = got
+            .iter()
+            .zip(&exp)
+            .flat_map(|(a, b)| (0..3).map(|c| (a[c] - b[c]).abs()))
+            .fold(0.0_f32, f32::max);
+        assert!(max_err <= 1e-5, "M5-05 {tag} GPU vs CPU max err {max_err} > 1e-5");
+    }
+
+    let p =
+        Primaries { midtone_detail: 35.0, shadows: 20.0, highlights: -25.0, ..Default::default() };
+    let (sig_b, sig_m) = (0.01 * H as f32, 0.02 * H as f32);
+    let rb = (3.0 * sig_b).ceil();
+    let rm = (3.0 * sig_m).ceil();
+    let lk = [BT709.kr, BT709.kg, BT709.kb, 0.0];
+    let uh: [[f32; 4]; 3] = [[1.0, 0.0, 1.0, 0.0], [sig_b, sig_m, rb, rm], lk];
+    let uv: [[f32; 4]; 3] = [[0.0, 1.0, 0.0, 0.0], [sig_b, sig_m, rb, rm], lk];
+    let up: [[f32; 4]; 2] = [[p.midtone_detail, p.shadows, p.highlights, 1.0], lk];
+    let mut graph = RenderGraph::new();
+    let bh = graph.create_image(ImageDesc::rgba32f(W, H, "lt_h")).expect("h");
+    let bv = graph.create_image(ImageDesc::rgba32f(W, H, "lt_v")).expect("v");
+    let out = graph.create_image(ImageDesc::rgba32f(W, H, "lt_o")).expect("o");
+    graph
+        .add_compute_pass(ComputePassDesc {
+            name: "lt_h".to_owned(),
+            shader_path: "color/photo_blur.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::ExternalSampledView(Arc::clone(&src_view)),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(bh),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&uh).to_vec()),
+                },
+            ],
+        })
+        .expect("lth");
+    graph
+        .add_compute_pass(ComputePassDesc {
+            name: "lt_v".to_owned(),
+            shader_path: "color/photo_blur.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTextureWhole(bh),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(bv),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&uv).to_vec()),
+                },
+            ],
+        })
+        .expect("ltv");
+    graph
+        .add_compute_pass(ComputePassDesc {
+            name: "lt_p".to_owned(),
+            shader_path: "color/local_tone.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::ExternalSampledView(Arc::clone(&src_view)),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&up).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::SampledTextureWhole(bv),
+                },
+            ],
+        })
+        .expect("ltp");
+    pool.begin_frame();
+    let got = graph.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, out).expect("rb");
+    pool.end_frame();
+    let exp = apply_local_tone(&p, W, H, &src_rgb, BT709);
+    let max_err = got
+        .iter()
+        .zip(&exp)
+        .flat_map(|(a, b)| (0..3).map(|c| (a[c] - b[c]).abs()))
+        .fold(0.0_f32, f32::max);
+    assert!(max_err <= 1e-5, "M5-05 local_tone GPU vs CPU max err {max_err} > 1e-5");
+}

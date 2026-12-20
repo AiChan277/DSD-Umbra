@@ -12,6 +12,7 @@
 //! * [`luma`] — luma coefficients and YCbCr conversions used by qualifiers and scopes.
 //! * [`ycbcr`] — planar Y'CbCr upsampling (4-tap Catmull-Rom + chroma siting) and input CSC.
 
+pub mod blur;
 pub mod color_mgmt;
 pub mod color_warper;
 pub mod curves;

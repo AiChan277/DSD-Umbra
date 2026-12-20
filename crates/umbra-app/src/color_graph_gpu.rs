@@ -638,6 +638,12 @@ impl GpuGraphCompiler<'_, '_> {
         if !umbra_color::color_warper::is_identity(&c.warper) {
             graded = self.emit_warper(graded, &c.warper)?;
         }
+        if umbra_color::node_graph::has_local_tone(&c.primaries) {
+            graded = self.emit_local_tone(graded, &c.primaries)?;
+        }
+        if !umbra_color::blur::is_neutral(&c.blur) {
+            graded = self.emit_blur_tab(graded, &c.blur)?;
+        }
 
         // Mix input and graded RGB by node key, preserving effective node key in `.a`.
         let mixed = self.new_img("kmix_node")?;
@@ -1015,6 +1021,243 @@ impl GpuGraphCompiler<'_, '_> {
         Err(RenderError::Unsupported(
             "RGB/3D qualifier or spatial Matte Finesse inside multi-pass GPU node graph (CPU reference ready, M5-02)".into(),
         ))
+    }
+
+    fn emit_local_tone(
+        &mut self,
+        src: VirtualImageId,
+        p: &PrimariesParams,
+    ) -> Result<VirtualImageId, RenderError> {
+        let h_f = self.dims.1.max(1) as f32;
+        let (sig_b, sig_m) = (0.01 * h_f, 0.02 * h_f);
+        let rb = (3.0 * sig_b).ceil();
+        let rm = (3.0 * sig_m).ceil();
+        let lk = [self.weights.kr, self.weights.kg, self.weights.kb, 0.0];
+        let u_h: [[f32; 4]; 3] = [[1.0, 0.0, 1.0, 0.0], [sig_b, sig_m, rb, rm], lk];
+        let u_v: [[f32; 4]; 3] = [[0.0, 1.0, 0.0, 0.0], [sig_b, sig_m, rb, rm], lk];
+        let bh = self.new_img("lt_bh")?;
+        let bh_n = self.next_name("lt_bh_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name: bh_n,
+            shader_path: "color/photo_blur.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTextureWhole(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(bh),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&u_h).to_vec()),
+                },
+            ],
+        })?;
+        let bv = self.new_img("lt_bv")?;
+        let bv_n = self.next_name("lt_bv_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name: bv_n,
+            shader_path: "color/photo_blur.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTextureWhole(bh),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(bv),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&u_v).to_vec()),
+                },
+            ],
+        })?;
+        let u_post: [[f32; 4]; 2] = [[p.midtone_detail, p.shadows, p.highlights, 1.0], lk];
+        let out = self.new_img("lt_out")?;
+        let o_n = self.next_name("lt_out_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name: o_n,
+            shader_path: "color/local_tone.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTextureWhole(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&u_post).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::SampledTextureWhole(bv),
+                },
+            ],
+        })?;
+        Ok(out)
+    }
+
+    fn emit_blur_tab(
+        &mut self,
+        src: VirtualImageId,
+        b: &umbra_core::color_graph::BlurTab,
+    ) -> Result<VirtualImageId, RenderError> {
+        let (sx, sy) = umbra_color::blur::blur_sigmas_px(b, self.dims.1);
+        let (amount, mist_mix, coring, level) = umbra_color::blur::combine_params(b);
+        let mode_id = match b.mode {
+            umbra_core::color_graph::BlurMode::Blur => 0.0,
+            umbra_core::color_graph::BlurMode::Sharpen => 1.0,
+            umbra_core::color_graph::BlurMode::Mist => 2.0,
+        };
+        let blur_pair =
+            |me: &mut Self, sig_x: f32, sig_y: f32| -> Result<VirtualImageId, RenderError> {
+                let uh: [[f32; 4]; 2] = [[sig_x.max(1e-3), 1.0, 0.0, mode_id], [0.0; 4]];
+                let uv: [[f32; 4]; 2] = [[sig_y.max(1e-3), 0.0, 1.0, mode_id], [0.0; 4]];
+                let tmp = if sig_x > 1e-3 {
+                    let t = me.new_img("blur_h")?;
+                    let tn = me.next_name("blur_h_p");
+                    me.graph.add_compute_pass(ComputePassDesc {
+                        name: tn,
+                        shader_path: "color/blur_sharpen_mist.wgsl".to_owned(),
+                        entry_point: "cs_blur".to_owned(),
+                        dispatch: [me.dims.0.div_ceil(8), me.dims.1.div_ceil(8), 1],
+                        bindings: vec![
+                            PassBindingDesc {
+                                group: 0,
+                                binding: 0,
+                                resource: BindingResourceDesc::SampledTextureWhole(src),
+                            },
+                            PassBindingDesc {
+                                group: 0,
+                                binding: 1,
+                                resource: BindingResourceDesc::StorageWriteTexture(t),
+                            },
+                            PassBindingDesc {
+                                group: 1,
+                                binding: 0,
+                                resource: BindingResourceDesc::Uniform(
+                                    bytemuck::cast_slice(&uh).to_vec(),
+                                ),
+                            },
+                            PassBindingDesc {
+                                group: 1,
+                                binding: 1,
+                                resource: BindingResourceDesc::SampledTextureWhole(src),
+                            },
+                        ],
+                    })?;
+                    t
+                } else {
+                    src
+                };
+                if sig_y > 1e-3 {
+                    let v = me.new_img("blur_v")?;
+                    let vn = me.next_name("blur_v_p");
+                    me.graph.add_compute_pass(ComputePassDesc {
+                        name: vn,
+                        shader_path: "color/blur_sharpen_mist.wgsl".to_owned(),
+                        entry_point: "cs_blur".to_owned(),
+                        dispatch: [me.dims.0.div_ceil(8), me.dims.1.div_ceil(8), 1],
+                        bindings: vec![
+                            PassBindingDesc {
+                                group: 0,
+                                binding: 0,
+                                resource: BindingResourceDesc::SampledTextureWhole(tmp),
+                            },
+                            PassBindingDesc {
+                                group: 0,
+                                binding: 1,
+                                resource: BindingResourceDesc::StorageWriteTexture(v),
+                            },
+                            PassBindingDesc {
+                                group: 1,
+                                binding: 0,
+                                resource: BindingResourceDesc::Uniform(
+                                    bytemuck::cast_slice(&uv).to_vec(),
+                                ),
+                            },
+                            PassBindingDesc {
+                                group: 1,
+                                binding: 1,
+                                resource: BindingResourceDesc::SampledTextureWhole(src),
+                            },
+                        ],
+                    })?;
+                    Ok(v)
+                } else {
+                    Ok(tmp)
+                }
+            };
+        let same = (sx[0] - sx[1]).abs() < 1e-5
+            && (sx[1] - sx[2]).abs() < 1e-5
+            && (sy[0] - sy[1]).abs() < 1e-5
+            && (sy[1] - sy[2]).abs() < 1e-5;
+        let blurred = if same {
+            blur_pair(self, sx[0], sy[0])?
+        } else {
+            let br = blur_pair(self, sx[0], sy[0])?;
+            let bg = blur_pair(self, sx[1], sy[1])?;
+            let bb = blur_pair(self, sx[2], sy[2])?;
+            let merged = self.new_img("blur_rgb")?;
+            let mn = self.next_name("blur_rgb_p");
+            add_mix(self.graph, br, bg, bb, merged, &mn, [5.0, 0.0, 0.0, 1.0])?;
+            merged
+        };
+        let u_comb: [[f32; 4]; 2] =
+            [[0.0, 0.0, 0.0, mode_id], [amount[0], mist_mix, coring, level]];
+        let out = self.new_img("blur_out")?;
+        let on = self.next_name("blur_out_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name: on,
+            shader_path: "color/blur_sharpen_mist.wgsl".to_owned(),
+            entry_point: "cs_combine".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTextureWhole(blurred),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::cast_slice(&u_comb).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::SampledTextureWhole(src),
+                },
+            ],
+        })?;
+        Ok(out)
     }
 
     fn emit_warper(
