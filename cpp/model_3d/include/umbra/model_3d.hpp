@@ -1,15 +1,16 @@
 // DSD Umbra — 3D asset bridge (Assimp import + ozz-animation sampling).
-// Spec: docs/SPEC_STAGE_PAGE.md §8 (Flattened 3D Layer), ARCHITECTURE §4.5.
+// Spec: docs/SPEC_STAGE_PAGE.md §9 (Flattened 3D Layer), ARCHITECTURE §4.5.
 //
 // Data flow: import once -> ModelAsset (CPU, immutable) -> per frame
-// sample_pose(time) -> skinning matrices handed to Rust as a borrowed slice;
-// umbra-gpu uploads them and skins on the GPU. No per-frame allocation.
+// sample_pose(clip, ratio) -> skinning matrices handed to Rust;
+// umbra-gpu uploads them and skins on the GPU.
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "umbra/status.hpp"
@@ -17,11 +18,11 @@
 namespace umbra::model3d {
 
 struct Vertex {
-    std::array<float, 3> position;
-    std::array<float, 3> normal;
-    std::array<float, 2> uv;
-    std::array<std::uint16_t, 4> joints;
-    std::array<float, 4> weights;
+    std::array<float, 3> position{};
+    std::array<float, 3> normal{0.f, 0.f, 1.f};
+    std::array<float, 2> uv{};
+    std::array<std::uint16_t, 4> joints{};
+    std::array<float, 4> weights{};
 };
 
 struct Mesh {
@@ -34,14 +35,53 @@ struct Mesh {
 struct Joint {
     std::string name;
     std::int32_t parent = -1;
-    std::array<float, 16> inverse_bind;  // column-major
+    std::array<float, 16> inverse_bind{
+        1.f, 0.f, 0.f, 0.f,
+        0.f, 1.f, 0.f, 0.f,
+        0.f, 0.f, 1.f, 0.f,
+        0.f, 0.f, 0.f, 1.f,
+    };  // column-major
+    std::array<float, 3> rest_t{};
+    std::array<float, 4> rest_r{0.f, 0.f, 0.f, 1.f};  // xyzw
+    std::array<float, 3> rest_s{1.f, 1.f, 1.f};
+};
+
+struct AnimationKey {
+    std::int32_t joint = -1;
+    float time_sec = 0.f;
+    std::array<float, 3> t{};
+    std::array<float, 4> r{0.f, 0.f, 0.f, 1.f};  // xyzw
+    std::array<float, 3> s{1.f, 1.f, 1.f};
+};
+
+struct AnimationClip {
+    std::string name;
+    float duration_sec = 0.f;
+    std::vector<AnimationKey> keys;
 };
 
 struct ModelAsset {
     std::vector<Mesh> meshes;
     std::vector<Joint> skeleton;
     std::vector<std::string> animations;
+    std::vector<AnimationClip> clips;
     std::vector<std::string> materials;
+    // VRM 1.0 `VRMC_vrm` humanoid bone map `(humanoid_name, node_name)`.
+    std::vector<std::pair<std::string, std::string>> humanoid_bones;
+    // VRM 1.0 `VRMC_vrm` preset expression names (`happy`, `blink`, ...).
+    std::vector<std::string> expressions;
+};
+
+struct PoseSample {
+    // Column-major 4x4 model-space skinning matrices (`model * inverse_bind`).
+    std::vector<std::array<float, 16>> skin_matrices;
+};
+
+struct OzzCheckResult {
+    bool ok = false;
+    float max_error = 0.f;
+    std::uint32_t joint_count = 0;
+    std::string message;
 };
 
 struct BackendInfo {
@@ -52,8 +92,23 @@ struct BackendInfo {
 
 [[nodiscard]] BackendInfo backend_info();
 
-// Import .glb/.gltf/.fbx/.vrm (VRM = glTF 2.0 + VRMC extensions; humanoid
-// bone mapping read from the extension JSON).
+// Import .glb/.gltf/.fbx/.obj/.dae/.vrm (VRM = glTF 2.0 + VRMC extensions).
 [[nodiscard]] Result<ModelAsset> import_model(std::string_view path);
+
+// Sample an animation clip via ozz-animation `SamplingJob` + `LocalToModelJob`.
+[[nodiscard]] Result<PoseSample> sample_ozz_pose(const ModelAsset& asset,
+                                                 std::int32_t clip_index,
+                                                 float ratio);
+
+// Blend two clips via ozz-animation `BlendingJob` + `LocalToModelJob`.
+[[nodiscard]] Result<PoseSample> blend_ozz_poses(const ModelAsset& asset,
+                                                 std::int32_t clip_a,
+                                                 float ratio_a,
+                                                 std::int32_t clip_b,
+                                                 float ratio_b,
+                                                 float weight_b);
+
+// Deterministic ozz runtime verification against analytic transforms (`1e-5` tol, M7-08).
+[[nodiscard]] OzzCheckResult verify_ozz_runtime();
 
 }  // namespace umbra::model3d

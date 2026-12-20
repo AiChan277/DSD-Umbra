@@ -4,6 +4,7 @@ add_executable(umbra_native_tests
   test_main.cpp
   test_cube_lut.cpp
   test_ocio.cpp
+  test_model3d.cpp
   test_backends.cpp
   test_dxgi_memory.cpp
 )

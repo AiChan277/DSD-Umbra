@@ -410,6 +410,28 @@ mod bridge {
         ozz_enabled: bool,
     }
 
+    #[derive(Debug, Clone, Default)]
+    struct FfiModelSummary {
+        status: i32,
+        message: String,
+        mesh_count: u32,
+        bone_count: u32,
+        material_count: u32,
+        vertex_count: u32,
+        triangle_count: u32,
+        humanoid_count: u32,
+        animation_names: Vec<String>,
+        expression_names: Vec<String>,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    struct FfiOzzCheck {
+        ok: bool,
+        max_error: f32,
+        joint_count: u32,
+        message: String,
+    }
+
     #[derive(Debug, Clone, Copy, PartialEq)]
     struct Rgb {
         r: f32,
@@ -626,6 +648,8 @@ mod bridge {
         ) -> OcioBakedLutData;
         fn ocio_eval_cpu(config: &str, src: &str, dst: &str, rgb_in: &[f32]) -> OcioEvalResult;
         fn model3d_backend_info() -> Model3dBackendInfo;
+        fn import_model_summary(path: &str) -> FfiModelSummary;
+        fn verify_ozz_runtime_ffi() -> FfiOzzCheck;
         fn parse_cube_lut(text: &str) -> Result<UniquePtr<CubeLutHandle>>;
 
         fn apply_tetrahedral(self: &CubeLutHandle, input: Rgb) -> Rgb;
@@ -657,9 +681,10 @@ mod bridge {
 pub use bridge::{
     AudioInfo, ColorBackendInfo, DecodedAudioBlock, DecodedVideoFrame, DxgiAdapterMemoryInfo,
     DxgiMemorySegment, FfiEncodeSummary, FfiEncodedVideoPacket, FfiJoinSegmentsSummary,
-    FfiSharedDeviceDesc, FfiVulkanFrameSnapshot, FfiVulkanQueueFamily, FramePlane,
-    MediaBackendInfo, MediaPoolStats, MediaReaderStats, Model3dBackendInfo, ProbeResult,
-    ProcessMemoryInfo, ProxyTranscodeOptions, ProxyTranscodeResult, Rgb,
+    FfiModelSummary, FfiOzzCheck, FfiSharedDeviceDesc, FfiVulkanFrameSnapshot,
+    FfiVulkanQueueFamily, FramePlane, MediaBackendInfo, MediaPoolStats, MediaReaderStats,
+    Model3dBackendInfo, ProbeResult, ProcessMemoryInfo, ProxyTranscodeOptions,
+    ProxyTranscodeResult, Rgb,
 };
 
 /// Mirrors `umbra::Status` in `cpp/common/include/umbra/status.hpp`.
@@ -723,6 +748,21 @@ pub fn color_backend_info() -> ColorBackendInfo {
 #[must_use]
 pub fn model3d_backend_info() -> Model3dBackendInfo {
     bridge::model3d_backend_info()
+}
+
+/// Import a 3D model via Assimp (`M7-09`, `M7-10`), returning counts and VRM metadata.
+pub fn import_model_summary(path: &str) -> Result<FfiModelSummary, FfiError> {
+    let r = bridge::import_model_summary(path);
+    match Status::from_i32(r.status) {
+        Status::Ok => Ok(r),
+        status => Err(FfiError::Native { status, message: r.message }),
+    }
+}
+
+/// Verify the compiled `ozz-animation` runtime against analytic transforms (`1e-5` tol, `M7-08`).
+#[must_use]
+pub fn verify_ozz_runtime() -> FfiOzzCheck {
+    bridge::verify_ozz_runtime_ffi()
 }
 
 /// A parsed `.cube` LUT evaluated by the C++ reference implementation.

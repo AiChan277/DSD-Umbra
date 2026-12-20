@@ -140,6 +140,9 @@ fn main() {
         if use_ozz {
             println!("cargo:rustc-link-lib=dylib=ozz_animation");
             println!("cargo:rustc-link-lib=dylib=ozz_base");
+            if dir.join("lib").join("ozz_animation_offline.lib").is_file() {
+                println!("cargo:rustc-link-lib=dylib=ozz_animation_offline");
+            }
         }
 
         // Stage runtime DLLs next to Cargo executables (`target/<profile>{,/deps}`).

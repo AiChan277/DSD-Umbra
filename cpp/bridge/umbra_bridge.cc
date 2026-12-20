@@ -971,6 +971,34 @@ Model3dBackendInfo model3d_backend_info() {
     return Model3dBackendInfo{i.assimp_enabled, i.ozz_enabled};
 }
 
+FfiModelSummary import_model_summary(rust::Str path) {
+    auto r = umbra::model3d::import_model(std::string_view(path.data(), path.size()));
+    FfiModelSummary out{};
+    out.status = static_cast<std::int32_t>(r.status);
+    out.message = rust::String(r.message);
+    if (!r.is_ok()) return out;
+    out.mesh_count = static_cast<std::uint32_t>(r.value.meshes.size());
+    out.bone_count = static_cast<std::uint32_t>(r.value.skeleton.size());
+    out.material_count = static_cast<std::uint32_t>(r.value.materials.size());
+    out.animation_names = to_rust(r.value.animations);
+    out.expression_names = to_rust(r.value.expressions);
+    out.humanoid_count = static_cast<std::uint32_t>(r.value.humanoid_bones.size());
+    std::uint32_t verts = 0;
+    std::uint32_t tris = 0;
+    for (const auto& m : r.value.meshes) {
+        verts += static_cast<std::uint32_t>(m.vertices.size());
+        tris += static_cast<std::uint32_t>(m.indices.size() / 3u);
+    }
+    out.vertex_count = verts;
+    out.triangle_count = tris;
+    return out;
+}
+
+FfiOzzCheck verify_ozz_runtime_ffi() {
+    const auto c = umbra::model3d::verify_ozz_runtime();
+    return FfiOzzCheck{c.ok, c.max_error, c.joint_count, rust::String(c.message)};
+}
+
 std::unique_ptr<CubeLutHandle> parse_cube_lut(rust::Str text) {
     auto r = umbra::color::parse_cube(std::string_view(text.data(), text.size()));
     if (!r.is_ok()) {

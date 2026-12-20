@@ -138,9 +138,15 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-07 3D camera link - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `crates/umbra-app/tests/stage_camera_link.rs` (verifies `Flat3dCamera::from_stage_camera` matches 2D `project_world_point` + `layer_inverse_homography` parallax within `0.25 px` across 24/35/50/85 mm and depths 0/-120/-350 cm).
   - What I thought: Sharing `perspective_matrix` and `cam.view` directly guarantees exact pinhole intrinsics lock between Flattened 3D layers and multiplane 2D layers with zero drift.
-- [ ] M7-08 ozz-animation runtime - NOT STARTED
-- [ ] M7-09 glTF and VRM animation - NOT STARTED
-- [ ] M7-10 Assimp import - NOT STARTED
+- [~] M7-08 ozz-animation runtime - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `cpp/CMakeLists.txt` (linked `ozz_animation_offline`), `crates/umbra-ffi/build.rs`, `cpp/model_3d/include/umbra/model_3d.hpp`, `cpp/model_3d/src/model_3d.cpp` (`sample_ozz_pose`, `blend_ozz_poses`, `verify_ozz_runtime` via `SkeletonBuilder`/`AnimationBuilder`/`SamplingJob`/`BlendingJob`/`LocalToModelJob`), `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs`, `tests/cpp/test_model3d.cpp`.
+  - What I thought: Used the installed `ozz_animation_offline.lib` alongside `ozz_animation.lib` so skeletons/clips imported via Assimp or constructed procedurally compile straight into runtime ozz structures and evaluate within `1e-5` of analytic transforms.
+- [~] M7-09 glTF and VRM animation - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `cpp/model_3d/src/model_3d.cpp` (`parse_vrm_extensions` extracting `VRMC_vrm` humanoid bones & preset expressions from GLB JSON chunk or `.gltf`, plus `aiAnimation` clip extraction for glTF 2.0 skins).
+  - What I thought: Extracted VRM 1.0 `VRMC_vrm` JSON keys directly without adding a new JSON dependency (`R-08`); Khronos `Fox` / `CesiumMan` download test runs at the M7 gate when network permits.
+- [~] M7-10 Assimp import - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `cpp/model_3d/src/model_3d.cpp` (`import_model` with `Assimp::Importer`, triangulate/normals/limit bone weights/skeleton inverse bind/animations), `cpp/bridge/umbra_bridge.{hpp,cc}`, `crates/umbra-ffi/src/lib.rs` (`import_model_summary`), `tests/cpp/test_model3d.cpp`, `tests/cpp/CMakeLists.txt`, `docs/STATUS.md`.
+  - What I thought: Implemented real Assimp import supporting FBX/OBJ/DAE/glTF/VRM while preserving `Status::Unsupported` when `UMBRA_WITH_ASSIMP=OFF` (`windows-debug` CI).
 - [ ] M7-11 Audio page: EQ - NOT STARTED
 - [ ] M7-12 Dynamics - NOT STARTED
 - [ ] M7-13 Loudness metering - NOT STARTED
