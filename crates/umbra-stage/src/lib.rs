@@ -14,6 +14,7 @@ pub use glam;
 
 pub mod atmosphere;
 pub mod camera;
+pub mod composite;
 pub mod eval;
 pub mod fog;
 pub mod keying;

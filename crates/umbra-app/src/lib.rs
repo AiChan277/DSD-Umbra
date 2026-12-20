@@ -3,6 +3,7 @@
 pub mod cache_jobs;
 pub mod codec;
 pub mod codec_matrix;
+pub mod composite_gpu;
 pub mod deliver;
 pub mod gallery_io;
 pub mod image_seq;
