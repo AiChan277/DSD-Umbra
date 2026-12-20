@@ -825,12 +825,21 @@ pub fn emit_atmosphere_fog(
     tan_half_fovy: f32,
 ) -> Result<VirtualImageId, GpuError> {
     let aspect = dst_dims[0] as f32 / dst_dims[1].max(1) as f32;
+    let sx = f64::from(fog.sun_dir_view[0]);
+    let sy = f64::from(fog.sun_dir_view[1]);
+    let sz = f64::from(fog.sun_dir_view[2]);
+    let sun_len = (sx * sx + sy * sy + sz * sz).sqrt();
+    let g = f64::from(fog.anisotropy_g);
+    let inv_sl = if sun_len > 1e-12 { 1.0 / sun_len } else { 0.0 };
+    let hg_c0 = (1.0 + g * g - 2.0 * g * sun_len) as f32;
+    let hg_gl = (g * sun_len) as f32;
+    let hg_num = (1.0 - g * g) as f32;
     let u = FogUniform {
         a: [fog.rho0, fog.height_falloff, fog.base_y_cm, fog.cam_y_cm],
         amb: [fog.ambient_rgb[0], fog.ambient_rgb[1], fog.ambient_rgb[2], fog.anisotropy_g],
-        sun: [fog.sun_rgb[0], fog.sun_rgb[1], fog.sun_rgb[2], 0.0],
-        sun_dir: [fog.sun_dir_view[0], fog.sun_dir_view[1], fog.sun_dir_view[2], depth_cm],
-        cam: [tan_half_fovy, aspect, 0.0, 0.0],
+        sun: [fog.sun_rgb[0], fog.sun_rgb[1], fog.sun_rgb[2], hg_num],
+        sun_dir: [(sx * inv_sl) as f32, (sy * inv_sl) as f32, (sz * inv_sl) as f32, depth_cm],
+        cam: [tan_half_fovy, aspect, hg_c0, hg_gl],
     };
     let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
     graph.add_compute_pass(ComputePassDesc {

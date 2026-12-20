@@ -26,7 +26,7 @@ fn blur(p: vec2i, ch: i32, sigma: f32, radius: i32) -> f32 {
     var sum = 0.0;
     var wsum = 0.0;
     for (var i = -radius; i <= radius; i = i + 1) {
-        let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
+        let w = exp_exact(-f32(i * i) / (2.0 * sigma * sigma));
         sum = sum + value(p + d * i, ch) * w;
         wsum = wsum + w;
     }

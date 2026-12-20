@@ -163,12 +163,28 @@ pub fn bake_curves_lut(c: &Curves) -> Vec<[f32; 4]> {
 
 fn lut_row(lut: &[[f32; 4]], row: usize, x: f32) -> [f32; 4] {
     let w = CURVE_LUT_WIDTH as f32;
+    let base = row * CURVE_LUT_WIDTH;
+    // SPEC_COLOR 7.4.1: Custom YRGB curves (row 0) linearly extrapolate outside [0, 1] without clipping.
+    if row == 0 {
+        if x < 0.0 {
+            let a0 = lut[base];
+            let a1 = lut[base + 1];
+            let dx = x * (w - 1.0);
+            return std::array::from_fn(|k| a0[k] + (a1[k] - a0[k]) * dx);
+        }
+        if x > 1.0 {
+            let b0 = lut[base + CURVE_LUT_WIDTH - 2];
+            let b1 = lut[base + CURVE_LUT_WIDTH - 1];
+            let dx = (x - 1.0) * (w - 1.0);
+            return std::array::from_fn(|k| b1[k] + (b1[k] - b0[k]) * dx);
+        }
+    }
     let p = x.clamp(0.0, 1.0) * (w - 1.0);
     let i = p.floor() as usize;
     let i1 = (i + 1).min(CURVE_LUT_WIDTH - 1);
     let f = p - p.floor();
-    let a = lut[row * CURVE_LUT_WIDTH + i];
-    let b = lut[row * CURVE_LUT_WIDTH + i1];
+    let a = lut[base + i];
+    let b = lut[base + i1];
     std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f)
 }
 
@@ -280,5 +296,16 @@ mod tests {
         let l = eval_periodic_catmull_rom(&pts, 0.9999, 0.0);
         assert!((a - b).abs() < 1e-6);
         assert!((a - l).abs() < 1e-3);
+    }
+
+    #[test]
+    fn custom_curves_linearly_extrapolate_outside_unit_range() {
+        let c = Curves { y: vec![[0.0, 0.1], [1.0, 0.9]], ..Curves::default() };
+        let lut = bake_curves_lut(&c);
+        let neg = apply_from_lut(&c, &lut, [-0.25, -0.25, -0.25], BT709);
+        let hdr = apply_from_lut(&c, &lut, [1.5, 1.5, 1.5], BT709);
+        // slope = 0.8 -> at -0.25: 0.1 - 0.2 = -0.1; at 1.5: 0.9 + 0.4 = 1.3 (unclipped).
+        assert!((neg[0] - (-0.1)).abs() < 2e-3, "got {neg:?}");
+        assert!((hdr[0] - 1.3).abs() < 2e-3, "got {hdr:?}");
     }
 }

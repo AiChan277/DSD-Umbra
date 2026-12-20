@@ -1,6 +1,7 @@
 // DSD Umbra — GPU scopes: resolve bin counts into a trace image.
 // Intensity = log(1 + count * gain) / log(1 + max_expected * gain) (Resolve-like
 // phosphor response). Colour per plane: R, G, B, Y(white) or scope amber.
+//!include "common/color.wgsl"
 //!include "common/fullscreen.wgsl"
 
 struct ResolveParams {
@@ -25,12 +26,12 @@ fn fs_main(i: FsOut) -> @location(0) vec4f {
     let planes = u32(R.a.z);
     let x = min(u32(i.uv.x * f32(w)), w - 1u);
     let y = min(u32(i.uv.y * f32(h)), h - 1u);
-    let denom = log(1.0 + R.b.x * R.a.w);
+    let denom = ln_exact(1.0 + R.b.x * R.a.w);
     var tints = array<vec3f, 4>(vec3f(1.0, 0.25, 0.2), vec3f(0.3, 1.0, 0.3), vec3f(0.3, 0.45, 1.0), vec3f(1.0, 1.0, 1.0));
     var col = vec3f(0.0);
     for (var p = 0u; p < planes; p = p + 1u) {
         let n = f32(counts[p * w * h + y * w + x]);
-        let v = log(1.0 + n * R.a.w) / denom * R.b.z;
+        let v = ln_exact(1.0 + n * R.a.w) / denom * R.b.z;
         if (R.b.y > 0.5) {
             col = col + v * tints[min(p, 3u)];
         } else {

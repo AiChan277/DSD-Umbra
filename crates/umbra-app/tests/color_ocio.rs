@@ -215,15 +215,23 @@ fn m4_01_ocio_cpu_vs_baked_gpu_1m_samples() {
     let lut3_view = upload_3d_lut(&gpu, baked.size_3d, &baked.table_3d);
     let lut1_view = upload_1d_shaper(&gpu, baked.size_1d, &baked.table_1d, baked.shaper_mode);
 
-    let params: [f32; 8] = [
+    let params: [f32; 16] = [
         baked.size_3d as f32,
         baked.size_1d as f32,
-        baked.domain_min,
-        baked.domain_max,
+        0.0,
+        0.0,
         baked.shaper_min,
         baked.shaper_max,
         1.0,
         baked.shaper_mode as f32,
+        baked.domain_min,
+        baked.domain_min,
+        baked.domain_min,
+        0.0,
+        baked.domain_max,
+        baked.domain_max,
+        baked.domain_max,
+        0.0,
     ];
 
     let mut graph = RenderGraph::new();

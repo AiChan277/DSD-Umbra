@@ -200,14 +200,22 @@ fn vg_clr_005_lut_tetrahedral_parity() {
         );
         let lut1_view = Arc::new(lut1_tex.create_view(&wgpu::TextureViewDescriptor::default()));
 
-        let params: [f32; 8] = [
+        let params: [f32; 16] = [
             data.size_3d as f32,
             data.size_1d as f32,
-            data.domain_min,
-            data.domain_max,
+            0.0,
+            0.0,
             data.shaper_min,
             data.shaper_max,
             1.0,
+            0.0,
+            data.domain_min,
+            data.domain_min,
+            data.domain_min,
+            0.0,
+            data.domain_max,
+            data.domain_max,
+            data.domain_max,
             0.0,
         ];
         let mut graph = RenderGraph::new();

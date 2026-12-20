@@ -287,6 +287,15 @@ pub struct RangeSoft {
     pub high_soft: f32,
 }
 
+/// Morphological operation for Matte Finesse (§8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MorphMode {
+    #[default]
+    ShrinkGrow,
+    Open,
+    Close,
+}
+
 /// Matte Finesse (§7.7.4).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MatteFinesse {
@@ -297,6 +306,8 @@ pub struct MatteFinesse {
     pub white_clip: f32,
     pub blur_radius: f32,
     pub in_out_ratio: f32,
+    #[serde(default)]
+    pub morph_mode: MorphMode,
     /// Morphological radius (+ grow / - shrink) and iterations.
     pub morph_radius: f32,
     pub morph_iterations: u8,
@@ -314,6 +325,7 @@ impl Default for MatteFinesse {
             white_clip: 100.0,
             blur_radius: 0.0,
             in_out_ratio: 0.0,
+            morph_mode: MorphMode::ShrinkGrow,
             morph_radius: 0.0,
             morph_iterations: 1,
             denoise: 0.0,

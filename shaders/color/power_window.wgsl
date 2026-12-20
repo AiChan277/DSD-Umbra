@@ -3,6 +3,7 @@
 // Shapes are signed-distance functions in normalized frame space (0..1, y down,
 // aspect-corrected). Softness uses inside/outside soft distances (Soft 1..4 in
 // Resolve are mapped to soft_in / soft_out per edge by the CPU).
+//!include "common/color.wgsl"
 //!include "common/bindings.wgsl"
 
 struct WindowParams {
@@ -18,8 +19,9 @@ struct WindowParams {
 @group(1) @binding(1) var<storage, read> poly: array<vec2f>;
 
 fn rot(p: vec2f, a: f32) -> vec2f {
-    let s = sin(a);
-    let c = cos(a);
+    let sc = sin_cos_exact(a);
+    let s = sc.x;
+    let c = sc.y;
     return vec2f(c * p.x + s * p.y, -s * p.x + c * p.y);
 }
 

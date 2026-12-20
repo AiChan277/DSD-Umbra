@@ -1,7 +1,6 @@
 //! Atmosphere, god rays, dual-filter bloom/halation CPU twins, and RON presets
 //! (`SPEC_STAGE_PAGE.md` §6–7; M6-06).
 
-use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// Parameters matching `shaders/stage/atmosphere_fog.wgsl`.
@@ -102,10 +101,10 @@ impl AtmospherePreset {
 }
 
 #[inline]
-fn hg_exact(cos_t: f32, g: f32) -> f32 {
+fn hg_exact_4pi_f64(cos_t: f64, g: f64) -> f64 {
     let g2 = g * g;
     let d = (1.0 + g2 - 2.0 * g * cos_t).max(1e-4);
-    (1.0 - g2) / (12.566_371 * d * d.sqrt())
+    (1.0 - g2) / (d * d.sqrt())
 }
 
 /// Compute per-pixel fog transmittance `T` matching `shaders/stage/atmosphere_fog.wgsl`.
@@ -119,29 +118,36 @@ pub fn fog_transmittance_px(
     depth_cm: f32,
     tan_half_fovy: f32,
 ) -> (f32, [f32; 3]) {
-    let aspect = w as f32 / h.max(1) as f32;
-    let ndc_x = ((x as f32 + 0.5) / w as f32) * 2.0 - 1.0;
-    let ndc_y = ((y as f32 + 0.5) / h as f32) * 2.0 - 1.0;
-    let v = Vec3::new(ndc_x * tan_half_fovy * aspect, -ndc_y * tan_half_fovy, -1.0).normalize();
-    let d = depth_cm / (-v.z).max(1e-4);
-    let k = fog.height_falloff.max(1e-8);
-    let base = fog.rho0 * (-k * (fog.cam_y_cm - fog.base_y_cm)).exp();
-    let kv = k * v.y * d;
+    let aspect = w as f64 / h.max(1) as f64;
+    let ndc_x = ((x as f64 + 0.5) / w as f64) * 2.0 - 1.0;
+    let ndc_y = ((y as f64 + 0.5) / h as f64) * 2.0 - 1.0;
+    let vx = ndc_x * f64::from(tan_half_fovy) * aspect;
+    let vy = -ndc_y * f64::from(tan_half_fovy);
+    let vz = -1.0_f64;
+    let inv_len = 1.0 / (vx * vx + vy * vy + vz * vz).sqrt();
+    let v = [vx * inv_len, vy * inv_len, vz * inv_len];
+    let d = f64::from(depth_cm) / (-v[2]).max(1e-4);
+    let k = f64::from(fog.height_falloff).max(1e-8);
+    let base =
+        f64::from(fog.rho0) * (-k * (f64::from(fog.cam_y_cm) - f64::from(fog.base_y_cm))).exp();
+    let kv = k * v[1] * d;
     let tau = if kv.abs() < 1e-2 {
-        base * d * (1.0 - kv * (0.5 - kv * (0.166_666_67 - kv * 0.041_666_668)))
+        base * d * (1.0 - kv * (0.5 - kv * (1.0 / 6.0 - kv / 24.0)))
     } else {
-        base * (1.0 - (-kv).exp()) / (k * v.y)
+        base * (1.0 - (-kv).exp()) / (k * v[1])
     };
     let t = (-tau.max(0.0)).exp();
-    let sun_dir = Vec3::from_array(fog.sun_dir_view);
-    let phase = hg_exact(v.dot(sun_dir), fog.anisotropy_g);
+    let cos_t = v[0] * f64::from(fog.sun_dir_view[0])
+        + v[1] * f64::from(fog.sun_dir_view[1])
+        + v[2] * f64::from(fog.sun_dir_view[2]);
+    let phase4pi = hg_exact_4pi_f64(cos_t, f64::from(fog.anisotropy_g));
     let k_in = 1.0 - t;
     let inscatter = [
-        k_in * (fog.ambient_rgb[0] + fog.sun_rgb[0] * phase * 12.566_371),
-        k_in * (fog.ambient_rgb[1] + fog.sun_rgb[1] * phase * 12.566_371),
-        k_in * (fog.ambient_rgb[2] + fog.sun_rgb[2] * phase * 12.566_371),
+        (k_in * (f64::from(fog.ambient_rgb[0]) + f64::from(fog.sun_rgb[0]) * phase4pi)) as f32,
+        (k_in * (f64::from(fog.ambient_rgb[1]) + f64::from(fog.sun_rgb[1]) * phase4pi)) as f32,
+        (k_in * (f64::from(fog.ambient_rgb[2]) + f64::from(fog.sun_rgb[2]) * phase4pi)) as f32,
     ];
-    (t, inscatter)
+    (t as f32, inscatter)
 }
 
 /// CPU twin of `shaders/stage/atmosphere_fog.wgsl`.

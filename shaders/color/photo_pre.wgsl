@@ -25,7 +25,7 @@ struct PhotoPre {
 @group(1) @binding(0) var<uniform> P: PhotoPre;
 
 fn lgg(x: f32, gamma: f32, lift: f32, gain: f32) -> f32 {
-    let b = sgn_pow(x, exp2(-2.0 * gamma));
+    let b = sgn_pow(x, exp2_exact(-2.0 * gamma));
     return (lift + b * (1.0 - lift)) * gain;
 }
 
@@ -46,8 +46,9 @@ fn primaries(rgb: vec3f) -> vec3f {
     out = (out - vec3f(P.cphs.y)) * P.cphs.x + vec3f(P.cphs.y) + P.offset.xyz;
     let ycc = to_ycbcr(out, k);
     let angle = ((P.cphs.w - 50.0) / 50.0) * 3.14159265358979;
-    let s = sin(angle);
-    let co = cos(angle);
+    let sc = sin_cos_exact(angle);
+    let s = sc.x;
+    let co = sc.y;
     let sat = P.cphs.z / 50.0;
     return from_ycbcr(vec3f(ycc.x, (ycc.y * co - ycc.z * s) * sat, (ycc.y * s + ycc.z * co) * sat), k);
 }

@@ -1401,15 +1401,23 @@ fn enqueue_ocio_lut_pass(
     );
     let lut1_view = Arc::new(lut1_tex.create_view(&wgpu::TextureViewDescriptor::default()));
 
-    let params: [f32; 8] = [
+    let params: [f32; 16] = [
         baked.size_3d as f32,
         baked.size_1d as f32,
-        baked.domain_min,
-        baked.domain_max,
+        0.0,
+        0.0,
         baked.shaper_min,
         baked.shaper_max,
         1.0,
         baked.shaper_mode as f32,
+        baked.domain_min,
+        baked.domain_min,
+        baked.domain_min,
+        0.0,
+        baked.domain_max,
+        baked.domain_max,
+        baked.domain_max,
+        0.0,
     ];
     graph.add_compute_pass(ComputePassDesc {
         name: name.to_owned(),

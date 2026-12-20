@@ -26,7 +26,8 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
         mask = b.g;
     }
     let detail = y - base;
-    let w = exp(-pow((y - 0.5) / 0.25, 2.0));
+    let d_norm = (y - 0.5) / 0.25;
+    let w = exp_exact(-(d_norm * d_norm));
     let e = smoothstep(0.0, 0.05, abs(detail));
     var edge = e;
     if (Q.dt.x < 0.0) { edge = 1.0 - e; }

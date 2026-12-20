@@ -21,7 +21,7 @@ struct PrimariesParams {
 @group(1) @binding(0) var<uniform> P: PrimariesParams;
 
 fn lgg(x: f32, gamma: f32, lift: f32, gain: f32) -> f32 {
-    let b = sgn_pow(x, exp2(-2.0 * gamma));
+    let b = sgn_pow(x, exp2_exact(-2.0 * gamma));
     let c = lift + b * (1.0 - lift);
     return c * gain;
 }
@@ -62,8 +62,9 @@ fn primaries(rgb: vec3f) -> vec3f {
 
     let ycc = to_ycbcr(out, k);
     let angle = ((P.cphs.w - 50.0) / 50.0) * 3.14159265358979;
-    let s = sin(angle);
-    let co = cos(angle);
+    let sc = sin_cos_exact(angle);
+    let s = sc.x;
+    let co = sc.y;
     let sat = P.cphs.z / 50.0;
     let cb2 = (ycc.y * co - ycc.z * s) * sat;
     let cr2 = (ycc.y * s + ycc.z * co) * sat;

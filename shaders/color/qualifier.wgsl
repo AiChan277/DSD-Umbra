@@ -43,12 +43,12 @@ fn hsl(c: vec3f, k: vec3f) -> vec3f {
 }
 
 fn finesse(k_in: f32) -> f32 {
-    // Clean black / clean white remap the matte levels, clips hard-limit.
-    let cb = Q.finesse.x;
-    let cw = Q.finesse.y;
-    var m = clamp((k_in - cb) / max(1.0 - cb - cw, 1e-4), 0.0, 1.0);
-    m = pow(m, max(Q.finesse2.x, 1e-3));
-    m = clamp((m - Q.finesse.z) / max(Q.finesse.w - Q.finesse.z, 1e-4), 0.0, 1.0);
+    // Scalar Matte Finesse: Black Clip and White Clip per SPEC_COLOR 8.2 (clean ops are spatial).
+    let bc = Q.finesse.z;
+    let wc = max(Q.finesse.w, 1e-3);
+    var m = clamp((k_in - bc) / max(1.0 - bc, 1e-4), 0.0, 1.0);
+    m = clamp(m / wc, 0.0, 1.0);
+    m = pow_exact(m, max(Q.finesse2.x, 1e-3));
     return m;
 }
 

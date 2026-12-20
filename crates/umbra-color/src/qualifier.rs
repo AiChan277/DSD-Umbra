@@ -6,7 +6,7 @@
 
 use crate::luma::LumaWeights;
 use crate::primaries::gaussian_blur_luma;
-use umbra_core::color_graph::{MatteFinesse, Qualifier, RangeSoft};
+use umbra_core::color_graph::{MatteFinesse, MorphMode, Qualifier, RangeSoft};
 
 const TWO_PI: f32 = std::f32::consts::TAU;
 
@@ -80,15 +80,14 @@ pub fn eval_raw_pixel(q: &Qualifier, rgb: [f32; 3], weights: LumaWeights) -> f32
     }
 }
 
-/// Scalar Matte Finesse matching `shaders/color/qualifier.wgsl::finesse`.
+/// Scalar Matte Finesse matching `shaders/color/qualifier.wgsl::finesse` (`SPEC_COLOR 8.2`:
+/// Black Clip then White Clip; Clean Black/White are spatial morphological ops).
 #[must_use]
 pub fn apply_scalar_finesse(k_in: f32, f: &MatteFinesse) -> f32 {
-    let cb = (f.clean_black / 100.0).clamp(0.0, 0.999);
-    let cw = (f.clean_white / 100.0).clamp(0.0, 0.999);
     let bc = (f.black_clip / 100.0).clamp(0.0, 0.999);
     let wc = (f.white_clip / 100.0).clamp(0.001, 1.0);
-    let mut m = ((k_in - cb) / (1.0 - cb - cw).max(1e-4)).clamp(0.0, 1.0);
-    m = ((m - bc) / (wc - bc).max(1e-4)).clamp(0.0, 1.0);
+    let mut m = ((k_in - bc) / (1.0 - bc).max(1e-4)).clamp(0.0, 1.0);
+    m = (m / wc).clamp(0.0, 1.0);
     if f.invert { 1.0 - m } else { m }
 }
 
@@ -223,28 +222,68 @@ pub fn eval_frame(
     };
 
     let mut key: Vec<f32> = pre_src.iter().map(|&p| eval_raw_pixel(q, p, weights)).collect();
-    if f.morph_radius.abs() > 1e-4 {
-        let rad = (f.morph_radius.abs() / 25.0).ceil() as i32;
-        let dilate = f.morph_radius > 0.0;
-        for _ in 0..f.morph_iterations.max(1) {
-            key = morph_step(&key, w, h, rad, dilate);
+    if f.clean_black > 1e-4 {
+        // Morphological open (erode -> dilate) cleaning isolated bright specks on dark regions.
+        let rad = (f.clean_black / 25.0).ceil() as i32;
+        let strength = (f.clean_black / 100.0).clamp(0.0, 1.0);
+        let eroded = morph_step(&key, w, h, rad, false);
+        let opened = morph_step(&eroded, w, h, rad, true);
+        for (k, &o) in key.iter_mut().zip(&opened) {
+            if *k < 0.5 || o < *k {
+                *k += (o - *k) * strength;
+            }
+        }
+    }
+    if f.clean_white > 1e-4 {
+        // Morphological close (dilate -> erode) filling small dark pinholes inside bright regions.
+        let rad = (f.clean_white / 25.0).ceil() as i32;
+        let strength = (f.clean_white / 100.0).clamp(0.0, 1.0);
+        let dilated = morph_step(&key, w, h, rad, true);
+        let closed = morph_step(&dilated, w, h, rad, false);
+        for (k, &c) in key.iter_mut().zip(&closed) {
+            if *k > 0.5 || c > *k {
+                *k += (c - *k) * strength;
+            }
         }
     }
     for k in &mut key {
         *k = apply_scalar_finesse(*k, &MatteFinesse { invert: false, ..*f });
     }
     if f.blur_radius > 1e-4 {
-        let sigma = (f.blur_radius / 100.0) * 0.01 * (h as f32).max(1.0);
+        // SPEC_COLOR 8.2: sigma = radius * 0.1 % of height.
+        let sigma = f.blur_radius * 0.001 * (h as f32).max(1.0);
         let blurred = gaussian_blur_luma(w, h, &key, sigma);
         let ratio = (f.in_out_ratio / 100.0).clamp(-1.0, 1.0);
         for (k, &b) in key.iter_mut().zip(&blurred) {
             *k = if ratio < 0.0 {
-                // Inward bias: keep eroded core while softening inside edge.
                 b.min(*k) * (-ratio) + b * (1.0 + ratio)
             } else {
-                // Outward bias: expand halo outward.
                 b.max(*k) * ratio + b * (1.0 - ratio)
             };
+        }
+    }
+    if f.morph_radius.abs() > 1e-4 {
+        let rad = (f.morph_radius.abs() / 25.0).ceil() as i32;
+        let iters = f.morph_iterations.max(1);
+        match f.morph_mode {
+            MorphMode::ShrinkGrow => {
+                let dilate = f.morph_radius > 0.0;
+                for _ in 0..iters {
+                    key = morph_step(&key, w, h, rad, dilate);
+                }
+            }
+            MorphMode::Open => {
+                for _ in 0..iters {
+                    key = morph_step(&key, w, h, rad, false);
+                    key = morph_step(&key, w, h, rad, true);
+                }
+            }
+            MorphMode::Close => {
+                for _ in 0..iters {
+                    key = morph_step(&key, w, h, rad, true);
+                    key = morph_step(&key, w, h, rad, false);
+                }
+            }
         }
     }
     if f.denoise > 1e-4 {
@@ -261,7 +300,12 @@ pub fn eval_frame(
 /// Pack `RangeSoft` matching `shaders/color/qualifier.wgsl`.
 #[must_use]
 pub const fn has_spatial_finesse(f: &MatteFinesse) -> bool {
-    f.pre_filter > 1e-4 || f.blur_radius > 1e-4 || f.morph_radius.abs() > 1e-4 || f.denoise > 1e-4
+    f.pre_filter > 1e-4
+        || f.clean_black > 1e-4
+        || f.clean_white > 1e-4
+        || f.blur_radius > 1e-4
+        || f.morph_radius.abs() > 1e-4
+        || f.denoise > 1e-4
 }
 
 #[cfg(test)]
@@ -319,9 +363,57 @@ mod tests {
         let f_clip = MatteFinesse { black_clip: 20.0, white_clip: 80.0, ..Default::default() };
         assert!((apply_scalar_finesse(0.1, &f_clip)).abs() < 1e-6);
         assert!((apply_scalar_finesse(0.9, &f_clip) - 1.0).abs() < 1e-6);
-        assert!((apply_scalar_finesse(0.5, &f_clip) - 0.5).abs() < 1e-5);
+        // k = (0.5 - 0.2) / 0.8 = 0.375; 0.375 / 0.8 = 0.46875 per SPEC_COLOR 8.2.
+        assert!((apply_scalar_finesse(0.5, &f_clip) - 0.46875).abs() < 1e-5);
 
         let denoised = bilateral_denoise(&grown, 9, 9, 50.0);
         assert!(denoised[4 * 9 + 4] > 0.5 && denoised[0] < 0.1);
+    }
+
+    #[test]
+    fn eval_frame_follows_spec_color_8_2_order_and_sigma() {
+        // Test Clean Black removes an isolated false-positive speck inside dark surround, and
+        // Morph Open/Close + Blur (0.1% height per unit) run in SPEC_COLOR 8.2 order.
+        let (w, h) = (32_u32, 100_u32);
+        let mut rgb = vec![[0.05_f32, 0.05, 0.05]; (w * h) as usize];
+        // Isolated bright pixel in dark surround (should be removed by Clean Black).
+        rgb[5 * w as usize + 5] = [0.95, 0.95, 0.95];
+        // Solid bright block with a single black pinhole in the center (fixed by Clean White).
+        for y in 40..60 {
+            for x in 10..22 {
+                rgb[(y * w + x) as usize] = [0.95, 0.95, 0.95];
+            }
+        }
+        rgb[50 * w as usize + 16] = [0.05, 0.05, 0.05];
+
+        let q = Qualifier::Luma {
+            lum: RangeSoft { low: 0.5, high: 1.0, low_soft: 0.02, high_soft: 0.02 },
+        };
+        let fin_clean =
+            MatteFinesse { clean_black: 100.0, clean_white: 100.0, ..Default::default() };
+        assert!(has_spatial_finesse(&fin_clean));
+        let k_clean = eval_frame(&q, &fin_clean, w, h, &rgb, BT709);
+        assert!(k_clean[5 * w as usize + 5] < 0.05, "Clean Black should remove speck");
+        assert!(k_clean[50 * w as usize + 16] > 0.95, "Clean White should fill pinhole");
+
+        // Verify Blur sigma = 50 * 0.001 * 100 = 5.0 px spreads significantly farther than 0.5 px.
+        let fin_blur = MatteFinesse { blur_radius: 50.0, ..Default::default() };
+        let k_blur = eval_frame(&q, &fin_blur, w, h, &rgb, BT709);
+        assert!(
+            k_blur[35 * w as usize + 16] > 0.05,
+            "5 px blur halo expected at 5 px distance, got {}",
+            k_blur[35 * w as usize + 16]
+        );
+
+        // Verify MorphMode::Open preserves solid interior while discarding thin edge protrusion.
+        let fin_open = MatteFinesse {
+            morph_mode: MorphMode::Open,
+            morph_radius: 25.0,
+            morph_iterations: 1,
+            ..Default::default()
+        };
+        let k_open = eval_frame(&q, &fin_open, w, h, &rgb, BT709);
+        assert!(k_open[5 * w as usize + 5] < 0.05);
+        assert!(k_open[45 * w as usize + 16] > 0.95);
     }
 }

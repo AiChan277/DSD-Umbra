@@ -5,10 +5,14 @@
 //!include "common/color.wgsl"
 
 struct LutParams {
-    // size_3d, size_1d (0 = none), domain_min (scalar), domain_max (scalar)
+    // size_3d, size_1d (0 = none), unused, unused (per-channel bounds live in dom_min/dom_max)
     a: vec4f,
     // shaper domain min, max, mix (0..1 node key output gain), shaper_mode (0=table, 1=UI log, 2=in+out 2-row table)
     b: vec4f,
+    // 3D LUT per-channel domain minimum (R, G, B, unused)
+    dom_min: vec4f,
+    // 3D LUT per-channel domain maximum (R, G, B, unused)
+    dom_max: vec4f,
 };
 
 const S_UI_MAX: f32 = 1.3925573; // umbra_intermediate_encode(4096.0)
@@ -62,7 +66,8 @@ fn at(p: vec3i) -> vec3f {
 
 fn tetra(c: vec3f) -> vec3f {
     let n = U.a.x;
-    let x = clamp((c - vec3f(U.a.z)) / (U.a.w - U.a.z), vec3f(0.0), vec3f(1.0)) * (n - 1.0);
+    let span = max(U.dom_max.rgb - U.dom_min.rgb, vec3f(1e-6));
+    let x = clamp((c - U.dom_min.rgb) / span, vec3f(0.0), vec3f(1.0)) * (n - 1.0);
     let b = vec3i(min(floor(x), vec3f(n - 2.0)));
     let f = x - vec3f(b);
     let c000 = at(b);

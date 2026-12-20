@@ -1122,14 +1122,22 @@ impl GpuGraphCompiler<'_, '_> {
         );
         let view1 = Arc::new(tex1.create_view(&wgpu::TextureViewDescriptor::default()));
 
-        let uni: [f32; 8] = [
+        let uni: [f32; 16] = [
             n3 as f32,
             if has_1d { n1 as f32 } else { 0.0 },
-            cube.domain_min[0],
-            cube.domain_max[0],
+            0.0,
+            0.0,
             cube.shaper_min,
             cube.shaper_max,
             1.0,
+            0.0,
+            cube.domain_min[0],
+            cube.domain_min[1],
+            cube.domain_min[2],
+            0.0,
+            cube.domain_max[0],
+            cube.domain_max[1],
+            cube.domain_max[2],
             0.0,
         ];
         let out = self.new_img("lut")?;
@@ -1373,7 +1381,7 @@ impl GpuGraphCompiler<'_, '_> {
             merged
         };
         let u_comb: [[f32; 4]; 2] =
-            [[0.0, 0.0, 0.0, mode_id], [amount[0], mist_mix, coring, level]];
+            [[amount[0], amount[1], amount[2], mode_id], [amount[0], mist_mix, coring, level]];
         let out = self.new_img("blur_out")?;
         let on = self.next_name("blur_out_p");
         self.graph.add_compute_pass(ComputePassDesc {
@@ -2265,6 +2273,92 @@ mod tests {
                 .unwrap_or(0);
             assert!(max_diff <= 1, "VG-CLR-006 {name}: GPU vs CPU max diff {max_diff} > 1");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn node_graph_sharpen_unganged_rgb_matches_cpu() -> Result<(), Box<dyn std::error::Error>> {
+        let mut c = Corrector::default();
+        c.blur.mode = umbra_core::color_graph::BlurMode::Sharpen;
+        c.blur.radius = [0.20, 0.35, 0.42];
+        c.blur.scaling = [0.40, 0.10, 0.25];
+        c.blur.hv_ratio = [0.35, 0.65, 0.50];
+        let rgb0 = Port::Rgb(0);
+        let project = base_project(
+            NodeGraph {
+                nodes: vec![
+                    node(1, 0, ColorNodeKind::Source),
+                    node(2, 1, ColorNodeKind::Corrector(Box::new(c))),
+                    node(99, 0, ColorNodeKind::Output),
+                ],
+                edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+            },
+            vec![],
+        );
+        let shaders_root =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+        let mut gpu = crate::render_gpu::GpuRenderer::new(&GpuConfig::from_env()?, shaders_root)?;
+        let cpu = crate::render_ref::render_frame(&project, 0, None)?;
+        let gpu_img = gpu.render_frame(&project, 0, None)?;
+        let max_diff = cpu
+            .pixels()
+            .zip(gpu_img.pixels())
+            .flat_map(|(a, b)| a.0.iter().zip(b.0.iter()).map(|(x, y)| x.abs_diff(*y)))
+            .max()
+            .unwrap_or(0);
+        assert!(max_diff <= 1, "unganged sharpen GPU vs CPU max diff {max_diff} > 1");
+        Ok(())
+    }
+
+    #[test]
+    fn node_graph_lut_non_uniform_domain_matches_cpu() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = std::env::temp_dir().join("umbra_node_lut_domain_test.cube");
+        let mut text = String::from(
+            "TITLE \"NonUniformDomain\"\nLUT_3D_SIZE 5\nDOMAIN_MIN 0.0 0.25 -0.10\nDOMAIN_MAX 1.0 0.85 1.15\n",
+        );
+        for b in 0..5 {
+            for g in 0..5 {
+                for r in 0..5 {
+                    let _ = std::fmt::Write::write_fmt(
+                        &mut text,
+                        format_args!(
+                            "{:.5} {:.5} {:.5}\n",
+                            r as f32 / 4.0,
+                            g as f32 / 4.0,
+                            b as f32 / 4.0
+                        ),
+                    );
+                }
+            }
+        }
+        std::fs::write(&tmp, text)?;
+        let lut_corr =
+            Corrector { lut: Some(tmp.to_string_lossy().into_owned()), ..Corrector::default() };
+        let rgb0 = Port::Rgb(0);
+        let project = base_project(
+            NodeGraph {
+                nodes: vec![
+                    node(1, 0, ColorNodeKind::Source),
+                    node(2, 1, ColorNodeKind::Corrector(Box::new(lut_corr))),
+                    node(99, 0, ColorNodeKind::Output),
+                ],
+                edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+            },
+            vec![],
+        );
+        let shaders_root =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+        let mut gpu = crate::render_gpu::GpuRenderer::new(&GpuConfig::from_env()?, shaders_root)?;
+        let cpu = crate::render_ref::render_frame(&project, 0, None)?;
+        let gpu_img = gpu.render_frame(&project, 0, None)?;
+        let _ = std::fs::remove_file(&tmp);
+        let max_diff = cpu
+            .pixels()
+            .zip(gpu_img.pixels())
+            .flat_map(|(a, b)| a.0.iter().zip(b.0.iter()).map(|(x, y)| x.abs_diff(*y)))
+            .max()
+            .unwrap_or(0);
+        assert!(max_diff <= 1, "non-uniform LUT domain GPU vs CPU max diff {max_diff} > 1");
         Ok(())
     }
 }

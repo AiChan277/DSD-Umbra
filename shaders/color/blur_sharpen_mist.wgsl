@@ -3,6 +3,7 @@
 // < 0.50 sharpens, > 0.50 blurs; H/V ratio 0.50 = equal; scaling 0.25.
 // Separable Gaussian; run twice (dir = (1,0) then (0,1)). The final pass mixes
 // with the original according to mode.
+//!include "common/color.wgsl"
 //!include "common/bindings.wgsl"
 
 struct BlurParams {
@@ -24,7 +25,7 @@ fn cs_blur(@builtin(global_invocation_id) id: vec3u) {
     var acc = vec4f(0.0);
     var wsum = 0.0;
     for (var i = -r; i <= r; i = i + 1) {
-        let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
+        let w = exp_exact(-f32(i * i) / (2.0 * sigma * sigma));
         acc = acc + w * load_src(vec2i(id.xy) + dir * i);
         wsum = wsum + w;
     }
@@ -43,7 +44,7 @@ fn cs_combine(@builtin(global_invocation_id) id: vec3u) {
         var detail = orig.rgb - blurred.rgb;
         let coring = B.b.z;
         detail = sign(detail) * max(abs(detail) - vec3f(coring), vec3f(0.0));
-        o = orig.rgb + B.b.x * detail;
+        o = orig.rgb + B.a.xyz * detail;
     } else if (mode == 2) {
         // Mist: screen-like lift of highlights from the blurred image above `level`.
         let hi = max(blurred.rgb - vec3f(B.b.w), vec3f(0.0));

@@ -51,10 +51,10 @@ fn umbra_tone_map(rgb: vec3f, lmax_in: f32, lmax_out: f32) -> vec3f {
     let inv_l2 = 1.0 / (lmax_in * lmax_in);
     let f_max = lmax_in * (1.0 + lmax_in * inv_l2) / (1.0 + lmax_in);
     let f_grey = 0.18 * (1.0 + 0.18 * inv_l2) / 1.18;
-    let p = log(0.18 / lmax_out) / log(f_grey / f_max);
+    let p = ln_exact(0.18 / lmax_out) / ln_exact(f_grey / f_max);
     let f_m = m * (1.0 + m * inv_l2) / (1.0 + m);
     let u = max(f_m / f_max, 0.0);
-    let m_out = lmax_out * pow(u, p);
+    let m_out = lmax_out * pow_exact(u, p);
     return rgb * (m_out / m);
 }
 
@@ -62,9 +62,9 @@ fn gc_channel(c: f32, ach: f32, t: f32, lim: f32) -> f32 {
     let d = (ach - c) / ach;
     if (d <= t) { return c; }
     let p = 1.2;
-    let s = (lim - t) / pow(pow((1.0 - t) / (lim - t), -p) - 1.0, 1.0 / p);
+    let s = (lim - t) / pow_exact(pow_exact((1.0 - t) / (lim - t), -p) - 1.0, 1.0 / p);
     let nd = (d - t) / s;
-    let cd = t + s * nd / pow(1.0 + pow(nd, p), 1.0 / p);
+    let cd = t + s * nd / pow_exact(1.0 + pow_exact(nd, p), 1.0 / p);
     return ach - cd * ach;
 }
 
@@ -84,7 +84,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let px = load_src(vec2i(id.xy));
     let ti = i32(X.tf.x);
     let to = i32(X.tf.y);
-    var l = vec3f(decode(px.r, ti), decode(px.g, ti), decode(px.b, ti)) * exp2(X.tf.z);
+    var l = vec3f(decode(px.r, ti), decode(px.g, ti), decode(px.b, ti)) * exp2_exact(X.tf.z);
     l = vec3f(dot(X.m0.xyz, l), dot(X.m1.xyz, l), dot(X.m2.xyz, l));
     if (X.mode.x > 0.5) {
         l = umbra_tone_map(l, X.mode.z, X.mode.w);

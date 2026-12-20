@@ -40,7 +40,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let k = H.luma_k.xyz;
     var c = px.rgb + vec3f(H.pivot.y);
     let y = max(luma(c, k), 1e-6);
-    let s = log2(y / 0.18);
+    let s = log2_exact(y / 0.18);
     var gain_stops = 0.0;
     var chroma = vec2f(0.0);
     var sat = 1.0;
@@ -51,7 +51,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
         chroma = chroma + w * z.b.xy;
         sat = sat * mix(1.0, z.b.z, w);
     }
-    c = c * exp2(gain_stops);
+    c = c * exp2_exact(gain_stops);
     var ycc = to_ycbcr(c, k);
     ycc = vec3f(ycc.x, ycc.y * sat + chroma.x * ycc.x, ycc.z * sat + chroma.y * ycc.x);
     textureStore(dst_img, vec2i(id.xy), vec4f(from_ycbcr(ycc, k), px.a));

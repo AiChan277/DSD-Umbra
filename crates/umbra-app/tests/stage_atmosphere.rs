@@ -67,7 +67,7 @@ fn stage_atmosphere_fog_godrays_bloom_gpu_parity_and_presets() {
         cpu_t.iter().zip(gpu_t.iter()).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0_f32, f32::max);
     assert!(max_t <= 1e-5, "atmosphere fog transmittance GPU vs CPU max err {max_t} > 1e-5");
 
-    // 1b. Full HDR dusk fog parity (relative <= 1.5e-5).
+    // 1b. Full HDR dusk fog parity (absolute <= 1e-5, M6-06).
     let mut gf = RenderGraph::new();
     let of = emit_atmosphere_fog(
         &mut gf,
@@ -82,12 +82,12 @@ fn stage_atmosphere_fog_godrays_bloom_gpu_parity_and_presets() {
     let gpu_fog =
         gf.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, of).expect("run fog");
     let cpu_fog = apply_atmosphere_fog_cpu(&src, w, h, &dusk.fog, 400.0, 0.35);
-    let max_rel = cpu_fog
+    let max_abs = cpu_fog
         .iter()
         .zip(gpu_fog.iter())
-        .flat_map(|(a, b)| (0..4).map(move |c| (a[c] - b[c]).abs() / a[c].abs().max(1.0)))
+        .flat_map(|(a, b)| (0..4).map(move |c| (a[c] - b[c]).abs()))
         .fold(0.0_f32, f32::max);
-    assert!(max_rel <= 1.5e-5, "atmosphere fog HDR relative err {max_rel} > 1.5e-5");
+    assert!(max_abs <= 1e-5, "atmosphere fog HDR max abs err {max_abs} > 1e-5");
 
     // 2. God rays parity.
     let mut gr = RenderGraph::new();

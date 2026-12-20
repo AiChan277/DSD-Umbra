@@ -45,6 +45,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let f = field_at(h, s);
     let nh = (h + f.x) * 6.28318530718;
     let nc = chroma * f.y;
-    let o = from_ycbcr(vec3f(ycc.x + f.z, nc * cos(nh), nc * sin(nh)), k);
+    let sc = sin_cos_exact(nh);
+    let o = from_ycbcr(vec3f(ycc.x + f.z, nc * sc.y, nc * sc.x), k);
     textureStore(dst_img, vec2i(id.xy), vec4f(o, px.a));
 }

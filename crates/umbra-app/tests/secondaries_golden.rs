@@ -177,13 +177,7 @@ fn secondaries_golden_qualifier_hsl_matches_cpu() {
         use_sat: true,
         use_lum: true,
     };
-    let fin = MatteFinesse {
-        clean_black: 5.0,
-        clean_white: 5.0,
-        black_clip: 2.0,
-        white_clip: 95.0,
-        ..Default::default()
-    };
+    let fin = MatteFinesse { black_clip: 7.0, white_clip: 90.0, ..Default::default() };
     let (hue, sat, lum) = match &q {
         Qualifier::Hsl { hue, sat, lum, .. } => (*hue, *sat, *lum),
         _ => unreachable!(),
@@ -529,7 +523,8 @@ fn secondaries_golden_blur_sharpen_mist_and_local_tone() {
         let out = graph.create_image(ImageDesc::rgba32f(W, H, "out")).expect("out");
         let uh: [[f32; 4]; 2] = [[sx[0], 1.0, 0.0, mode_id], [0.0; 4]];
         let uv: [[f32; 4]; 2] = [[sy[0], 0.0, 1.0, mode_id], [0.0; 4]];
-        let uc: [[f32; 4]; 2] = [[0.0, 0.0, 0.0, mode_id], [amount[0], mist_mix, coring, level]];
+        let uc: [[f32; 4]; 2] =
+            [[amount[0], amount[1], amount[2], mode_id], [amount[0], mist_mix, coring, level]];
         graph
             .add_compute_pass(ComputePassDesc {
                 name: format!("{tag}_h"),
@@ -1088,7 +1083,8 @@ fn secondaries_golden_node_cube_lut_matches_cpu() {
         wgpu::Extent3d { width: 2, height: 1, depth_or_array_layers: 1 },
     );
     let v1 = Arc::new(tex1.create_view(&wgpu::TextureViewDescriptor::default()));
-    let uni: [f32; 8] = [n3 as f32, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0];
+    let uni: [f32; 16] =
+        [n3 as f32, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0];
     let mut graph = RenderGraph::new();
     let dst = graph.create_image(ImageDesc::rgba32f(W, H, "nlut_dst")).expect("dst");
     graph

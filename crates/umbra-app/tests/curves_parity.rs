@@ -36,8 +36,17 @@ fn m4_09_curves_gpu_matches_cpu_parity() {
         seed ^= seed << 5;
         (seed >> 8) as f32 / ((1u32 << 24) as f32)
     };
-    let src_rgba: Vec<[f32; 4]> =
-        (0..(W * H)).map(|_| [rnd() * 1.1, rnd() * 1.1, rnd() * 1.1, 1.0]).collect();
+    let src_rgba: Vec<[f32; 4]> = (0..(W * H))
+        .map(|i| {
+            if i < 64 {
+                // Out-of-range negatives & HDR > 1.0 to verify SPEC_COLOR 7.4.1 extrapolation.
+                let v = -0.35 + (i as f32 / 63.0) * 2.10;
+                [v, v * 0.9, v * 1.05, 1.0]
+            } else {
+                [rnd() * 1.1, rnd() * 1.1, rnd() * 1.1, 1.0]
+            }
+        })
+        .collect();
 
     let curves = Curves {
         y: vec![[0.0, 0.0], [0.25, 0.18], [0.5, 0.56], [0.8, 0.88], [1.0, 1.0]],

@@ -20,12 +20,26 @@ struct CurveParams {
 @group(1) @binding(1) var curve_lut: texture_2d<f32>;
 
 fn lut_row(row: i32, x: f32) -> vec4f {
-    let w = C.misc.z;
-    let p = clamp(x, 0.0, 1.0) * (w - 1.0);
+    let w = i32(C.misc.z);
+    let wf = C.misc.z;
+    // SPEC_COLOR 7.4.1: Custom YRGB curves (row 0) linearly extrapolate outside [0, 1] without clipping.
+    if (row == 0) {
+        if (x < 0.0) {
+            let a0 = textureLoad(curve_lut, vec2i(0, 0), 0);
+            let a1 = textureLoad(curve_lut, vec2i(min(1, w - 1), 0), 0);
+            return a0 + (a1 - a0) * (x * (wf - 1.0));
+        }
+        if (x > 1.0) {
+            let b0 = textureLoad(curve_lut, vec2i(max(w - 2, 0), 0), 0);
+            let b1 = textureLoad(curve_lut, vec2i(w - 1, 0), 0);
+            return b1 + (b1 - b0) * ((x - 1.0) * (wf - 1.0));
+        }
+    }
+    let p = clamp(x, 0.0, 1.0) * (wf - 1.0);
     let i = i32(floor(p));
     let f = p - floor(p);
     let a = textureLoad(curve_lut, vec2i(i, row), 0);
-    let b = textureLoad(curve_lut, vec2i(min(i + 1, i32(w) - 1), row), 0);
+    let b = textureLoad(curve_lut, vec2i(min(i + 1, w - 1), row), 0);
     return mix(a, b, f);
 }
 
@@ -47,11 +61,11 @@ fn soft_clip(x: f32) -> f32 {
     var v = x;
     if (hi > 0.0 && v > 1.0 - hi) {
         let t = v - (1.0 - hi);
-        v = (1.0 - hi) + hi * (1.0 - exp(-t / hi));
+        v = (1.0 - hi) + hi * (1.0 - exp_exact(-t / hi));
     }
     if (lo > 0.0 && v < lo) {
         let t = lo - v;
-        v = lo - lo * (1.0 - exp(-t / lo));
+        v = lo - lo * (1.0 - exp_exact(-t / lo));
     }
     return v;
 }
@@ -79,8 +93,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
     let hue_shift = lut_row(1, h).r * 6.28318530718;
     let sat_gain = lut_row(2, h).r * lut_row(4, ycc.x).r * lut_row(5, sat_n).r;
     let lum_off = lut_row(3, h).r + lut_row(6, sat_n).r;
-    let s = sin(hue_shift);
-    let co = cos(hue_shift);
+    let sc = sin_cos_exact(hue_shift);
+    let s = sc.x;
+    let co = sc.y;
     let cb = (ycc.y * co - ycc.z * s) * sat_gain;
     let cr = (ycc.y * s + ycc.z * co) * sat_gain;
     ycc = vec3f(ycc.x + lum_off, cb, cr);
