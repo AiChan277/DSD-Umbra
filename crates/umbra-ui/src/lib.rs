@@ -20,6 +20,7 @@ pub mod hardware;
 pub mod i18n;
 pub mod icons;
 pub mod inspector;
+pub mod lua_script;
 pub mod menus;
 pub mod node_editor;
 pub mod pages;

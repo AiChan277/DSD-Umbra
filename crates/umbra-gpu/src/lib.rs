@@ -26,6 +26,8 @@ pub mod device;
 pub mod error;
 #[forbid(unsafe_code)]
 pub mod graph;
+#[forbid(unsafe_code)]
+pub mod hot_reload;
 pub mod interop;
 #[forbid(unsafe_code)]
 pub mod memory;

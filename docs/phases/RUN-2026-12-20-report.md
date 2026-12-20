@@ -162,9 +162,15 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-15 Deliver page - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `assets/render_presets/*.toml` (10 presets: `prores-422-hq`, `prores-4444`, `dnxhr-hqx`, `youtube-1080p`, `youtube-2160p`, `vimeo-1080p`, `h264-review`, `exr-half-seq`, `png-alpha-seq`, `audio-wav`), `crates/umbra-app/src/deliver_queue.rs` (`RenderPreset`, `load_presets_from_dir`, `expand_tokens`, `RenderQueue` snapshots, `pack_rgba8_to_yuv422p10le`, `pack_rgba8_to_yuv420p`, `write_wav_pcm24_atomic`), `crates/umbra-app/src/lib.rs`, `crates/umbra-app/src/main.rs` (`--render` / `--timeline` / `--preset`), `crates/umbra-app/tests/deliver_presets.rs`.
   - What I thought: Reused existing `MediaWriter` (atomic `.part` rename) and `image_seq::write_exr_rgba` rather than duplicating muxing or image encoding logic; added 10 built-in TOML presets per `EMAD 6.4`.
-- [ ] M7-16 Hot-reload WGSL user FX - NOT STARTED
-- [ ] M7-17 Lua and Rhai scripting - NOT STARTED
-- [ ] M7-18 Windows packaging - NOT STARTED
+- [~] M7-16 Hot-reload WGSL user FX - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `Cargo.toml` (enabled pinned `notify = "9.0.0"` and `mlua = "0.12.3"`), `docs/dependencies_allowlist.toml`, `crates/umbra-gpu/Cargo.toml`, `crates/umbra-gpu/src/hot_reload.rs` (`HotReloadFxManager`, `LoadedUserFx`, `FxReloadError`, `load_and_validate_fx`), `crates/umbra-gpu/src/lib.rs`.
+  - What I thought: Reused `umbra_gpu::user_fx` and `shader_lib::validate` directly so syntax errors report line/column while keeping the previous valid shader revision and preserving parameter values by name across reloads.
+- [~] M7-17 Lua and Rhai scripting - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-ui/Cargo.toml` (`mlua`), `crates/umbra-ui/src/lua_script.rs` (`MacroRecorder`, `ScriptConsoleOutput`, `run_sandboxed_lua` excluding `io`/`os`/`require`/`dofile`/`loadfile`/`load`, atomic rollback on script error, sandbox escape + macro replay tests), `crates/umbra-ui/src/lib.rs`.
+  - What I thought: Paired Lua 5.4 (`mlua` vendored) with the existing Rhai host using strict `StdLib::MATH | STRING | TABLE | UTF8`, 16 MB memory cap, and clone-before-exec rollback semantics so failed scripts never leave partial mutations.
+- [~] M7-18 Windows packaging - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `docs/adr/ADR-0011-windows-packaging.md` (WiX v4/v5 MSI + portable zip decision), `packaging/windows/dsd-umbra.wxs` (`.umbra` ProgId, preserves user AppData on uninstall), `tools/package_windows.ps1`, `THIRD_PARTY_NOTICES.md` (FFmpeg LGPL source offer + dynamic libraries + OFL fonts + no bundled weights).
+  - What I thought: Chose WiX MSI + portable zip over unsigned MSIX so local Windows installs work cleanly without sideloading certs; MSI generation invokes `wix` if installed on the host and notes cleanly if absent without installing system tools unprompted.
 - [ ] M8-01 Video clean feed - NOT STARTED
 - [ ] M8-02 HDR output and light level reports - NOT STARTED
 - [ ] M8-03 External scripting API and workflow integrations - NOT STARTED

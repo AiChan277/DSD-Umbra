@@ -1,0 +1,31 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="DSD Umbra"
+      Manufacturer="Rachel (AiChan277)"
+      Version="0.0.1"
+      UpgradeCode="D5D0A1B2-7E4F-4C9A-8B3D-1F2E3D4C5B6A"
+      Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of DSD Umbra is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="DSD Umbra" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="MainApp" Directory="INSTALLFOLDER">
+      <Component Id="UmbraExe" Guid="A1B2C3D4-E5F6-4789-9ABC-DEF012345678">
+        <File Id="umbra_app.exe" Source="$(var.StageDir)\umbra-app.exe" KeyPath="yes" />
+        <ProgId Id="DSDUmbra.Project" Description="DSD Umbra Project">
+          <Extension Id="umbra" ContentType="application/x-dsd-umbra">
+            <Verb Id="open" Command="Open" TargetFile="umbra_app.exe" Argument='"%1"' />
+          </Extension>
+        </ProgId>
+      </Component>
+      <Files Include="$(var.StageDir)\**" Exclude="$(var.StageDir)\umbra-app.exe" />
+    </ComponentGroup>
+
+    <Feature Id="ProductFeature" Title="DSD Umbra" Level="1">
+      <ComponentGroupRef Id="MainApp" />
+    </Feature>
+  </Package>
+</Wix>

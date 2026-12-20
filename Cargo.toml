@@ -122,9 +122,9 @@ biquad = "0.6.0"
 rubato = "5.1.0"
 
 # Scripting / hot reload (M7)
-# mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
+mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
 rhai = "1.27.0"
-# notify = "9.0.0"
+notify = "9.0.0"
 
 # Test tooling
 insta = "1.49.0"
