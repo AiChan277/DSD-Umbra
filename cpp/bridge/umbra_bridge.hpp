@@ -31,6 +31,9 @@ struct FfiEncodeStatus;
 struct FfiEncodeSummary;
 struct FfiJoinSegmentsSummary;
 struct ColorBackendInfo;
+struct OcioConfigInfo;
+struct OcioBakedLutData;
+struct OcioEvalResult;
 struct Model3dBackendInfo;
 struct Rgb;
 struct DxgiMemorySegment;
@@ -229,6 +232,16 @@ FfiJoinSegmentsSummary remux_segments_idr_join(rust::Slice<const rust::String> s
                                                std::uint8_t container,
                                                rust::Str start_timecode);
 ColorBackendInfo color_backend_info();
+OcioConfigInfo ocio_load_config(rust::Str config);
+OcioBakedLutData ocio_bake_transform(rust::Str config,
+                                     rust::Str src,
+                                     rust::Str dst,
+                                     std::uint32_t cube_size,
+                                     bool input_is_linear);
+OcioEvalResult ocio_eval_cpu(rust::Str config,
+                             rust::Str src,
+                             rust::Str dst,
+                             rust::Slice<const float> rgb_in);
 Model3dBackendInfo model3d_backend_info();
 // Throws (-> Rust Err) on malformed LUT text.
 std::unique_ptr<CubeLutHandle> parse_cube_lut(rust::Str text);

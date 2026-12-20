@@ -369,6 +369,41 @@ mod bridge {
         message: String,
     }
 
+    #[derive(Debug, Clone)]
+    struct OcioConfigInfo {
+        status: i32,
+        message: String,
+        enabled: bool,
+        version: String,
+        config_name: String,
+        config_path: String,
+        color_spaces: Vec<String>,
+        displays: Vec<String>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct OcioBakedLutData {
+        status: i32,
+        message: String,
+        cache_id: String,
+        size_1d: u32,
+        size_3d: u32,
+        shaper_min: f32,
+        shaper_max: f32,
+        shaper_mode: u32,
+        domain_min: f32,
+        domain_max: f32,
+        table_1d: Vec<f32>,
+        table_3d: Vec<f32>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct OcioEvalResult {
+        status: i32,
+        message: String,
+        rgb_out: Vec<f32>,
+    }
+
     #[derive(Debug, Clone, Copy)]
     struct Model3dBackendInfo {
         assimp_enabled: bool,
@@ -581,6 +616,15 @@ mod bridge {
             start_timecode: &str,
         ) -> FfiJoinSegmentsSummary;
         fn color_backend_info() -> ColorBackendInfo;
+        fn ocio_load_config(config: &str) -> OcioConfigInfo;
+        fn ocio_bake_transform(
+            config: &str,
+            src: &str,
+            dst: &str,
+            cube_size: u32,
+            input_is_linear: bool,
+        ) -> OcioBakedLutData;
+        fn ocio_eval_cpu(config: &str, src: &str, dst: &str, rgb_in: &[f32]) -> OcioEvalResult;
         fn model3d_backend_info() -> Model3dBackendInfo;
         fn parse_cube_lut(text: &str) -> Result<UniquePtr<CubeLutHandle>>;
 
@@ -1983,6 +2027,88 @@ pub struct AdapterCodecReport {
     pub driver: String,
     pub is_warp: bool,
     pub entries: Vec<HardwareCodecEntry>,
+}
+
+/// Loaded OpenColorIO configuration metadata (`M4-01`).
+#[derive(Debug, Clone)]
+pub struct OcioInfo {
+    pub enabled: bool,
+    pub version: String,
+    pub config_name: String,
+    pub config_path: String,
+    pub color_spaces: Vec<String>,
+    pub displays: Vec<String>,
+}
+
+/// Baked 1D shaper + 3D LUT produced by OpenColorIO (`M4-01`).
+#[derive(Debug, Clone)]
+pub struct OcioBakedLut {
+    pub cache_id: String,
+    pub size_1d: u32,
+    pub size_3d: u32,
+    pub shaper_min: f32,
+    pub shaper_max: f32,
+    pub shaper_mode: u32,
+    pub domain_min: f32,
+    pub domain_max: f32,
+    pub table_1d: Vec<f32>,
+    pub table_3d: Vec<f32>,
+}
+
+/// Load an OpenColorIO config (`"builtin://umbra-studio-v1"` or a path to `config.ocio`).
+pub fn ocio_load_config(config: &str) -> Result<OcioInfo, FfiError> {
+    let r = bridge::ocio_load_config(config);
+    match Status::from_i32(r.status) {
+        Status::Ok => Ok(OcioInfo {
+            enabled: r.enabled,
+            version: r.version,
+            config_name: r.config_name,
+            config_path: r.config_path,
+            color_spaces: r.color_spaces,
+            displays: r.displays,
+        }),
+        status => Err(FfiError::Native { status, message: r.message }),
+    }
+}
+
+/// Bake an OpenColorIO color transform into a 1D shaper + `cube_size`^3 LUT for GPU execution.
+pub fn ocio_bake_transform(
+    config: &str,
+    src: &str,
+    dst: &str,
+    cube_size: u32,
+    input_is_linear: bool,
+) -> Result<OcioBakedLut, FfiError> {
+    let r = bridge::ocio_bake_transform(config, src, dst, cube_size, input_is_linear);
+    match Status::from_i32(r.status) {
+        Status::Ok => Ok(OcioBakedLut {
+            cache_id: r.cache_id,
+            size_1d: r.size_1d,
+            size_3d: r.size_3d,
+            shaper_min: r.shaper_min,
+            shaper_max: r.shaper_max,
+            shaper_mode: r.shaper_mode,
+            domain_min: r.domain_min,
+            domain_max: r.domain_max,
+            table_1d: r.table_1d,
+            table_3d: r.table_3d,
+        }),
+        status => Err(FfiError::Native { status, message: r.message }),
+    }
+}
+
+/// Evaluate an OpenColorIO transform on the CPU processor (reference / parity tests).
+pub fn ocio_eval_cpu(
+    config: &str,
+    src: &str,
+    dst: &str,
+    rgb_in: &[f32],
+) -> Result<Vec<f32>, FfiError> {
+    let r = bridge::ocio_eval_cpu(config, src, dst, rgb_in);
+    match Status::from_i32(r.status) {
+        Status::Ok => Ok(r.rgb_out),
+        status => Err(FfiError::Native { status, message: r.message }),
+    }
 }
 
 /// Probe hardware video codecs, max sizes, session limits, and zero-copy surfaces for an adapter.

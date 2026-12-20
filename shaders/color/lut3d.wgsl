@@ -2,11 +2,12 @@
 // Spec: docs/SPEC_COLOR_PAGE.md §9.4. Bit-for-bit algorithm match with
 // cpp/color_ocio/src/cube_lut.cpp (tetrahedral, Resolve .cube semantics).
 //!include "common/bindings.wgsl"
+//!include "common/color.wgsl"
 
 struct LutParams {
     // size_3d, size_1d (0 = none), domain_min (scalar), domain_max (scalar)
     a: vec4f,
-    // shaper domain min, max, mix (0..1 node key output gain), unused
+    // shaper domain min, max, mix (0..1 node key output gain), shaper_mode (0=table, 1=UI log)
     b: vec4f,
 };
 
@@ -15,6 +16,13 @@ struct LutParams {
 @group(1) @binding(2) var lut1: texture_2d<f32>; // size_1d x 1, rgb
 
 fn shaper(c: vec3f) -> vec3f {
+    if (U.b.w > 0.5) {
+        return vec3f(
+            umbra_intermediate_encode(max(c.r, 0.0)),
+            umbra_intermediate_encode(max(c.g, 0.0)),
+            umbra_intermediate_encode(max(c.b, 0.0)),
+        );
+    }
     let n = U.a.y;
     if (n < 2.0) { return c; }
     let t = clamp((c - vec3f(U.b.x)) / (U.b.y - U.b.x), vec3f(0.0), vec3f(1.0)) * (n - 1.0);

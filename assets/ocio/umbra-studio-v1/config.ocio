@@ -1,0 +1,492 @@
+ocio_profile_version: 2.3
+
+environment: {}
+search_path: luts
+strictparsing: true
+luma: [0.2126, 0.7152, 0.0722]
+name: umbra-studio-v1
+description: DSD Umbra built-in studio color management config (ADR-0004, SPEC_COLOR 3-4).
+
+roles:
+  color_picking: sRGB
+  color_timing: Umbra Wide Gamut Intermediate
+  compositing_log: Umbra Wide Gamut Intermediate
+  data: Raw
+  default: Rec.709 Gamma 2.4
+  default_byte: sRGB
+  default_float: Umbra Wide Gamut Linear
+  default_sequencer: Rec.709 Gamma 2.4
+  matte_paint: sRGB
+  reference: ACES2065-1
+  scene_linear: Umbra Wide Gamut Linear
+  texture_paint: sRGB
+
+displays:
+  Rec.709:
+    - !<View> {name: Raw, colorspace: Raw}
+    - !<View> {name: Rec.709 Gamma 2.4, colorspace: Rec.709 Gamma 2.4}
+  sRGB:
+    - !<View> {name: Raw, colorspace: Raw}
+    - !<View> {name: sRGB, colorspace: sRGB}
+  P3-D65:
+    - !<View> {name: Raw, colorspace: Raw}
+    - !<View> {name: P3-D65 Gamma 2.4, colorspace: P3-D65 Gamma 2.4}
+  Rec.2100 PQ:
+    - !<View> {name: Raw, colorspace: Raw}
+    - !<View> {name: Rec.2100 PQ, colorspace: Rec.2100 PQ}
+  Rec.2100 HLG:
+    - !<View> {name: Raw, colorspace: Raw}
+    - !<View> {name: Rec.2100 HLG, colorspace: Rec.2100 HLG}
+
+active_displays: [Rec.709, sRGB, P3-D65, Rec.2100 PQ, Rec.2100 HLG]
+active_views: [Rec.709 Gamma 2.4, sRGB, P3-D65 Gamma 2.4, Rec.2100 PQ, Rec.2100 HLG, Raw]
+
+colorspaces:
+  - !<ColorSpace>
+    name: ACES2065-1
+    aliases: [ap0, aces2065-1]
+    family: ACES
+    bitdepth: 32f
+    isdata: false
+    encoding: scene-linear
+    allocation: lg2
+    allocationvars: [-8, 5, 0.00390625]
+
+  - !<ColorSpace>
+    name: ACEScg
+    aliases: [ap1, acescg]
+    family: ACES
+    bitdepth: 32f
+    isdata: false
+    encoding: scene-linear
+    allocation: lg2
+    allocationvars: [-8, 5, 0.00390625]
+    to_scene_reference: !<MatrixTransform>
+      matrix: [0.695452241357, 0.14067869647, 0.163869062172, 0, 0.044794563372, 0.859671118456, 0.0955343181715, 0, -0.00552588255811, 0.00402521030598, 1.00150067225, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: ACEScct
+    aliases: [acescct]
+    family: ACES
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    allocation: uniform
+    allocationvars: [0, 1]
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 2
+          log_side_slope: 0.057077625570776255
+          log_side_offset: 0.5547945205479452
+          lin_side_slope: 1.0
+          lin_side_offset: 0.0
+          lin_side_break: 0.0078125
+          linear_slope: 10.5402377416545
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.695452241357, 0.14067869647, 0.163869062172, 0, 0.044794563372, 0.859671118456, 0.0955343181715, 0, -0.00552588255811, 0.00402521030598, 1.00150067225, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Umbra Wide Gamut Linear
+    aliases: [UWG Linear, DaVinci Wide Gamut Linear, uwg_lin]
+    family: Umbra
+    bitdepth: 32f
+    isdata: false
+    encoding: scene-linear
+    allocation: lg2
+    allocationvars: [-10, 6, 0.00390625]
+    to_scene_reference: !<MatrixTransform>
+      matrix: [0.748429841798, 0.166000055477, 0.0855701027249, 0, 0.0212582261369, 1.10952041465, -0.130778640785, 0, -0.0913916743985, -0.122731559843, 1.21412323424, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Umbra Wide Gamut Intermediate
+    aliases: [UWG/UI, DaVinci Wide Gamut / Intermediate, DaVinci Intermediate, uwg_ui]
+    family: Umbra
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    allocation: uniform
+    allocationvars: [0, 1]
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 2
+          log_side_slope: 0.07329248
+          log_side_offset: 0.51304736
+          lin_side_slope: 1.0
+          lin_side_offset: 0.0075
+          lin_side_break: 0.00262409
+          linear_slope: 10.44426855
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.748429841798, 0.166000055477, 0.0855701027249, 0, 0.0212582261369, 1.10952041465, -0.130778640785, 0, -0.0913916743985, -0.122731559843, 1.21412323424, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Rec.709 Linear
+    aliases: [sRGB Linear, rec709_lin]
+    family: Display
+    bitdepth: 32f
+    isdata: false
+    encoding: scene-linear
+    to_scene_reference: !<MatrixTransform>
+      matrix: [0.439632981919, 0.382988698152, 0.177378319929, 0, 0.0897764429588, 0.813439428749, 0.0967841282922, 0, 0.0175411703832, 0.111546553302, 0.870912276314, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Rec.709 Gamma 2.4
+    aliases: [Rec.709, BT.1886, rec709]
+    family: Display
+    bitdepth: 32f
+    isdata: false
+    encoding: sdr-video
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<ExponentTransform>
+          value: [2.4, 2.4, 2.4, 1.0]
+          negative_style: pass_thru
+        - !<MatrixTransform>
+          matrix: [0.439632981919, 0.382988698152, 0.177378319929, 0, 0.0897764429588, 0.813439428749, 0.0967841282922, 0, 0.0175411703832, 0.111546553302, 0.870912276314, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: sRGB
+    aliases: [srgb]
+    family: Display
+    bitdepth: 32f
+    isdata: false
+    encoding: sdr-video
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<ExponentWithLinearTransform>
+          gamma: 2.4
+          offset: 0.055
+          negative_style: linear
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.439632981919, 0.382988698152, 0.177378319929, 0, 0.0897764429588, 0.813439428749, 0.0967841282922, 0, 0.0175411703832, 0.111546553302, 0.870912276314, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: P3-D65 Gamma 2.4
+    aliases: [Display P3, p3_d65]
+    family: Display
+    bitdepth: 32f
+    isdata: false
+    encoding: sdr-video
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<ExponentTransform>
+          value: [2.4, 2.4, 2.4, 1.0]
+          negative_style: pass_thru
+        - !<MatrixTransform>
+          matrix: [0.518933487598, 0.286256586387, 0.194809926015, 0, 0.0738593830471, 0.819845163937, 0.106295453016, 0, -0.000307011368447, 0.0438070502536, 0.956499961115, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Rec.2020 Linear
+    aliases: [rec2020_lin]
+    family: Display
+    bitdepth: 32f
+    isdata: false
+    encoding: scene-linear
+    to_scene_reference: !<MatrixTransform>
+      matrix: [0.679085634707, 0.157700914643, 0.16321345065, 0, 0.0460020030801, 0.859054673003, 0.094943323917, 0, -0.000573943187616, 0.028467768408, 0.97210617478, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Rec.2100 PQ
+    aliases: [ST2084, rec2100_pq]
+    family: Display
+    bitdepth: 32f
+    isdata: false
+    encoding: hdr-video
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<FileTransform> {src: pq_to_lin.spi1d, interpolation: linear}
+        - !<MatrixTransform>
+          matrix: [0.679085634707, 0.157700914643, 0.16321345065, 0, 0.0460020030801, 0.859054673003, 0.094943323917, 0, -0.000573943187616, 0.028467768408, 0.97210617478, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Rec.2100 HLG
+    aliases: [HLG, rec2100_hlg]
+    family: Display
+    bitdepth: 32f
+    isdata: false
+    encoding: hdr-video
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<FileTransform> {src: hlg_to_lin.spi1d, interpolation: linear}
+        - !<MatrixTransform>
+          matrix: [0.679085634707, 0.157700914643, 0.16321345065, 0, 0.0460020030801, 0.859054673003, 0.094943323917, 0, -0.000573943187616, 0.028467768408, 0.97210617478, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: ARRI LogC3
+    aliases: [arri_logc3, LogC3]
+    family: Camera/ARRI
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 10
+          log_side_slope: 0.247190
+          log_side_offset: 0.385537
+          lin_side_slope: 5.555556
+          lin_side_offset: 0.052272
+          lin_side_break: 0.010591
+          linear_slope: 5.367655
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.680345100399, 0.234676102332, 0.0849787972688, 0, 0.0857665381189, 1.01542567226, -0.101192210377, 0, 0.00212335418686, -0.0582100651738, 1.05608671099, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: ARRI LogC4
+    aliases: [arri_logc4, LogC4]
+    family: Camera/ARRI
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 2
+          log_side_slope: 0.0647954196341
+          log_side_offset: -0.295908392683
+          lin_side_slope: 2231.82630907
+          lin_side_offset: 64.0
+          lin_side_break: -0.0180569961199
+          linear_slope: 8.80303321033
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.751244868485, 0.143007909499, 0.105747222016, 0, 0.00140339259957, 1.00538444223, -0.00678783483017, 0, -0.000803152607224, 0.00326385137415, 0.997539301233, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Sony S-Log3 S-Gamut3.Cine
+    aliases: [sony_slog3_sgamut3cine, S-Log3]
+    family: Camera/Sony
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 10
+          log_side_slope: 0.255620723363
+          log_side_offset: 0.410557184751
+          lin_side_slope: 5.26315789474
+          lin_side_offset: 0.0526315789474
+          lin_side_break: 0.01125
+          linear_slope: 6.62194371178
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.639008308411, 0.270840678932, 0.0901510126564, 0, -0.00345072772844, 1.08595539817, -0.0825046704421, 0, -0.0300741881154, -0.0219373426101, 1.05201153073, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Sony S-Log3 S-Gamut3
+    aliases: [sony_slog3_sgamut3]
+    family: Camera/Sony
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 10
+          log_side_slope: 0.255620723363
+          log_side_offset: 0.410557184751
+          lin_side_slope: 5.26315789474
+          lin_side_offset: 0.0526315789474
+          lin_side_break: 0.01125
+          linear_slope: 6.62194371178
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.753230840311, 0.141947913791, 0.104821245898, 0, 0.0222349173503, 1.01329379408, -0.0355287114307, 0, -0.00960026279028, 0.00750593131423, 1.00209433148, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Canon Log 2 Cinema Gamut
+    aliases: [canon_log2, CLog2]
+    family: Camera/Canon
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<FileTransform> {src: clog2_to_lin.spi1d, interpolation: linear}
+        - !<MatrixTransform>
+          matrix: [0.763342923317, 0.147229267219, 0.0894278094634, 0, 0.00423059013599, 1.10445131158, -0.108681901718, 0, -0.00967096766199, -0.213042645554, 1.22271361322, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Canon Log 3 Cinema Gamut
+    aliases: [canon_log3, CLog3]
+    family: Camera/Canon
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<FileTransform> {src: clog3_to_lin.spi1d, interpolation: linear}
+        - !<MatrixTransform>
+          matrix: [0.763342923317, 0.147229267219, 0.0894278094634, 0, 0.00423059013599, 1.10445131158, -0.108681901718, 0, -0.00967096766199, -0.213042645554, 1.22271361322, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Panasonic V-Log V-Gamut
+    aliases: [panasonic_vlog, V-Log]
+    family: Camera/Panasonic
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 10
+          log_side_slope: 0.241514
+          log_side_offset: 0.598206
+          lin_side_slope: 1.0
+          lin_side_offset: 0.00873
+          lin_side_break: 0.01
+          linear_slope: 5.6
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.724616704132, 0.166915288194, 0.108468007675, 0, 0.0213902454131, 0.984908155703, -0.0062984011162, 0, -0.00923556287077, -0.00105690563901, 1.01029246851, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: RED Log3G10 REDWideGamutRGB
+    aliases: [red_log3g10, Log3G10]
+    family: Camera/RED
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 10
+          log_side_slope: 0.224282
+          log_side_offset: 0.0
+          lin_side_slope: 155.975327
+          lin_side_offset: 2.55975327
+          lin_side_break: -0.01
+          linear_slope: 15.1927
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.785058804068, 0.0838587565441, 0.131082439388, 0, 0.0231738348455, 1.08789754919, -0.111071384038, 0, -0.0737604353682, -0.31459007229, 1.38835050766, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Blackmagic Film Gen 5
+    aliases: [bmd_film_gen5, BMDFilmGen5]
+    family: Camera/BMD
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 2.71828182845905
+          log_side_slope: 0.08692876065491224
+          log_side_offset: 0.5300133392291939
+          lin_side_slope: 1.0
+          lin_side_offset: 0.005494072432257808
+          lin_side_break: 0.005
+          linear_slope: 8.283605932402494
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.647220233502, 0.241104688392, 0.111675078106, 0, 0.0655214018668, 1.02297249597, -0.0884938978354, 0, -0.0274502801747, -0.0761549070468, 1.10360518722, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Fujifilm F-Log F-Gamut
+    aliases: [fujifilm_flog, F-Log]
+    family: Camera/Fujifilm
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 10
+          log_side_slope: 0.344676
+          log_side_offset: 0.790453
+          lin_side_slope: 0.555556
+          lin_side_offset: 0.009468
+          lin_side_break: 0.00089
+          linear_slope: 8.735631
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.679085634707, 0.157700914643, 0.16321345065, 0, 0.0460020030801, 0.859054673003, 0.094943323917, 0, -0.000573943187616, 0.028467768408, 0.97210617478, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Fujifilm F-Log2 F-Gamut
+    aliases: [fujifilm_flog2, F-Log2]
+    family: Camera/Fujifilm
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 10
+          log_side_slope: 0.245281
+          log_side_offset: 0.384316
+          lin_side_slope: 5.555556
+          lin_side_offset: 0.064829
+          lin_side_break: 0.000889
+          linear_slope: 8.799461
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.679085634707, 0.157700914643, 0.16321345065, 0, 0.0460020030801, 0.859054673003, 0.094943323917, 0, -0.000573943187616, 0.028467768408, 0.97210617478, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Nikon N-Log BT.2020
+    aliases: [nikon_nlog, N-Log]
+    family: Camera/Nikon
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<FileTransform> {src: nlog_to_lin.spi1d, interpolation: linear}
+        - !<MatrixTransform>
+          matrix: [0.679085634707, 0.157700914643, 0.16321345065, 0, 0.0460020030801, 0.859054673003, 0.094943323917, 0, -0.000573943187616, 0.028467768408, 0.97210617478, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: DJI D-Log D-Gamut
+    aliases: [dji_dlog, D-Log]
+    family: Camera/DJI
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogCameraTransform>
+          base: 10
+          log_side_slope: 0.256663
+          log_side_offset: 0.584555
+          lin_side_slope: 0.9892
+          lin_side_offset: 0.0108
+          lin_side_break: 0.0078
+          linear_slope: 6.025
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.691430323906, 0.212906283248, 0.0956633928458, 0, 0.0665972813314, 1.00954658165, -0.0761438629827, 0, -0.0172435345385, -0.0729864327663, 1.0902299673, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Cineon Film Log
+    aliases: [cineon, Cineon]
+    family: Film
+    bitdepth: 32f
+    isdata: false
+    encoding: log
+    to_scene_reference: !<GroupTransform>
+      children:
+        - !<LogAffineTransform>
+          base: 10
+          log_side_slope: 0.293255131965
+          log_side_offset: 0.669599217986
+          lin_side_slope: 1.01091561573
+          lin_side_offset: -0.0109156157308
+          direction: inverse
+        - !<MatrixTransform>
+          matrix: [0.439632981919, 0.382988698152, 0.177378319929, 0, 0.0897764429588, 0.813439428749, 0.0967841282922, 0, 0.0175411703832, 0.111546553302, 0.870912276314, 0, 0, 0, 0, 1]
+
+  - !<ColorSpace>
+    name: Raw
+    aliases: [raw, Non-Color]
+    family: Utility
+    bitdepth: 32f
+    isdata: true
+    encoding: data

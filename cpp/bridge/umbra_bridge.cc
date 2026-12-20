@@ -865,6 +865,81 @@ ColorBackendInfo color_backend_info() {
     return ColorBackendInfo{r.value.enabled, rust::String(r.value.version), rust::String(r.message)};
 }
 
+OcioConfigInfo ocio_load_config(rust::Str config) {
+    const auto r = umbra::color::ocio_load(std::string_view(config.data(), config.size()));
+    rust::Vec<rust::String> spaces;
+    for (const auto& s : r.value.color_spaces) {
+        spaces.emplace_back(s);
+    }
+    rust::Vec<rust::String> displays;
+    for (const auto& d : r.value.displays) {
+        displays.emplace_back(d);
+    }
+    return OcioConfigInfo{static_cast<std::int32_t>(r.status),
+                          rust::String(r.message),
+                          r.value.enabled,
+                          rust::String(r.value.version),
+                          rust::String(r.value.config_name),
+                          rust::String(r.value.config_path),
+                          std::move(spaces),
+                          std::move(displays)};
+}
+
+OcioBakedLutData ocio_bake_transform(rust::Str config,
+                                     rust::Str src,
+                                     rust::Str dst,
+                                     std::uint32_t cube_size,
+                                     bool input_is_linear) {
+    auto r = umbra::color::ocio_bake_transform(
+        std::string_view(config.data(), config.size()),
+        std::string_view(src.data(), src.size()),
+        std::string_view(dst.data(), dst.size()),
+        cube_size,
+        input_is_linear);
+    rust::Vec<float> t1;
+    t1.reserve(r.value.table_1d.size());
+    for (float v : r.value.table_1d) {
+        t1.push_back(v);
+    }
+    rust::Vec<float> t3;
+    t3.reserve(r.value.table_3d.size());
+    for (float v : r.value.table_3d) {
+        t3.push_back(v);
+    }
+    return OcioBakedLutData{static_cast<std::int32_t>(r.status),
+                            rust::String(r.message),
+                            rust::String(r.value.cache_id),
+                            r.value.size_1d,
+                            r.value.size_3d,
+                            r.value.shaper_min,
+                            r.value.shaper_max,
+                            r.value.shaper_mode,
+                            r.value.domain_min,
+                            r.value.domain_max,
+                            std::move(t1),
+                            std::move(t3)};
+}
+
+OcioEvalResult ocio_eval_cpu(rust::Str config,
+                             rust::Str src,
+                             rust::Str dst,
+                             rust::Slice<const float> rgb_in) {
+    auto r = umbra::color::ocio_eval_cpu(
+        std::string_view(config.data(), config.size()),
+        std::string_view(src.data(), src.size()),
+        std::string_view(dst.data(), dst.size()),
+        rgb_in.data(),
+        rgb_in.size() / 3U);
+    rust::Vec<float> out;
+    out.reserve(r.value.size());
+    for (float v : r.value) {
+        out.push_back(v);
+    }
+    return OcioEvalResult{static_cast<std::int32_t>(r.status),
+                          rust::String(r.message),
+                          std::move(out)};
+}
+
 Model3dBackendInfo model3d_backend_info() {
     const auto i = umbra::model3d::backend_info();
     return Model3dBackendInfo{i.assimp_enabled, i.ozz_enabled};
