@@ -1,0 +1,32 @@
+(
+    name: "Night lantern",
+    fog: (
+        rho0: 0.0007,
+        height_falloff: 0.009,
+        base_y_cm: 0.0,
+        cam_y_cm: 95.0,
+        ambient_rgb: (0.06, 0.09, 0.18),
+        anisotropy_g: 0.55,
+        sun_rgb: (0.95, 0.48, 0.16),
+        sun_dir_view: (0.0, 0.12, -0.99),
+    ),
+    god_rays: (
+        enabled: false,
+        light_uv: (0.50, 0.45),
+        samples: 96,
+        density: 0.80,
+        decay: 0.96,
+        weight: 0.04,
+        exposure: 0.22,
+        threshold: 0.70,
+        tint_rgb: (1.0, 0.62, 0.24),
+    ),
+    bloom: (
+        threshold: 0.85,
+        knee: 0.50,
+        intensity: 0.24,
+        halation_tint: (1.0, 0.35, 0.10),
+        halation_amount: 0.30,
+        mips: 6,
+    ),
+)

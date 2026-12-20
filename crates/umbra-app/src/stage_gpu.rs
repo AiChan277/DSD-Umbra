@@ -360,3 +360,256 @@ pub fn emit_blend(
     })?;
     Ok(out)
 }
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct FogUniform {
+    pub a: [f32; 4],
+    pub amb: [f32; 4],
+    pub sun: [f32; 4],
+    pub sun_dir: [f32; 4],
+    pub cam: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct GodRayUniform {
+    pub a: [f32; 4],
+    pub b: [f32; 4],
+    pub tint: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct BloomUniform {
+    pub a: [f32; 4],
+    pub hal: [f32; 4],
+}
+
+/// Emit `stage/atmosphere_fog.wgsl` matching `umbra_stage::fog::apply_atmosphere_fog_cpu`.
+pub fn emit_atmosphere_fog(
+    graph: &mut RenderGraph,
+    name: String,
+    src: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    fog: &umbra_stage::fog::FogSettings,
+    depth_cm: f32,
+    tan_half_fovy: f32,
+) -> Result<VirtualImageId, GpuError> {
+    let aspect = dst_dims[0] as f32 / dst_dims[1].max(1) as f32;
+    let u = FogUniform {
+        a: [fog.rho0, fog.height_falloff, fog.base_y_cm, fog.cam_y_cm],
+        amb: [fog.ambient_rgb[0], fog.ambient_rgb[1], fog.ambient_rgb[2], fog.anisotropy_g],
+        sun: [fog.sun_rgb[0], fog.sun_rgb[1], fog.sun_rgb[2], 0.0],
+        sun_dir: [fog.sun_dir_view[0], fog.sun_dir_view[1], fog.sun_dir_view[2], depth_cm],
+        cam: [tan_half_fovy, aspect, 0.0, 0.0],
+    };
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "stage/atmosphere_fog.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: src },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+        ],
+    })?;
+    Ok(out)
+}
+
+/// Emit `stage/god_rays.wgsl`.
+pub fn emit_god_rays(
+    graph: &mut RenderGraph,
+    name: String,
+    src: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    gr: &umbra_stage::fog::GodRaySettings,
+) -> Result<VirtualImageId, GpuError> {
+    let u = GodRayUniform {
+        a: [gr.light_uv[0], gr.light_uv[1], gr.samples as f32, gr.density],
+        b: [gr.decay, gr.weight, gr.exposure, gr.threshold],
+        tint: [gr.tint_rgb[0], gr.tint_rgb[1], gr.tint_rgb[2], 0.0],
+    };
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "stage/god_rays.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: src },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+        ],
+    })?;
+    Ok(out)
+}
+
+/// Emit dual-filter bloom and halation pyramid using `stage/bloom.wgsl`.
+pub fn emit_bloom_halation(
+    graph: &mut RenderGraph,
+    name: String,
+    src: BindingResourceDesc,
+    dst_dims: [u32; 2],
+    bs: &umbra_stage::fog::BloomSettings,
+) -> Result<VirtualImageId, GpuError> {
+    let pre_u = BloomUniform {
+        a: [bs.threshold, bs.knee, bs.intensity, 1.0],
+        hal: [bs.halation_tint[0], bs.halation_tint[1], bs.halation_tint[2], bs.halation_amount],
+    };
+    let pre =
+        graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], format!("{name}_pre")))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name: format!("{name}_pre"),
+        shader_path: "stage/bloom.wgsl".to_owned(),
+        entry_point: "cs_prefilter".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: src.clone() },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(pre),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&pre_u).to_vec()),
+            },
+        ],
+    })?;
+
+    let mut mips: Vec<(u32, u32, VirtualImageId)> = vec![(dst_dims[0], dst_dims[1], pre)];
+    let levels = bs.mips.clamp(1, 6);
+    for lvl in 0..levels {
+        let Some(&(pw, ph, prev)) = mips.last() else { break };
+        if pw <= 2 || ph <= 2 {
+            break;
+        }
+        let nw = (pw / 2).max(1);
+        let nh = (ph / 2).max(1);
+        let down = graph.create_image(ImageDesc::rgba32f(nw, nh, format!("{name}_d{lvl}")))?;
+        let du = BloomUniform {
+            a: [bs.threshold, bs.knee, bs.intensity, 2.0],
+            hal: [
+                bs.halation_tint[0],
+                bs.halation_tint[1],
+                bs.halation_tint[2],
+                bs.halation_amount,
+            ],
+        };
+        graph.add_compute_pass(ComputePassDesc {
+            name: format!("{name}_d{lvl}"),
+            shader_path: "stage/bloom.wgsl".to_owned(),
+            entry_point: "cs_down".to_owned(),
+            dispatch: [nw.div_ceil(8), nh.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTextureWhole(prev),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(down),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&du).to_vec()),
+                },
+            ],
+        })?;
+        mips.push((nw, nh, down));
+    }
+
+    let mut cur = mips[mips.len() - 1].2;
+    for lvl in (0..(mips.len() - 1)).rev() {
+        let (lw, lh, large) = mips[lvl];
+        let up = graph.create_image(ImageDesc::rgba32f(lw, lh, format!("{name}_u{lvl}")))?;
+        let uu = BloomUniform {
+            a: [bs.threshold, bs.knee, bs.intensity, 0.5],
+            hal: [
+                bs.halation_tint[0],
+                bs.halation_tint[1],
+                bs.halation_tint[2],
+                bs.halation_amount,
+            ],
+        };
+        graph.add_compute_pass(ComputePassDesc {
+            name: format!("{name}_u{lvl}"),
+            shader_path: "stage/bloom.wgsl".to_owned(),
+            entry_point: "cs_up".to_owned(),
+            dispatch: [lw.div_ceil(8), lh.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTextureWhole(cur),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(up),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uu).to_vec()),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 1,
+                    resource: BindingResourceDesc::SampledTextureWhole(large),
+                },
+            ],
+        })?;
+        cur = up;
+    }
+
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "stage/bloom.wgsl".to_owned(),
+        entry_point: "cs_halation".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc { group: 0, binding: 0, resource: src },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&pre_u).to_vec()),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 1,
+                resource: BindingResourceDesc::SampledTextureWhole(cur),
+            },
+        ],
+    })?;
+    Ok(out)
+}

@@ -15,6 +15,7 @@ pub use glam;
 pub mod atmosphere;
 pub mod camera;
 pub mod eval;
+pub mod fog;
 pub mod lens;
 pub mod noise;
 pub mod optics;

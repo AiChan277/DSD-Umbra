@@ -16,6 +16,8 @@ rhai.workspace = true
 lyon.workspace = true
 kurbo.workspace = true
 resvg.workspace = true
+serde.workspace = true
+ron.workspace = true
 
 [lints]
 workspace = true

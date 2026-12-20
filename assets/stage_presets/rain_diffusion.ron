@@ -1,0 +1,32 @@
+(
+    name: "Rain diffusion",
+    fog: (
+        rho0: 0.0014,
+        height_falloff: 0.003,
+        base_y_cm: 0.0,
+        cam_y_cm: 120.0,
+        ambient_rgb: (0.38, 0.46, 0.58),
+        anisotropy_g: 0.45,
+        sun_rgb: (0.72, 0.80, 0.92),
+        sun_dir_view: (0.10, 0.55, -0.83),
+    ),
+    god_rays: (
+        enabled: false,
+        light_uv: (0.50, 0.15),
+        samples: 96,
+        density: 0.90,
+        decay: 0.97,
+        weight: 0.05,
+        exposure: 0.20,
+        threshold: 0.75,
+        tint_rgb: (0.85, 0.90, 1.0),
+    ),
+    bloom: (
+        threshold: 0.60,
+        knee: 0.55,
+        intensity: 0.30,
+        halation_tint: (0.82, 0.62, 0.58),
+        halation_amount: 0.08,
+        mips: 6,
+    ),
+)

@@ -99,7 +99,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M6-05 Coloured puppets, flicker, shake - IMPLEMENTED (Accept: run at the M6 gate)
   - Changed: `crates/umbra-stage/src/wayang.rs` (`render_two_lamp_wayang_cpu`, `shadow_centroid` combining articulated `sample_wayang_puppet`, translucent leather transmittance `0.45`, hand-held shake, rod sway, 1800 K blencong flickering lamp + 5600 K sharper secondary lamp), `crates/umbra-stage/src/lib.rs` (`pub mod wayang`), `crates/umbra-app/tests/stage_colored_puppets.rs` (bit-exact order-independent determinism, distinct seed displacement, warm leather transmission check).
   - What I thought: Kept the canonical two-lamp wayang renderer deterministic per `(frame, fps, seed)` with zero persistent state between frames so out-of-order renders are bit-identical (`ARCH 11.4`).
-- [ ] M6-06 Atmosphere - NOT STARTED
+- [~] M6-06 Atmosphere - IMPLEMENTED (Accept: run at the M6 gate)
+  - Changed: `crates/umbra-stage/Cargo.toml` (added workspace `serde`, `ron`), `crates/umbra-stage/src/lib.rs` (`pub mod fog`), `crates/umbra-stage/src/fog.rs` (`FogSettings`, `GodRaySettings`, `BloomSettings`, `AtmospherePreset`, CPU twins matching `atmosphere_fog.wgsl`, `god_rays.wgsl`, `bloom.wgsl` 6-mip dual filter + halation), `assets/stage_presets/{summer_haze,dusk_god_rays,night_lantern,rain_diffusion}.ron`, `crates/umbra-app/src/stage_gpu.rs` (`emit_atmosphere_fog`, `emit_god_rays`, `emit_bloom_halation`), `crates/umbra-app/tests/stage_atmosphere.rs` (preset loads + GPU vs CPU parity).
+  - What I thought: Reused existing `atmosphere_fog.wgsl`, `god_rays.wgsl`, and `bloom.wgsl` (4 entry points) directly with exact uniform packing. Stored the four `SPEC_STAGE 7.2` presets as clean RON files under `assets/stage_presets/`.
 - [ ] M6-07 Keying and light wrap - NOT STARTED
 - [ ] M6-08 Graph editor - NOT STARTED
 - [ ] M6-09 Stage clips in the timeline - NOT STARTED

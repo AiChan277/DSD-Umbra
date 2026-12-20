@@ -1,0 +1,32 @@
+(
+    name: "Summer haze",
+    fog: (
+        rho0: 0.0006,
+        height_falloff: 0.002,
+        base_y_cm: 0.0,
+        cam_y_cm: 120.0,
+        ambient_rgb: (0.68, 0.78, 0.96),
+        anisotropy_g: 0.65,
+        sun_rgb: (1.0, 0.90, 0.72),
+        sun_dir_view: (0.25, 0.42, -0.87),
+    ),
+    god_rays: (
+        enabled: false,
+        light_uv: (0.72, 0.16),
+        samples: 96,
+        density: 0.85,
+        decay: 0.97,
+        weight: 0.04,
+        exposure: 0.25,
+        threshold: 0.9,
+        tint_rgb: (1.0, 0.94, 0.82),
+    ),
+    bloom: (
+        threshold: 1.0,
+        knee: 0.5,
+        intensity: 0.20,
+        halation_tint: (1.0, 0.42, 0.14),
+        halation_amount: 0.0,
+        mips: 6,
+    ),
+)
