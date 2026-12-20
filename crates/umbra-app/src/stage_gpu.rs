@@ -707,3 +707,187 @@ pub fn emit_light_wrap(
     })?;
     Ok(out)
 }
+
+/// Emit all GPU passes for a `StageScene` onto `graph` (`SPEC_STAGE_PAGE.md` §12; M6-09).
+#[allow(clippy::too_many_arguments)]
+pub fn enqueue_stage_scene_gpu(
+    gpu: &GpuDevice,
+    graph: &mut RenderGraph,
+    scene: &umbra_core::scene::StageScene,
+    curves: &std::collections::BTreeMap<umbra_core::ids::CurveId, umbra_core::keyframe::Curve>,
+    frame: f64,
+    fps: f64,
+    dst_dims: [u32; 2],
+    tag: &str,
+    resolver: &umbra_stage::render_cpu::MediaResolver<'_>,
+) -> Result<VirtualImageId, GpuError> {
+    let ev = umbra_stage::eval::evaluate_scene(scene, curves, frame, fps);
+    if !ev.flat3d.is_empty() {
+        return Err(GpuError::InvalidGraph("Unsupported: Flat3d layers (M7-05)".into()));
+    }
+    if !ev.rigs.is_empty() {
+        return Err(GpuError::InvalidGraph("Unsupported: 2D Rig deformation (M7-01)".into()));
+    }
+    let [w, h] = dst_dims;
+    let black = vec![[0.0_f32, 0.0, 0.0, 1.0]; (w * h) as usize];
+    let black_view = upload_rgba32f_view(gpu, &format!("{tag}_bg"), w, h, &black);
+    let mut cur = BindingResourceDesc::ExternalSampledView(black_view.clone());
+    let mut cur_id: Option<VirtualImageId> = None;
+
+    let Some(ref cam) = ev.camera else {
+        let out = graph.create_image(ImageDesc::rgba32f(w, h, format!("{tag}_empty")))?;
+        return emit_blend(
+            graph,
+            format!("{tag}_out"),
+            cur,
+            BindingResourceDesc::ExternalSampledView(black_view),
+            dst_dims,
+            0,
+            0.0,
+            [0.2126, 0.7152, 0.0722],
+        )
+        .or(Ok(out));
+    };
+
+    // Diffuser screen passes (steps 4–5).
+    if let Some(screen_cpu) = umbra_stage::render_cpu::render_diffuser_cpu(&ev, w, h, resolver) {
+        let sv = upload_rgba32f_view(gpu, &format!("{tag}_diffuser"), w, h, &screen_cpu);
+        let blended = emit_blend(
+            graph,
+            format!("{tag}_diffuser_over"),
+            cur,
+            BindingResourceDesc::ExternalSampledView(sv),
+            dst_dims,
+            0,
+            1.0,
+            [0.2126, 0.7152, 0.0722],
+        )?;
+        cur = BindingResourceDesc::SampledTextureWhole(blended);
+        cur_id = Some(blended);
+    }
+
+    let tan_fy = umbra_stage::camera::tan_half_fovy(cam.focal_length_mm, cam.sensor_width_mm, w, h);
+    let atm = ev.atmosphere.first();
+
+    // Multiplane layers back-to-front (steps 6–7).
+    for (li, layer) in ev.layers.iter().enumerate() {
+        let (sw, sh, src_rgba) = layer.media.and_then(resolver).unwrap_or_else(|| {
+            (128, 128, umbra_stage::render_cpu::default_layer_rgba(&layer.name, 128, 128))
+        });
+        let Some(inv_h) = umbra_stage::camera::layer_inverse_homography(
+            cam,
+            layer.world,
+            layer.size_cm,
+            sw,
+            sh,
+            w,
+            h,
+        ) else {
+            continue;
+        };
+        let src_v = upload_rgba32f_view(gpu, &format!("{tag}_l{li}_src"), sw, sh, &src_rgba);
+        let mut layer_id = emit_layer_project(
+            graph,
+            format!("{tag}_l{li}_proj"),
+            BindingResourceDesc::ExternalSampledView(src_v),
+            dst_dims,
+            inv_h,
+            umbra_stage::camera::LayerFilter::Bicubic,
+        )?;
+        if cam.dof_enabled {
+            let coc = umbra_stage::camera::layer_coc_px(cam, layer.camera_z, w);
+            if coc >= 1.0 {
+                let samples = umbra_stage::camera::dof_sample_count(coc);
+                layer_id = emit_dof_bokeh(
+                    graph,
+                    format!("{tag}_l{li}_dof"),
+                    BindingResourceDesc::SampledTextureWhole(layer_id),
+                    BindingResourceDesc::ExternalSampledView(black_view.clone()),
+                    dst_dims,
+                    0.5 * coc,
+                    samples,
+                    1.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                )?;
+            }
+        }
+        if let Some(a) = atm {
+            let fog = umbra_stage::fog::FogSettings {
+                rho0: a.density,
+                height_falloff: a.height_falloff,
+                ambient_rgb: a.color,
+                anisotropy_g: a.anisotropy_g,
+                ..umbra_stage::fog::FogSettings::default()
+            };
+            layer_id = emit_atmosphere_fog(
+                graph,
+                format!("{tag}_l{li}_fog"),
+                BindingResourceDesc::SampledTextureWhole(layer_id),
+                dst_dims,
+                &fog,
+                (-layer.camera_z).max(1.0),
+                tan_fy,
+            )?;
+        }
+        let comp_mode =
+            if layer.composite == umbra_core::timeline::CompositeMode::Add { 1 } else { 0 };
+        let next = emit_blend(
+            graph,
+            format!("{tag}_l{li}_comp"),
+            cur,
+            BindingResourceDesc::SampledTextureWhole(layer_id),
+            dst_dims,
+            comp_mode,
+            layer.opacity,
+            [0.2126, 0.7152, 0.0722],
+        )?;
+        cur = BindingResourceDesc::SampledTextureWhole(next);
+        cur_id = Some(next);
+    }
+
+    let mut final_id = match cur_id {
+        Some(id) => id,
+        None => emit_blend(
+            graph,
+            format!("{tag}_clear"),
+            cur,
+            BindingResourceDesc::ExternalSampledView(black_view),
+            dst_dims,
+            0,
+            0.0,
+            [0.2126, 0.7152, 0.0722],
+        )?,
+    };
+
+    if ev.atmosphere.iter().any(|a| a.god_rays) {
+        let mut gr = umbra_stage::fog::GodRaySettings {
+            enabled: true,
+            ..umbra_stage::fog::GodRaySettings::default()
+        };
+        if let Some(l) = ev.lights.first()
+            && let Some((pt, _)) =
+                umbra_stage::camera::project_world_point(cam, l.position_cm, w, h)
+        {
+            gr.light_uv = [pt.x / w as f32, pt.y / h as f32];
+        }
+        final_id = emit_god_rays(
+            graph,
+            format!("{tag}_godrays"),
+            BindingResourceDesc::SampledTextureWhole(final_id),
+            dst_dims,
+            &gr,
+        )?;
+    }
+    if !scene.post.is_empty() {
+        final_id = emit_bloom_halation(
+            graph,
+            format!("{tag}_bloom"),
+            BindingResourceDesc::SampledTextureWhole(final_id),
+            dst_dims,
+            &umbra_stage::fog::BloomSettings::default(),
+        )?;
+    }
+    Ok(final_id)
+}

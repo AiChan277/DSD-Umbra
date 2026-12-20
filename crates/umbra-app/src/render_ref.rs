@@ -289,8 +289,10 @@ fn validate_clip(project: &Project, c: &Clip, frame: i64, depth: usize) -> Resul
                 ));
             }
             ClipSource::Adjustment => {}
-            ClipSource::Stage(_) => {
-                return Err(RenderError::Unsupported("Stage clips (M6-09)".into()));
+            ClipSource::Stage(root) => {
+                if !project.stage_scenes.iter().any(|s| s.root == *root) {
+                    return Err(RenderError::Media(format!("Stage scene {root:?} not found")));
+                }
             }
         }
     }
@@ -496,8 +498,31 @@ fn clip_layer(
         // Without effects an adjustment clip re-composites what is below it, so its
         // transform and opacity apply to the layers underneath (Resolve behaviour).
         ClipSource::Adjustment => (w, h, below.to_vec()),
-        ClipSource::Stage(_) => {
-            return Err(RenderError::Unsupported("Stage clips (M6-09)".into()));
+        ClipSource::Stage(root) => {
+            let scene = project
+                .stage_scenes
+                .iter()
+                .find(|s| s.root == *root)
+                .ok_or_else(|| RenderError::Media(format!("Stage scene {root:?} not found")))?;
+            let fps = project.settings.frame_rate.as_f64().max(1.0);
+            let local_f = (frame - c.range.start + c.source_in) as f64;
+            let px = umbra_stage::render_cpu::render_stage_scene_cpu(
+                scene,
+                &project.curves,
+                local_f,
+                fps,
+                w,
+                h,
+                &|_| None,
+            )
+            .map_err(|e| {
+                if e.starts_with("Unsupported:") {
+                    RenderError::Unsupported(e)
+                } else {
+                    RenderError::Media(e)
+                }
+            })?;
+            (w, h, px)
         }
     };
     let clip_grades = crate::color_graph_gpu::clip_level_grades(project, c);

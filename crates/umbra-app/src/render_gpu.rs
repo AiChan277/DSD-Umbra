@@ -947,8 +947,33 @@ impl SceneCtx<'_, '_> {
                 (self.stack(&nested, f, (w, h), [0.0; 4])?, w, h)
             }
             ClipSource::Adjustment => (below, w, h),
-            ClipSource::Stage(_) => {
-                return Err(RenderError::Unsupported("Stage clips (M6-09)".into()));
+            ClipSource::Stage(root) => {
+                let scene =
+                    self.project.stage_scenes.iter().find(|s| s.root == *root).ok_or_else(
+                        || RenderError::Media(format!("Stage scene {root:?} not found")),
+                    )?;
+                let fps = self.project.settings.frame_rate.as_f64().max(1.0);
+                let local_f = (frame - clip.range.start + clip.source_in) as f64;
+                let id = umbra_app::stage_gpu::enqueue_stage_scene_gpu(
+                    self.gpu,
+                    self.graph,
+                    scene,
+                    &self.project.curves,
+                    local_f,
+                    fps,
+                    [w, h],
+                    &format!("stage_{idx}"),
+                    &|_| None,
+                )
+                .map_err(|e| {
+                    let msg = e.to_string();
+                    if msg.contains("Unsupported:") {
+                        RenderError::Unsupported(msg)
+                    } else {
+                        RenderError::Gpu(e)
+                    }
+                })?;
+                (id, w, h)
             }
         };
         let clip_grades = crate::color_graph_gpu::clip_level_grades(self.project, clip);
