@@ -23,6 +23,7 @@ pub mod lut;
 pub mod node_graph;
 pub mod photo;
 pub mod primaries;
+pub mod qualifier;
 pub mod scopes;
 pub mod transfer;
 pub mod viewer_tools;

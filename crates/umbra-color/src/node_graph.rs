@@ -14,6 +14,7 @@ use crate::hdr_wheels;
 use crate::log_wheels;
 use crate::luma::LumaWeights;
 use crate::primaries;
+use crate::qualifier;
 use crate::transfer::umbra_intermediate;
 use crate::ycbcr::{InputTransfer, is_analytic_color_space, resolve_src_primaries};
 use umbra_core::color_graph::{
@@ -217,9 +218,6 @@ pub fn validate_corrector_support(c: &Corrector) -> Result<(), GradeError> {
     }
     if c.lut.is_some() {
         return Err(GradeError::Unsupported("node LUT (M4-05)".into()));
-    }
-    if !matches!(c.qualifier, Qualifier::None) {
-        return Err(GradeError::Unsupported("Qualifier (M5-02)".into()));
     }
     if c.windows.iter().any(|w| w.enabled) {
         return Err(GradeError::Unsupported("Power Windows (M5-03)".into()));
@@ -819,10 +817,27 @@ fn eval_corrector_node(
     let n = inp.rgb.len();
     let mut proc_rgb = Vec::with_capacity(n);
     let mut out_key = Vec::with_capacity(n);
+    let qual_matte = if !matches!(c.qualifier, Qualifier::None) {
+        Some(qualifier::eval_frame(
+            &c.qualifier,
+            &c.matte_finesse,
+            inp.width,
+            inp.height,
+            &inp.rgb,
+            weights,
+        ))
+    } else {
+        None
+    };
     for (i, &px) in inp.rgb.iter().enumerate() {
         let graded = eval_corrector_pixel(c, px, weights, mode);
         let kin = key_in.and_then(|k| k.get(i).copied()).unwrap_or(1.0);
-        let k = eval_node_key(kin, &c.key, force_input_invert);
+        let k_ext = eval_node_key(kin, &c.key, force_input_invert);
+        let k = if let Some(ref qm) = qual_matte {
+            combine_key(qm[i], k_ext, c.key.input_matte)
+        } else {
+            k_ext
+        };
         proc_rgb.push([
             px[0] + (graded[0] - px[0]) * k,
             px[1] + (graded[1] - px[1]) * k,

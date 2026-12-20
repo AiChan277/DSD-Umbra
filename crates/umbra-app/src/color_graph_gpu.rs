@@ -582,8 +582,20 @@ impl GpuGraphCompiler<'_, '_> {
     ) -> Result<VirtualImageId, RenderError> {
         validate_corrector_support(c).map_err(map_grade_err)?;
 
-        // Compute effective node key in `.a` (`SPEC_COLOR 6.6`).
-        let key_tex = self.emit_node_key(inp, key_in, &c.key, force_input_invert)?;
+        // Compute effective node key in `.a` (`SPEC_COLOR 6.6`, Qualifier M5-02).
+        let key_tex = {
+            let ext_k = self.emit_node_key(inp, key_in, &c.key, force_input_invert)?;
+            if !matches!(c.qualifier, umbra_core::color_graph::Qualifier::None) {
+                let qk = self.emit_qualifier(inp, &c.qualifier, &c.matte_finesse)?;
+                let comb = self.new_img("qcomb")?;
+                let cname = self.next_name("qcomb_p");
+                let mode = if c.key.input_matte { 1.0 } else { 2.0 };
+                add_mix(self.graph, qk, ext_k, qk, comb, &cname, [7.0, mode, 0.0, 1.0])?;
+                comb
+            } else {
+                ext_k
+            }
+        };
 
         let mut pre = if c.primaries.temp.abs() > 1e-6 || c.primaries.tint.abs() > 1e-6 {
             self.emit_extras(inp, c, true, false)?
@@ -841,6 +853,93 @@ impl GpuGraphCompiler<'_, '_> {
             [0.0; 4],
         )?;
         Ok(out)
+    }
+
+    fn emit_qualifier(
+        &mut self,
+        src: VirtualImageId,
+        q: &umbra_core::color_graph::Qualifier,
+        f: &umbra_core::color_graph::MatteFinesse,
+    ) -> Result<VirtualImageId, RenderError> {
+        use umbra_core::color_graph::{Qualifier, RangeSoft};
+        let spatial = umbra_color::qualifier::has_spatial_finesse(f);
+        let packed = if spatial {
+            None
+        } else {
+            match q {
+                Qualifier::Hsl { hue, sat, lum, use_hue, use_sat, use_lum } => Some((
+                    *hue,
+                    *sat,
+                    *lum,
+                    [f32::from(*use_hue), f32::from(*use_sat), f32::from(*use_lum)],
+                )),
+                Qualifier::Luma { lum } => {
+                    Some((RangeSoft::default(), RangeSoft::default(), *lum, [0.0, 0.0, 1.0]))
+                }
+                _ => None,
+            }
+        };
+        if let Some((hue, sat, lum, en)) = packed {
+            let uni: [f32; 28] = [
+                hue.low,
+                hue.high,
+                hue.low_soft,
+                hue.high_soft,
+                sat.low,
+                sat.high,
+                sat.low_soft,
+                sat.high_soft,
+                lum.low,
+                lum.high,
+                lum.low_soft,
+                lum.high_soft,
+                en[0],
+                en[1],
+                en[2],
+                f32::from(f.invert),
+                (f.clean_black / 100.0).clamp(0.0, 0.999),
+                (f.clean_white / 100.0).clamp(0.0, 0.999),
+                (f.black_clip / 100.0).clamp(0.0, 0.999),
+                (f.white_clip / 100.0).clamp(0.001, 1.0),
+                1.0,
+                f.in_out_ratio / 100.0,
+                0.0,
+                0.0,
+                self.weights.kr,
+                self.weights.kg,
+                self.weights.kb,
+                0.0,
+            ];
+            let out = self.new_img("qual")?;
+            let name = self.next_name("qual_p");
+            self.graph.add_compute_pass(ComputePassDesc {
+                name,
+                shader_path: "color/qualifier.wgsl".to_owned(),
+                entry_point: "cs_main".to_owned(),
+                dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+                bindings: vec![
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResourceDesc::SampledTexture(src),
+                    },
+                    PassBindingDesc {
+                        group: 0,
+                        binding: 1,
+                        resource: BindingResourceDesc::StorageWriteTexture(out),
+                    },
+                    PassBindingDesc {
+                        group: 1,
+                        binding: 0,
+                        resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni).to_vec()),
+                    },
+                ],
+            })?;
+            return Ok(out);
+        }
+        Err(RenderError::Unsupported(
+            "RGB/3D qualifier or spatial Matte Finesse inside multi-pass GPU node graph (CPU reference ready, M5-02)".into(),
+        ))
     }
 
     fn emit_warper(

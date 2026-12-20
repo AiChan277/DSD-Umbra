@@ -155,3 +155,140 @@ fn secondaries_golden_warper_identity_and_warp() {
     }
     assert!(max_err <= 1e-5, "M5-01 Color Warper GPU vs CPU max err {max_err} > 1e-5");
 }
+
+#[test]
+fn secondaries_golden_qualifier_hsl_matches_cpu() {
+    use umbra_color::qualifier::{apply_scalar_finesse, eval_raw_pixel, rgb_to_hsl_q};
+    use umbra_core::color_graph::{MatteFinesse, Qualifier, RangeSoft};
+
+    const W: u32 = 64;
+    const H: u32 = 36;
+    let src: Vec<[f32; 4]> = (0..H)
+        .flat_map(|y| {
+            (0..W).map(move |x| [x as f32 / (W - 1) as f32, y as f32 / (H - 1) as f32, 0.25, 1.0])
+        })
+        .collect();
+    let [rh, rs, rl] = rgb_to_hsl_q([0.85, 0.15, 0.2], BT709);
+    let q = Qualifier::Hsl {
+        hue: RangeSoft { low: rh - 0.08, high: rh + 0.08, low_soft: 0.04, high_soft: 0.04 },
+        sat: RangeSoft { low: (rs - 0.3).max(0.0), high: 1.0, low_soft: 0.05, high_soft: 0.05 },
+        lum: RangeSoft { low: (rl - 0.3).max(0.0), high: 1.0, low_soft: 0.05, high_soft: 0.05 },
+        use_hue: true,
+        use_sat: true,
+        use_lum: true,
+    };
+    let fin = MatteFinesse {
+        clean_black: 5.0,
+        clean_white: 5.0,
+        black_clip: 2.0,
+        white_clip: 95.0,
+        ..Default::default()
+    };
+    let (hue, sat, lum) = match &q {
+        Qualifier::Hsl { hue, sat, lum, .. } => (*hue, *sat, *lum),
+        _ => unreachable!(),
+    };
+    let uni: [f32; 28] = [
+        hue.low,
+        hue.high,
+        hue.low_soft,
+        hue.high_soft,
+        sat.low,
+        sat.high,
+        sat.low_soft,
+        sat.high_soft,
+        lum.low,
+        lum.high,
+        lum.low_soft,
+        lum.high_soft,
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        fin.clean_black / 100.0,
+        fin.clean_white / 100.0,
+        fin.black_clip / 100.0,
+        fin.white_clip / 100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        BT709.kr,
+        BT709.kg,
+        BT709.kb,
+        0.0,
+    ];
+
+    let gpu = GpuDevice::new(&GpuConfig::from_env().expect("gpu env")).expect("open GPU");
+    let mut pool = TexturePool::new(gpu.default_pool_budget());
+    let shaders_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+    let mut shaders = ShaderCache::new(shaders_dir);
+    let src_tex = gpu.alloc_texture(
+        MemPool::RenderGraph,
+        &wgpu::TextureDescriptor {
+            label: Some("qual-src"),
+            size: wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    );
+    gpu.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &src_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&src),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(W * 16),
+            rows_per_image: Some(H),
+        },
+        wgpu::Extent3d { width: W, height: H, depth_or_array_layers: 1 },
+    );
+    let src_view = Arc::new(src_tex.create_view(&wgpu::TextureViewDescriptor::default()));
+    let mut graph = RenderGraph::new();
+    let dst = graph.create_image(ImageDesc::rgba32f(W, H, "qual_dst")).expect("dst");
+    graph
+        .add_compute_pass(ComputePassDesc {
+            name: "qualifier".to_owned(),
+            shader_path: "color/qualifier.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [W.div_ceil(8), H.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::ExternalSampledView(src_view),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(dst),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&uni).to_vec()),
+                },
+            ],
+        })
+        .expect("pass");
+    pool.begin_frame();
+    let got =
+        graph.execute_and_readback_rgba32f(&gpu, &mut pool, &mut shaders, dst).expect("readback");
+    pool.end_frame();
+
+    let mut max_err = 0.0_f32;
+    for (i, &g) in got.iter().enumerate() {
+        let raw = eval_raw_pixel(&q, [src[i][0], src[i][1], src[i][2]], BT709);
+        let exp = apply_scalar_finesse(raw, &fin);
+        max_err = max_err.max((g[3] - exp).abs());
+    }
+    assert!(max_err <= 1e-5, "M5-02 Qualifier GPU vs CPU max err {max_err} > 1e-5");
+}
