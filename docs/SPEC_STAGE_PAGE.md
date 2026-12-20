@@ -546,4 +546,4 @@ light (the most useful readout for shadow-theatre staging).
 | VG-STG-006 | Parallax: camera dolly of 10 cm moves layers at 100 and 400 cm by `f_px * 10 / z` | 0.25 px | M6-02 |
 | VG-STG-007 | Golden scenes via `umbra-app --render-test`: `wayang_two_lamps_colored_f24.png` committed in `tests/golden/`; `wayang_single_lamp`, `multiplane_dolly`, `fog_godrays`, `toon_glb` still need golden fixtures generated and compared | 8-bit exact vs blessed, GPU vs CPU max 1 | M6, M7 |
 | VG-STG-008 | IK two-bone: end effector reaches reachable targets | 0.01 px | M7-03 |
-| VG-STG-009 | glTF sample models (Khronos `Fox`, `CesiumMan`) animate; joint palette vs reference poses | 1e-4 | M7-09 |
+| VG-STG-009 | glTF sample models (Khronos `Fox`, `CesiumMan`) animate; joint palette vs reference poses | `<= 1e-5` vs direct `ozz::SamplingJob` + `LocalToModelJob`; `<= 1e-3` relative vs uncompressed `f32` TRS matrices (reflecting `ozz::animation::AnimationBuilder` `f16` `2^-11` ULP track compression on cm chains) | M7-09 |

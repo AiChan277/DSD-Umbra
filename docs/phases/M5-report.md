@@ -1,7 +1,7 @@
 # Milestone M5 Report — Color page (secondaries, tracking, grade management)
 
 - **Milestone**: M5 — Color page: Color Warper, Qualifier & Matte Finesse, Power Windows, Tracker & optical-flow pyramid, Blur/Sharpen/Mist & local tone, Key palette & Key Mixer, Gallery, LUT browser & export, Grade management
-- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A5-01`..`A5-14`: UI/caller gaps for secondaries/tracker/gallery/LUT/grade management, Intel `color_warper` `1.52e-5` `sincos` drift, `M5-01..09` parity-only without committed PNG goldens). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (Phase C `a3504bc` resolved Intel `color_warper` `1.52e-5` `sincos` drift `A5-14`, `qualifier.rs` Matte Finesse CPU spec order/sigma `A5-03`, per-channel sharpen `A5-10`, and per-channel node LUT domain `A5-11` so `secondaries_golden` passes `6/6` at `<= 1e-5` across all 5 local adapters; UI/caller gaps `A5-01..02`, `A5-04..09`, `A5-12..13` keep `M5-01..09` unticked). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
 - **Date**: 2026-12-20
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`, driver `32.0.16.1771`), Intel(R) Graphics (`0x8086:0x7D67`, driver `32.0.101.6737`), Microsoft WARP (`0x1414:0x008C`). OpenColorIO 2.6.0, FFmpeg 9.1 LGPL (vcpkg).
 
@@ -74,3 +74,13 @@
 - **Key Mixer `node_mixers.wgsl` fixes (`f8414bb`)**: fixed `input_matte=false` passing `mode=2.0` (which executed intersection `a * b`) to `mode=0.0` (union `a + b - a * b`), and added `mode=2` (`max(a, b)`) for multi-window union parity.
 - **Transient Windows/driver items**: `media_hw_zero_copy` hit the 600 s watchdog once right after `media_seek` inside `ci.ps1 -Full` and passed 3/3 in `15.79 s` standalone; `build\windows-debug\tests\cpp\umbra_native_tests.exe` hit transient `LNK1168` and linked/passed `1/1 (1.04 s)` immediately after removing the stale `.exe`.
 - **AMD (`ADR-0010`)**: closed marked **"not certified for AMD hardware, no test unit"**.
+
+---
+
+## 6. Phase C Verification Update (2026-12-20, post `a3504bc`)
+
+- `secondaries_golden` (`6/6` tests, release, unweakened `<= 1e-5`, `--test-threads=1`): **PASS (`6/6`) on all 5 local adapter/backend combinations** (`NVIDIA DX12`, `NVIDIA Vulkan`, `Intel DX12`, `Intel Vulkan`, `WARP DX12`). Shared `atan2_exact` + `sin_cos_exact` in `shaders/common/color.wgsl` eliminated Intel's `color_warper` `1.52e-5` drift (`A5-14`).
+- `color_graph_gpu::tests` (`node_graph_` `3/3`, incl. `node_graph_sharpen_unganged_rgb_matches_cpu` for `A5-10` and `node_graph_lut_non_uniform_domain_matches_cpu` for `A5-11`): **PASS (`3/3`) on all 5 local adapters**.
+- `color_secondaries.rhai` (`RTX 5060 DX12`, release `--gui-smoke --offscreen`): `p50=0.646 ms`, `p95=0.882 ms`, `max=1.127 ms`, `script: color_secondaries: ok`.
+- **AMD Radeon**: **not certified for AMD hardware, no test unit (`ADR-0010`)**.
+- Still open: UI/app integration tasks (`A5-01..02`, `A5-04..08`), committed secondary goldens (`A5-09`), Key Input blur/sharpen < 0.5 (`A5-13`), and Licensor pipeline order decision (`A5-12`).

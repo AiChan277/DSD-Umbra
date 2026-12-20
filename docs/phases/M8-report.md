@@ -2,7 +2,7 @@
 
 - Date: 2026-12-20
 - Branch: `main`
-- Status: **Superseded / Reopened in `AUDIT-2026-12-20-report.md` (`F1`, `A8-01`..`A8-11`: helper prototypes only (`5086b11`); no UI, CLI, GPU WGSL kernels, or M8 Accept/gate runs executed; `M8-01..M8-22` unticked for rebuild; `ADR-0010`, R-15)**
+- Status: **Reopened in `AUDIT-2026-12-20-report.md` (`F1`, `A8-01`..`A8-11`: helper prototypes only (`5086b11`); Phase C `8e448fb` fixed `A8-02` `render.queue` `-32001` Unsupported, `A8-03` music retime loop, and `A8-08` 8-neighbor median; full UI, CLI, WGSL kernels, and Studio rebuild remain open with `M8-01..M8-22` unticked; `ADR-0010`, R-15)**
 
 ## 1. Gate Summary
 
@@ -29,3 +29,12 @@
 1. **Dedicated GPU WGSL kernels & UI panels for individual M8 FX**: The CPU reference mathematics and API/ABI contracts pass cleanly; full standalone WGSL shaders, ImGui panels, live HDR10 swapchain presentation on an HDR monitor, LAN WebCodecs streaming server, multi-GPU render dispatch, OpenJPEG JPEG 2000 bitstream encode, and full Resolve Studio 20 side-by-side `VG-STU-PAR` remain follow-up integration work.
 2. **Discovered & fixed bug**: `crates/umbra-color/src/dctl.rs` `strip_float_suffix_f` initially stripped `f` from `vec3f(`; fixed to require a decimal point and non-identifier prefix so `naga` validates the emitted WGSL cleanly.
 3. **AMD hardware**: Not certified for AMD hardware, no test unit (`ADR-0010`).
+
+---
+
+## 4. Phase C Verification Update (2026-12-20, post `8e448fb`)
+
+- **`A8-02`**: `crates/umbra-app/src/studio_platform.rs` JSON-RPC `render.queue` now explicitly returns `-32001` Unsupported (`M8-03`) rather than reporting `"completed"` (`R-02`).
+- **`A8-03`**: `crates/umbra-app/src/studio_edit.rs` fixed the infinite loop when `rem <= fade` in `retime_music_to_duration` and added a lengthening unit test.
+- **`A8-08`**: `crates/umbra-color/src/studio_fx.rs` replaced neighbor averaging with sorted 8-neighbor channel medians in `fix_dead_pixels`.
+- Re-verified release tests: `umbra-color` (`54/54`), `umbra-audio` (`30/30`), `umbra-app --lib` (`24/24` incl. all `studio_` unit tests), and `studio_dctl_naga` (`1/1`) all passed. `M8-01..M8-22` remain unchecked in `TASKS.md` pending the scheduled full M8 UI/WGSL/hardware/OpenJPEG/C-ABI rebuild (`A8-01`, `A8-04..11`).

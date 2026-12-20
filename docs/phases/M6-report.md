@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-20
 - **Commits**: `09594e9..HEAD` (M6-01 through M6-11 + M6 gate fixes)
-- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A6-01`..`A6-16`: `ci.ps1 -Full` not green in one run `media_hw_zero_copy` hang `A-G-08`, Intel `fbm` `2.98e-7` / WARP `value_noise` `1.19e-7` noise drift `A-G-07`, `stage_bench` layers behind diffuser + 1 dropped frame + always exit 0 `A6-08`, multi-caster shadow / no-caster screen bugs `A6-07`, Composite CPU fallback for 20/28 nodes `A6-01`, Stage timeline placeholder resolver `A6-05`, missing goldens `A6-09`). **Not certified for AMD hardware, no test unit (`ADR-0010`)**.
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (Phase C `513dc1c`/`a3504bc`/`5449524` resolved integer-exact `2^-21` noise `0.0` diff `A6-10`/`A-G-07`, HG fog `<= 1e-5` `A-G-09`, `shadow_accum.wgsl` multi-caster & unoccluded screen `A6-07`, duplicate flicker `A6-14`, `stage_keying` edge `<= 4/255` `A6-11`, `wayang_two_lamps_colored` golden test `A-G-05`, `stage_bench` 30 s 0-drop playback on all 4 HW adapters `A6-08`, and Rhai script unit tests `A6-13`; Composite 20/28 CPU fallback `A6-01`, placeholder Stage timeline media `A6-05`, UI wiring & remaining goldens `A6-02..06`, `A6-09`, `A6-12`, `A6-14` stay open). **Not certified for AMD hardware, no test unit (`ADR-0010`)**.
 
 ## 1. Tasks Verified (`M6-01..M6-11`)
 
@@ -64,3 +64,21 @@
 ## 6. Release Build
 
 - Staged at `D:\Project\DSD-Umbra\dist\latest\umbra-app.exe` (`assets\`, `shaders\`, vcpkg DLLs, `BUILD-INFO.txt`), verified with `--info` showing all 9 pages (`Media | Photo | Cut | Edit | Composite | Stage | Color | Audio | Deliver`).
+
+---
+
+## 7. Phase C Verification Update (2026-12-20, post `a3504bc` / `5449524`)
+
+### 30 s 1080p Stage Playback & Parity Matrix (`release`, `--test-threads=1`)
+
+| Adapter | Backend | `--playback-bench stage_bench.umbra --seconds 30` (`budget=41.667 ms`, 720 frames) | Stage + Composite Parity (`9` binaries + `render_test` `9/9`) |
+|---|---|---|---|
+| NVIDIA RTX 5060 Laptop (`0x10DE:0x2D19`) | DX12 | **Pass (`0` dropped)**: `p50=9.245`, `p95=10.591`, `max=11.350 ms` | **All Pass** (`noise diff=0.0`, `fog<=1e-5`, `wayang` golden ok) |
+| NVIDIA RTX 5060 Laptop (`0x10DE:0x2D19`) | Vulkan | **Pass (`0` dropped)**: `p50=9.225`, `p95=10.942`, `max=13.655 ms` | **All Pass** |
+| Intel(R) Graphics (`0x8086:0x7D67`) | DX12 | **Pass (`0` dropped)**: `p50=35.449`, `p95=37.469`, `max=38.881 ms` | **All Pass** (`0.0` noise diff, eliminates `2.98e-7`) |
+| Intel(R) Graphics (`0x8086:0x7D67`) | Vulkan | **Pass (`0` dropped)**: `p50=33.140`, `p95=35.232`, `max=36.665 ms` | **All Pass** |
+| Microsoft WARP (`0x1414:0x008C`) | DX12 | n/a (CPU software rasterizer) | **All Pass** (`0.0` noise diff, eliminates `1.19e-7`) |
+| **AMD Radeon (RDNA 2+)** | DX12 / Vulkan | **not certified for AMD hardware, no test unit (`ADR-0010`)** | **not certified for AMD hardware, no test unit (`ADR-0010`)** |
+
+- `graph_editor.rhai` (`p50=0.672`, `p95=1.130 ms`) and `composite_page.rhai` (`p50=0.672`, `p95=0.983 ms`) passed in release `--gui-smoke` on `RTX 5060 DX12`, and all 6 `.rhai` scripts execute in `umbra-ui` unit tests (`71/71`).
+- Remaining M6 tasks kept unchecked (`[ ]`) in `TASKS.md`: `A6-01..06`, remaining `A6-09` golden scenes (`wayang_single_lamp`, `multiplane_dolly`, `fog_godrays`), `A6-12` interactive handle editing, `A6-14` optional Stage light/layer fields.

@@ -1,7 +1,7 @@
 # Milestone M3 Report — Edit page and playback
 
 - **Milestone**: M3 — Edit page and playback (Project Manager, settings, command catalog, Media/Cut/Edit/Photo pages, playback, A/V sync, composites, transitions, text, Inspector, interchange, retime, licence-gated camera formats, Cineon sequences)
-- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A3-01`..`A3-15`, incl. unrendered source viewer, stubs in `commands.rs`, `timeline_view`, `panel_content`, `sync.rs` wall-clock check, `render_gpu.rs` `from_env`). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (Phase C `50c150e`/`513dc1c`/`21ab483` fixed `A3-07`..`A3-09`, `A3-12`..`A3-14`, and `A-G-10` — `from_env()` across `render_gpu`, device-clock A/V sync, undoable markers, audio fallback notice, inspector step-down, Rhai tests, `2000` edit fuzz count; `M3-00c/d`, `M3-01..03`, `M3-05`, `M3-07..10`, `M3-16..17` stay unticked for remaining UI/viewer/playback wiring `A3-01`..`A3-06`, `A3-11`, `A3-15`). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
 - **Date**: 2026-12-20
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`, driver `32.0.16.1771`), Intel(R) Graphics (`0x8086:0x7D67`, driver `32.0.101.6737`), Microsoft Basic Render Driver WARP (`0x1414:0x008C`). FFmpeg 9.1 LGPL build from vcpkg (`ADR-0005`).
 
@@ -138,3 +138,13 @@ Not checked against a running Resolve: composite modes on 0..1 inputs (M3-09) an
 collision rule (PAR-EDT-2) are not settled by the manuals or existing captures and stay open.
 
 Gate watch items seen during M3-PAR: `m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode` (passed in `15.96 s` with `--test-threads=1` and `6.88 s` in parallel) and `vg_med_002_seek_lookahead_vfr_and_pool` (passed in `117.95 s`); both are now covered by the `--test-threads=1` per-package runner and 600 s watchdog in `tools/ci.ps1`, and `media_seek.rs` reports both readers' `decode_backend` on mismatch.
+
+---
+
+## 8. Phase C Verification Update (2026-12-20, post `21ab483` / `5449524`)
+
+- `--av-sync-test --seconds 60` (release, live audio device clock vs wall clock check `A3-07`):
+  - `mode=device beeps=59 max_offset_ms=5.095 drift_ms_per_min=-0.3569 underruns=0 device_clock_ppm=-0.1 result=PASS`
+- Release `umbra-core` (`92/92`), `interchange` (`1/1`), `umbra-ui` (`71/71`, incl. all 6 `.rhai` smoke scripts), `render_test` (`9/9` across NVIDIA DX12/Vulkan, Intel DX12/Vulkan, WARP DX12), and `--gui-smoke --offscreen --script tests/ui/edit_basic.rhai` (`RTX 5060 DX12`: `p50=0.658 ms`, `p95=0.796 ms`, `max=0.898 ms`, `script: edit_basic: ok`) all passed.
+- AMD Radeon: **not certified for AMD hardware, no test unit (`ADR-0010`)**.
+- Open UI integration items (`A3-01`..`A3-06`, `A3-11`, `A3-15`) keep their `TASKS.md` boxes unchecked (`R-01`).

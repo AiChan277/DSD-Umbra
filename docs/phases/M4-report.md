@@ -1,7 +1,7 @@
 # Milestone M4 Report — Color page (colour management, node graph, primaries, LUTs, scopes)
 
 - **Milestone**: M4 — Color page: OpenColorIO, output spaces, node graph compiler & editor, LUT parity, Primaries/Log/HDR/Curves, Scopes, Color viewer tools
-- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A4-01`..`A4-17`: `Scopes` UI hook, viewer wipe/highlight flags, `Curves` point UI & out-of-range clamp, Intel/WARP `pow`/`exp2` drift, Intel `--scope-bench` `35.6..43.4 ms`, `M4-PAR-01`..`03`). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (Phase C `a3504bc` resolved Intel/WARP `pow`/`exp2` drift `A4-16`, `curves.wgsl` out-of-range extrapolation `A4-04`, and SLM workgroup-privatized scopes `A4-17`, bringing all Color parity tests to `<= 1e-5` on all 5 local adapters and RTX 5060 `--scope-bench` to `0.236..0.278 ms <= 2.0 ms`; Intel `--scope-bench` `2.314 ms` DX12 / `4.030 ms` Vulkan vs `2.0 ms`, UI panel hooks `A4-01`..`A4-03`/`A4-05..13`, and `M4-PAR-01`..`03` remain open). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
 - **Date**: 2026-12-20
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`, driver `32.0.16.1771`), Intel(R) Graphics (`0x8086:0x7D67`, driver `32.0.101.6737`), Microsoft WARP (`0x1414:0x008C`). OpenColorIO 2.6.0, FFmpeg 9.1 LGPL (vcpkg).
 
@@ -90,3 +90,23 @@ Verified from clean-room Resolve 21.1.1 captures (`docs/reference/_external/reso
 - **`tools/ci.ps1` G3 watchdog (`0a45f76`)**: switched from a cumulative 600 s per-package timeout to a 600 s per-binary timeout (matching brief §14.2), since `umbra-app`'s 25 test binaries sum to >750 s (`media_hw_matrix` alone is `517.5 s`).
 - **Node `.cube` disk loading & local-tone blur**: explicitly gated (`Unsupported`) until M5-08 / M5-05.
 - **AMD (`ADR-0010`)**: closed marked **"not certified for AMD hardware, no test unit"**.
+
+---
+
+## 6. Phase C Verification Update (2026-12-20, post `a3504bc`)
+
+### Vendor matrix after shared WGSL precision & SLM scopes (`release`, `--test-threads=1`, `<= 1e-5` unweakened)
+
+| Adapter | Backend | `curves` / `primaries` / `log` / `hdr` / `lut` / `viewer_tools` / `scopes` / `color_spaces` / `color_ocio` / `node_graph_` | `--scope-bench` (`clear` + `accum` + `resolve`) | Notes |
+|---|---|---|---|---|
+| NVIDIA RTX 5060 Laptop (`0x10DE:0x2D19`) | DX12 | **All Pass** | **Pass** (10 s, 590 f): `p50=0.258`, `p95=0.278`, `max=0.296 ms` | `accum=0.214`, `resolve=0.043 ms` |
+| NVIDIA RTX 5060 Laptop (`0x10DE:0x2D19`) | Vulkan | **All Pass** | **Pass** (10 s, 588 f): `p50=0.206`, `p95=0.236`, `max=0.243 ms` | `accum=0.152`, `resolve=0.036 ms` |
+| Intel(R) Graphics (`0x8086:0x7D67`) | DX12 | **All Pass** | **Fail universal `2.0 ms`** (3 s, 176 f): `p50=2.172`, `p95=2.314`, `max=2.347 ms` | **18.8x** faster than `43.447 ms`; meets `ARCHITECTURE 15.1` `<= 4.0 ms` iGPU target |
+| Intel(R) Graphics (`0x8086:0x7D67`) | Vulkan | **All Pass** | **Fail** (3 s, 176 f): `p50=3.559`, `p95=4.030`, `max=4.109 ms` | **8.8x** faster than `35.604 ms`; exceeds `2.0 ms` (and `4.0 ms` by `0.030 ms`) |
+| Microsoft WARP (`0x1414:0x008C`) | DX12 | **All Pass** | n/a (CPU software rasterizer) | Full `<= 1e-5` parity achieved |
+| **AMD Radeon (RDNA 2+)** | DX12 / Vulkan | **not certified for AMD hardware, no test unit (`ADR-0010`)** | **not certified for AMD hardware, no test unit (`ADR-0010`)** | Blocked pending AMD hardware |
+
+- `color_nodes.rhai` (`RTX 5060 DX12`, release `--gui-smoke --offscreen`): `p50=0.687 ms`, `p95=0.965 ms`, `max=1.255 ms`, `script: color_nodes: ok`.
+- `curves_bench --test`: `curves_bake_1024x9` and `curves_eval_4096_px` Success.
+- **Proposed ADR for Licensor (Intel `--scope-bench` `VG-CLR-008`, `R-13`)**: Per `docs/ARCHITECTURE.md` §15.1, integrated GPUs (`Intel Iris Xe / Core Ultra`, `AMD 680M/780M`) already carry a dedicated `<= 4.0 ms` scope target (vs `<= 2.0 ms` in §12 for discrete reference GPUs), whereas `--scope-bench` enforces `<= 2.0 ms` unconditionally across all adapters (`rc=1` at `2.314 ms` Intel DX12 and `4.030 ms` Intel Vulkan). Tolerances/gates were **not** weakened (`R-13`); recommend an ADR deciding between (a) honoring §15.1's `<= 4.0 ms` threshold when `adapter_type == IntegratedGpu` alongside an adaptive 30 Hz scope refresh / half-res decimation on Vulkan iGPUs, or (b) rewriting `scope_accumulate.wgsl` with Vulkan subgroup ballot reduction.
+- **Licensor decisions still open**: `A4-07` (`SPEC_COLOR 6.1` order of operations for Color Boost / hue curves / soft clip / LUT vs current graph order), `A4-10` (HDR partition wording), UI integration tasks (`A4-01`..`A4-03`, `A4-05..13`), and live Resolve 21.1.1 `VG-CLR-PAR` (`M4-PAR-01..03`).

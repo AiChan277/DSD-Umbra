@@ -1,7 +1,7 @@
 # Milestone M2 Report — Media I/O
 
 - **Milestone**: M2 — Media I/O (FFmpeg backend, seek, hardware decode and encode, zero-copy interop, GPU ProRes/DNx, memory accounting)
-- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A2-01`..`A2-10` — gate row 4 `dropped_frames=0` literal, `VG-MED-003` relative metric, skipped Vulkan/HW fallback checks, unwired pool/cache/Deliver options). **Not certified for AMD hardware, no test unit** (`ADR-0010`).
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (Phase C `bbee7a4` & `50c150e`/`513dc1c` fixed `A2-01`..`A2-05` & `A2-10` — real late-frame counting, `1e-3` relative floor, per-adapter QSV/Vulkan zero-copy assertions, `-Full` fixture generation & `UMBRA_REQUIRE_FULL_BACKENDS=1`, 5 DNxHR profiles & B-frame/lookahead tests; `M2-03/04/11/12` remain unticked until `A2-06` live playback pool/cache/Deliver UI wiring closes). **Not certified for AMD hardware, no test unit** (`ADR-0010`).
 - **Date**: 2026-12-11
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`), Intel(R) Graphics (`0x8086:0x7D67`, driver `101.6737`), Microsoft Basic Render Driver WARP (`0x1414:0x008C`). FFmpeg 9.1 from vcpkg, LGPL build (ADR-0005).
 
@@ -95,3 +95,22 @@ On Intel Vulkan the driver has no Vulkan Video profile for HEVC Main 10, so the 
 - R-15: M2 closed without AMD verification ("not certified for AMD hardware, no test unit"), Licensor decision of 2026-12-11, listed in the STATUS deviations table.
 - Gate row 3 names `umbra-ffi`, but the seek test is in `umbra-app` (`tests/media_seek.rs`); the row was run against that test. The gate text in `TASKS.md` is unchanged.
 - HR-14 gate (`tools/check_gates.py`): the raw Vulkan `vkCreateBuffer` of an external-memory import is allowed only in `crates/umbra-gpu/src/interop/` and only in a file that registers the import in the ledger (ARCHITECTURE ME-10).
+
+---
+
+## 7. Phase C Verification Update (2026-12-20, post `bbee7a4`)
+
+- Release `4K HEVC Main 10` (`--decode-bench target/test-media/hevc_4k_10bit.mp4 --seconds 60 --mem-report` with clip-clock drop counter and `>= 24 fps` assertion enabled):
+  - **NVIDIA RTX 5060 DX12**: `397.75 fps` (`23879` frames, `dropped_frames=0`, `frames_copied_cpu=0`, `vram_os_usage=761.3 MB`, `ram_working_set=235.0 MB`)
+  - **NVIDIA RTX 5060 Vulkan**: `318.26 fps` (`19106` frames, `dropped_frames=0`, `frames_copied_cpu=0`, `vram_os_usage=1537.8 MB`, `ram_working_set=238.7 MB`)
+  - **Intel(R) Graphics DX12**: `80.21 fps` (`4817` frames, `dropped_frames=0`, `frames_copied_cpu=0`, `vram_os_usage=774.1 MB`, `ram_working_set=898.2 MB`)
+  - **Intel(R) Graphics Vulkan (`d3d12va to vulkan`)**: `54.33 fps` (`3265` frames, `dropped_frames=0`, `frames_copied_cpu=0`, `vram_os_usage=845.0 MB`, `ram_working_set=1016.4 MB`)
+  - **AMD Radeon**: **not certified for AMD hardware, no test unit (`ADR-0010`)**.
+- Release hardware & codec test suites (`UMBRA_REQUIRE_FULL_BACKENDS=1`, `--test-threads=1`):
+  - `hw_codec_probe` (`VG-HW-001`): `1/1` passed (`99.66 s`)
+  - `media_hw_matrix` (`VG-HW-004` incl. 5 DNxHR profiles & B-frame/lookahead): `2/2` passed (`155.40 s`)
+  - `media_hw_zero_copy` (`VG-HW-002/003/005` per-adapter Vulkan/DX12): `3/3` passed (`17.79 s`)
+  - `media_prores_dnx_gpu` (`VG-HW-006`): `4/4` passed (`40.79 s`)
+  - `media_hw_decode` (`M2-03`): `1/1` passed (`8.87 s`); `media_yuv_to_rgb` (`VG-MED-003`): `2/2` passed (`6.41 s`); `mem_report::tests`: `5/5` passed (`2.84 s`).
+- Cumulative CI watch (`A-G-08`): clean `cargo clean -> .\tools\ci.ps1 -Full` completed all 50 G3 test binaries in one cumulative run without hangs (`1,655.0 s`; `media_hw_zero_copy` `19.5 s`, `media_seek` `144.6 s`, `media_hw_matrix` `438.5 s`).
+- Remaining M2 work: wire `MediaReaderPool`, `RamFrameCache`, `GpuFrameCache`, proxy toggle, and Deliver UI encoder flags into live playback/Deliver (`A2-06`).

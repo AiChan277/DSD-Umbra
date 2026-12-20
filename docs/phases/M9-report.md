@@ -2,7 +2,7 @@
 
 - Date: 2026-12-20
 - Branch: `main`
-- Status: **Offline contracts, consent/SHA-256 verification, ME-9 tiling, Voice Convert consent gate, and Studio AI pipeline evaluators complete (`umbra-neural` 8/8 pass); ONNX/Burn weight downloads and live GPU inference remain gated on Licensor consent (`ADR-0008`, run constraint #6). Tasks `M9-00..M9-15` remain unchecked in `TASKS.md` until consented weights run `VG-STU-003` (`R-01`).**
+- Status: **Offline contracts, consent/SHA-256 verification, ME-9 tiling, Voice Convert consent gate, UTF-8 cue wrapping (`8e448fb`), and Studio AI pipeline evaluators verified (`umbra-neural` `8/8` pass); ONNX/Burn weight downloads and live GPU inference remain gated on Licensor consent (`ADR-0008`, run constraint #6). Tasks `M9-00..M9-15` remain unchecked in `TASKS.md` until consented weights run `VG-STU-003` (`R-01`).**
 
 ## 1. Gate Summary
 
@@ -31,3 +31,10 @@
 1. **Runtime selection (`ADR-0008`, `M9-00`)**: approve adding pinned `ort` (ONNX Runtime + DirectML / Windows ML) and/or `burn` (wgpu) to `docs/dependencies_allowlist.toml`.
 2. **Model weight download & consent**: authorize downloading each commercially licensed model, pin exact SHA-256 digests in `assets/models/models.toml`, and run `VG-STU-003` across NVIDIA, Intel, WARP (and AMD when hardware is available, `ADR-0010`).
 3. **Voice Convert (`M9-15`)**: supply consented speaker voice model(s) and signed consent-document SHA-256 records if Voice Convert should ship enabled.
+
+---
+
+## 4. Phase C Verification Update (2026-12-20, post `8e448fb`)
+
+- **`A9-02`**: `crates/umbra-neural/src/subtitles.rs` switched from byte lengths to Unicode character counts (`.chars().count()`) and wraps overflowing text cleanly across `max_lines` without exceeding `max_chars_per_line`, verified with a multibyte UTF-8 cue test inside `cargo test --release -p umbra-neural` (`8/8` passed in `0.00 s`).
+- **`A9-01` & `A9-03`**: Evaluation helpers in `studio_ai.rs` test metric evaluators (`OfflineStubRuntime` returns `ModelNotInstalled`); actual inference models (`ort`/`burn`) await Licensor consent per section 3 (`ADR-0008`).

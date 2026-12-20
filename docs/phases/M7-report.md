@@ -2,8 +2,8 @@
 
 - Date: 2026-12-20
 - Branch: `main`
-- Status: **Superseded / Reopened in `AUDIT-2026-12-20-report.md` (gate not passed; see `F2`, `A7-01`..`A7-22`) — not certified for AMD hardware, no test unit (`ADR-0010`, R-15)**
-- Note: Initial M7 closeout lacked a full `.\tools\ci.ps1 -Full` run (`A7-20`), Deliver ProRes 422 HQ ran at `0.19x` realtime (`< 2x`), `VG-STG-009` glTF download was not run, `M7-18` clean VM check was not done, `rt_safety` `assert_no_alloc` compiled out in `--release` (`A-G-06`, citing debug run only), and multiple audio/UI/rig/3D integration gaps (`A7-01`..`A7-18`) remain open.
+- Status: **Reopened in `AUDIT-2026-12-20-report.md` (`M7-07`/`M7-08` pass; Phase C `21ab483`/`29845a5` + packaging script hardening resolved `A7-01..04`, `A7-06`, `F2`, `A7-12`, `A7-14`, `A7-18`, `A7-19`, and `A-L-01..09`; `RenderQueue`, Stage rig/Flat3d app wiring, Audio/FX/Scripting UI, FBX/VRM CTest samples, and clean VM install/signing keep remaining boxes unticked `R-01`) — not certified for AMD hardware, no test unit (`ADR-0010`, R-15)**
+- Note: Wait items remaining open after Phase C are documented in section 5 (`A7-05`, `A7-07..11`, `A7-13`, `A7-15..17`, `M7-18` clean VM & signing). Section 1 below reflects the earlier M7 snapshot prior to `29845a5`; see section 5 for final Phase C measurements.
 
 ## 1. Gate Summary
 
@@ -53,3 +53,16 @@
 - `packaging/windows/dsd-umbra.wxs`: changed WiX `Exclude` attribute to nested `<Exclude Files="..."/>` element.
 - `tools/package_windows.ps1`: added 500 ms handle-release pause after `--info` before `Compress-Archive`.
 - `cpp/model_3d/src/model_3d.cpp`: updated `verify_ozz_runtime()` to compare wrapper output against `ozz`'s own `SamplingJob`/`LocalToModelJob` reference (`<= 1e-5f`).
+
+---
+
+## 5. Phase C Verification Update (2026-12-20, post `21ab483` / `29845a5`)
+
+- **Deliver CLI ProRes 422 HQ (`F2`, `M7` Gate Row 3)**: Rewired `--render` `!with_alpha` ProRes through `shaders/codec/prores_pack_rgba.wgsl` + `fdct8x8` + `prores_slice_bits` + pipelined T4 slice encoder (`gpu-prores`, zero host readback) and mixed real timeline audio via `umbra-audio` (`A7-01`). Final release measurement:
+  - `target\release\umbra-app.exe --render tests/projects/deliver_reference.umbra --timeline Main --preset prores-422-hq --out target/m7_prores.mov`: **`delivered 48 frames (2.28x realtime)`** (`>= 2.0x` target passed).
+  - `--probe target/m7_prores.mov`: `codec="prores"`, `profile="HQ"`, `profile_fourcc="apch"`, `pixel_format="yuv422p10le"`, `bit_depth=10`, `1920x1080`, `24/1`, `duration_frames=48`, `audio_channels=2`, `audio_sample_rate=48000`, `audio_duration_samples=96000`, `bt709`.
+- **Deliver Presets (`A7-01..04`, `A7-06`, `VG-DLV-001`)**: `deliver_presets` (`1/1`, `29.31 s` release) verifies all 10 built-in presets over 5 s (`120` frames) with real WAV sine track mixing, `<= 0.1 LU` loudness parity, unknown `--timeline` failure & alternate selection, EXR `F16` scene-linear + chromaticities + real alpha, atomic `.part` PNG sequences with real alpha, ProRes 422 HQ luma, and ProRes 4444 4:4:4 + alpha (`> 900` left, `< 100` right).
+- **Assimp/`ozz` independent T/R/S channels & `VG-STG-009` (`A7-18`, `A7-19`)**: Split `AnimationClip` into `TranslationKey`/`RotationKey`/`ScaleKey` with rest-pose fallback; CTest `windows-full` passes `11/11` (`1.07 s` incl. `model3d_split_channel_unequal_key_counts`). `flat3d_toon_gpu` (`2/2`) passes across all 5 local adapters including `stage_vg_stg_009_gltf_fox_and_cesium_man_animate` on downloaded `Fox.glb` (`SHA256 D97044E701822BAC5A62696459B27D7B375AADA5DE8574ED4362EDBBA94771F7`, `rel=5.12e-4`) and `CesiumMan.glb` (`SHA256 B7001EAEEA8254BD44773BCD247E78696D94169388FBB2A1800FC69434E777D9`, `rel=4.43e-4`), documented in `SPEC_STAGE 14`.
+- **Audio (`A7-12`, `A7-14`)**: `umbra-audio` release `30/30` (`0.62 s`); `rt_safety` `2/2` (`55.20 s` release; `AllocDisabler` enforced in debug CI `G3` for 10-min 32-track `BusRouter`); 4x polyphase true-peak `Limiter` verified.
+- **Packaging (`M7-18`, `A-L-01..09`)**: `tools/package_windows.ps1` (hardened with AV scan retry on `Compress-Archive`) built `dist\latest\` (`BUILD-INFO.txt`, `licenses\`, FFmpeg configure line, 27 static-import DLLs, excluding `_upstream` fonts), verified `--info`, `--validate-shaders` (`50/50`), and `--render-test solid_grey.umbra`; emitted `DSD-Umbra-0.0.1-win-x64-portable.zip` (`30,821,645` B) and WiX `5.0.2.0` `DSD-Umbra-0.0.1-win-x64.msi` (`26,599,424` B). `WindowsSandbox.exe` is absent on this host (`Test-Path` -> `False`, `Get-WindowsOptionalFeature` requires elevation, `vmms` not running), so clean VM testing & EV/OV signing remain open for the Licensor (`M7-18` stays `[ ]`).
+- **Remaining M7 work (`TASKS.md` boxes `[ ]`)**: `RenderQueue` background UI (`A7-05`), imported `Flat3d` model skinning in Stage runtime (`A7-07`/`A7-08`) & `toon_glb` golden (`A7-09`), `Rig2d` UI/runtime wiring (`A7-10`), `Audio` page bus/EQ/dynamics UI (`A7-11`), full Tech 3341 suite (`A7-13`), live FX hot-reload & EMAD 12.5 console (`A7-15`/`A7-16`), FBX bone count & VRM sample CTest (`A7-17`), and clean VM / signing (`M7-18`). `rig_editor.rhai` passes in release `--gui-smoke` (`p95=0.973 ms`).

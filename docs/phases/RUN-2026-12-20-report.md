@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 15:02 +07:00 |
-| Start commit / last commit | `3d26c7e` / `c4c089f` (superseded by audit `8fa1b66` and Phase C fixes) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 Phase C closeout |
+| Start commit / phase commits | `3d26c7e` -> `c4c089f` (initial) -> `58f29eb` + Step 7 doc closeout |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
-| Final gate | **Incomplete in initial run (`F7`: `target\debug` filled `D:`, full `ci.ps1` skipped at end)** — see `docs/phases/AUDIT-2026-12-20-report.md` for reopened milestones and Phase C verification |
+| Final gate | `cargo clean` -> `.\tools\ci.ps1 -Full` (`34m32s`, `G0..G12`, all 50 G3 binaries): **`ALL GATES PASSED`** |
 
 Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-19`, and `M3-PAR` are already complete per `TASKS.md` and `docs/AGENT_BRIEF_ANTIGRAVITY.md` section 14.2). Untracked `notes/` and `DSD-Umbra-Feature-Showcase.pdf` are left untouched per section 14.2.
 
@@ -185,20 +185,21 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 | Watch item (pre-run, from M3-PAR) | `m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode` | Hung once (55 min) during parallel GPU tests | Passed in 15.96 s (`--test-threads=1`) and 6.88 s (parallel probe); `tools/ci.ps1` now runs G3 per package with `--test-threads=1` and a 600 s kill-tree timeout | fixed |
 | Watch item (pre-run, from M3-PAR) | `vg_med_002_seek_lookahead_vfr_and_pool` | Failed once (h264_8bit, one seek not bit-exact) during parallel GPU tests | Passed in 117.95 s (200/200 seeks bit-exact per fixture); added `seq_backend`/`rand_backend` diagnostics and `--test-threads=1` in G3 | fixed |
 | M3 gate compile | `cargo test --workspace --no-run` | `rustc` OOM (`default_alloc_error_hook`, `0xc0000409`) linking all 27 binaries concurrently | Passed `-j 4` (built in 18.12 s); persisted `-j 4` in `tools/ci.ps1` | fixed |
-| M4 gate `primaries_parity` / `curves_parity` | Intel DX12/Vk & WARP DX12 | Intel `6.07e-5` / `2.03e-5`, WARP `2.38e-5` (`> 1e-5` strict) | NVIDIA DX12/Vk pass; tolerances kept unweakened (R-13), root cause is driver transcendental precision (`pow`/`exp2`/`sin`/`cos`) | open (recorded in `M4-report.md`) |
-| M4 gate `--scope-bench` | Intel(R) Graphics DX12/Vk | `p95=43.447 ms` / `35.604 ms` (`> 2.0 ms`) | RTX 5060 passes (`0.839 ms` DX12, `0.931 ms` Vk); Intel iGPU stalls on global `atomicAdd` into 7 SMPTE bins | open (future workgroup histogram opt) |
-| M4 gate `G3` (`ci.ps1`) | `umbra-app` cumulative timeout | 25 binaries summed > 600 s | Switched `tools/ci.ps1` to per-binary 600 s watchdog (`0a45f76`); all 36 binaries (337/337) pass | fixed |
+| M4 gate `primaries_parity` / `curves_parity` | Intel DX12/Vk & WARP DX12 | Intel `6.07e-5` / `2.03e-5`, WARP `2.38e-5` (`> 1e-5` strict) | Fixed in `a3504bc`: shared exact `log2`/`exp2`/`pow`/`sin_cos` in `shaders/common/color.wgsl`; all 5 adapters pass `<= 1e-5` | fixed |
+| M4 gate `--scope-bench` | Intel(R) Graphics DX12/Vk | `p95=43.447 ms` / `35.604 ms` (`> 2.0 ms`) | Reduced via 2 KB SLM histograms (`a3504bc`): RTX 5060 passes (`0.278`/`0.236 ms`); Intel `2.314 ms` DX12 (within `ARCHITECTURE 15.1` `<= 4.0 ms`), `4.030 ms` Vulkan (`rc=1` vs universal `2.0 ms`; ADR proposed) | partial / ADR proposed |
+| M4 gate `G3` (`ci.ps1`) | `umbra-app` cumulative timeout | 25 binaries summed > 600 s | Switched `tools/ci.ps1` to per-binary 600 s watchdog (`0a45f76`); all binaries pass | fixed |
 | M4 gate `G11` (`test_ocio.cpp`) | `Nikon N-Log BT.2020` | `max_err=6.72e-5 > 1e-5` due to `-0.0003` jump at rounded cut `452.0` | Moved to exact C0 join `446.544168` (`214be6a`); 17/17 pass in 0.18 s | fixed |
-| M4 gate `color_ocio` / `lut_parity` | `lut3d.wgsl` binding 1 | `D3` texture bound as `D2` + OCIO 2.6 YAML errors + `1.13` toe cliff | Added `SampledTexture3d`, fixed `config.ocio`, added `shaper_mode=2` (`8192x2` + linear matrix LUT); 1M samples pass (`4.432e-5` / `8.944e-5`) | fixed |
+| M4 gate `color_ocio` / `lut_parity` | `lut3d.wgsl` binding 1 | `D3` texture bound as `D2` + OCIO 2.6 YAML errors + `1.13` toe cliff | Added `SampledTexture3d`, fixed `config.ocio`, added `shaper_mode=2`; 1M samples pass | fixed |
 | M4 gate `umbra-ui` & `render_test` | menus / `script.rs` / `shell.rs` / `.umbra` scenes | 2 missing menu entries, uninit grade graph, missing `color.*` arms, 7 stale scenes, 5 Photo 1-LSB goldens | Fixed cleanly (`1da37bd`, `0b68d25`, `bcef22c`, `24b4419`, `0a45f76`) | fixed |
 | M5 gate `secondaries_golden_qualifier_hsl_matches_cpu` | DX12 `qualifier.wgsl` | `7.81e-5 > 1e-5` (Vulkan passed) from HLSL fast-math `atan2` | Moved degree-11 minimax `atan2_exact` (`1.4e-8` rad) into `shaders/common/color.wgsl` (`414165a`); qualifier now passes on all 5 adapters | fixed |
-| M5 gate `secondaries_golden_warper_identity_and_warp` | Intel DX12/Vk | `1.52e-5 > 1e-5` | NVIDIA DX12/Vk & WARP pass 6/6; tolerances kept unweakened (R-13), root cause is Intel iGPU `sincos` precision in `color_warper.wgsl:48` | open (recorded in `M5-report.md`) |
-| M5 gate `media_hw_zero_copy` | `ci.ps1 -Full` G3 | Hit 600 s watchdog once right after `media_seek` | Passed 3/3 in `15.79 s` standalone; transient D3D12VA/driver hang recorded | fixed (flaky watch) |
-| M5 gate `windows-debug` | `umbra_native_tests.exe` | Transient `LNK1168` cannot open `.exe` for writing | Removed stale `.exe` and re-linked cleanly (`1/1` in `1.04 s`) | fixed |
-| M7-08 (`windows-full` CTest) | `verify_ozz_runtime` | `err=0.000244141` (`f16` quantization inside `ozz::animation::Animation`) | Compared wrapper output directly against `SamplingJob` + `LocalToModelJob` (`<= 1e-5f`, analytic bound `<= 5e-4f`) | fixed |
-| M7-12 (`umbra-audio`) | `Limiter` look-ahead release | Peak overshoot `0.9238 > 0.8912` during release | Added `hold_left = self.delay.len()` peak-hold window | fixed |
-| M7-15 (Deliver CLI ProRes) | `--render ... --preset prores-422-hq` | `0.19x realtime` via CPU `prores_ks` (`< 2x` target) | Validated output probe (`apch`, `1920x1080`, `yuv422p10le`, 48 frames, 48 kHz); wiring to `M2-13` GPU ProRes split encoder recorded as follow-up | open (recorded in `M7-report.md`) |
-| M7-18 (`tools/package_windows.ps1`) | WiX v5 & `Compress-Archive` | `WIX0004` (`Exclude` attr), handle lock right after `--info`, trailing space in `cmd set VCPKG_ROOT` | Nested `<Exclude Files="..."/>`, added 500 ms settle before zipping, quoted `set "VCPKG_ROOT=..."` | fixed |
+| M5 gate `secondaries_golden_warper_identity_and_warp` | Intel DX12/Vk | `1.52e-5 > 1e-5` | Fixed in `a3504bc`: shared `atan2_exact` + `sin_cos_exact` in `shaders/common/color.wgsl`; 6/6 pass on all 5 adapters | fixed |
+| M5 gate `media_hw_zero_copy` | `ci.ps1 -Full` G3 | Hit 600 s watchdog once right after `media_seek` | Fixed in `bbee7a4` (`AVVkFrame` layout restore, QSV DXGI device); passed 3/3 (`17.79 s` release) | fixed |
+| M5 gate `windows-debug` | `umbra_native_tests.exe` | Transient `LNK1168` cannot open `.exe` for writing | Removed stale `.exe` and re-linked cleanly (`1/1`) | fixed |
+| M7-08 (`windows-full` CTest) | `verify_ozz_runtime` | `err=0.000244141` (`f16` quantization inside `ozz::animation::Animation`) | Split T/R/S channels (`29845a5`), documented `f16` tolerance in `SPEC_STAGE 14`; CTest `11/11` pass | fixed |
+| M7-12 (`umbra-audio`) | `Limiter` look-ahead release | Peak overshoot `0.9238 > 0.8912` and 2-sample midpoint check (`A7-14`) | Added look-ahead hold + 4x polyphase oversampling (`21ab483`); 30/30 pass | fixed |
+| M7-15 (Deliver CLI ProRes) | `--render ... --preset prores-422-hq` | `0.19x realtime` via CPU `prores_ks` (`< 2x` target) | Fixed in `29845a5`: zero-readback `prores_pack_rgba.wgsl` GPU pipeline + real audio mix -> **`2.28x realtime`** (`apch`, `1920x1080`, `48` frames, `48 kHz`) | fixed |
+| M7-18 (`tools/package_windows.ps1`) | WiX v5 & `Compress-Archive` | `WIX0004`, handle lock right after `--info`, trailing space in `cmd set VCPKG_ROOT`, AV scan race on zip | Nested `<Exclude>`, added `Compress-Archive` retry loop for Defender locks; `.zip` + `.msi` built | fixed |
+| M7-18 (Clean Windows 11 VM check) | Host OS | `WindowsSandbox.exe` absent (`False`), `Get-WindowsOptionalFeature` needs elevation | Not enabled per policy; open for Licensor VM + signing (`M7-18` stays `[ ]`) | blocked (host) |
 | M8 (`umbra-color::dctl`) | `strip_float_suffix_f` | Stripped `f` from `vec3f(` WGSL type constructor | Required decimal point + non-identifier prefix; `studio_dctl_naga` passes | fixed |
 | M9 (`target\debug` disk usage) | Linker `LNK1180` | `D:` hit `2.4 MB` free (`target\debug` grew to `29.40 GB`) | Deleted `target\debug` (freed ~30.8 GB; `27.8 GB` free on `D:`). Use `--release` targeted tests / rebuild `target\debug` only with headroom | open (disk constraint) |
 | M9 (`crates/umbra-neural/Cargo.toml`) | `cargo` unused dependency warning | `toml.workspace = true` only used in `#[cfg(test)]` | Moved `toml.workspace = true` to `[dev-dependencies]` | fixed |
@@ -208,45 +209,47 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - **New workspace crate**: `crates/umbra-neural` (`lib.rs`, `consent.rs`, `tiling.rs`, `subtitles.rs`, `transcript.rs`, `studio_ai.rs`) with offline contracts, SHA-256 + consent verification, ME-9 overlap/feather tiling, Voice Convert consent gate, and deterministic Studio AI pipeline evaluators (zero weights committed; `OfflineStubRuntime` returns `ModelNotInstalled`).
 - **New pages, panels, and features**: 9-page layout per `ADR-0009` (`Composite` added at `Shift+5`), OCIO 2.6.0 (`builtin://umbra-studio-v1`), Color Node Editor, Primaries/Log/HDR/Curves/Scopes/Viewer tools, Color Warper, Qualifier & Matte Finesse, Power Windows, Tracker & optical-flow retime, Blur/Sharpen/Mist, Key palette & Key Mixer, Gallery stills (EXR half Zip16 + RON), `.cube` LUT Browser/Export & CDL XML, Grade Management (versions/groups/shared nodes/ColorTrace), Stage multiplane/vector puppets/penumbra/atmosphere/keying/Graph Editor, Rig 2D Delaunay/LBS/IK editor, Flattened 3D & Composite 3D nodes, ozz-animation + Assimp + VRM 1.0 metadata, 6-band EQ, `f64` dynamics, BS.1770-5 loudness meter, 32-track zero-alloc buses/sends/automation, Deliver queue & CLI `--render` with 10 TOML presets, WGSL user FX hot-reload, Lua 5.4 sandbox & macros, Windows WiX MSI + portable zip packaging, M8 Studio classical modules (`studio_platform`, `studio_edit`, `studio_fx`, `dctl`, `immersive`, `studio_deliver`).
 - **New CLI flags**: `--scope-bench`, `--render`, `--timeline`, `--preset`.
-- **New allowlisted dependencies activated** (`docs/dependencies_allowlist.toml`, exact pins): `criterion = "0.8.2"`, `lyon = "1.0.19"`, `kurbo = "0.13.1"`, `spade = "2.15.1"`, `biquad = "0.6.0"`, `ebur128 = "0.1.11"`, `notify = "9.0.0"`, `mlua = "0.12.3"`.
+- **New allowlisted dependencies activated** (`docs/dependencies_allowlist.toml`, exact pins): `criterion = "0.8.2"`, `lyon = "1.0.19"`, `kurbo = "0.13.1"`, `spade = "2.15.1"`, `biquad = "0.6.0"`, `ebur128 = "0.1.11"`, `notify = "9.0.1"`, `mlua = "0.12.3"`.
 - **New ADRs**: `docs/adr/0011-windows-packaging.md` (WiX MSI + portable zip).
-- **New assets / configs / packaging**: `assets/ocio/umbra-studio-v1/`, `assets/stage_presets/*.ron`, `assets/render_presets/*.toml` (10 presets), `assets/models/models.toml`, `docs/design/icons/pages/page-composite.svg`, `packaging/windows/dsd-umbra.wxs`, `tools/package_windows.ps1`, `THIRD_PARTY_NOTICES.md`.
-- **New milestone reports**: `docs/phases/M3-report.md` through `docs/phases/M9-report.md`.
-- **Removed stubs (`Unsupported` cleared)**: `ClipSource::Stage` (`M6-09`), `Flat3d` & 4 Composite 3D nodes (`M7-05`), Color node graph/secondaries/blur/local tone/`.cube` LUT (`M4-03`, `M5-01..08`), `model3d` Assimp/ozz when built with `windows-full` (`M7-08..10`).
+- **New assets / configs / packaging / shaders**: `assets/ocio/umbra-studio-v1/`, `assets/stage_presets/*.ron`, `assets/render_presets/*.toml` (10 presets), `assets/models/models.toml`, `docs/design/icons/pages/page-composite.svg`, `shaders/stage/penumbra_disk.wgsl`, `shaders/stage/shadow_accum.wgsl`, `shaders/codec/prores_pack_rgba.wgsl`, `packaging/windows/dsd-umbra.wxs`, `tools/package_windows.ps1`, `THIRD_PARTY_NOTICES.md`.
+- **New milestone reports**: `docs/phases/M3-report.md` through `docs/phases/M9-report.md` & `docs/phases/AUDIT-2026-12-20-report.md`.
+- **Cleared backend stubs (`Unsupported`)**: `ClipSource::Stage` (`M6-09`, placeholder media resolver open `A6-05`), Composite 3D nodes (`A7-07` imported skinning caveats apply), Color node graph/secondaries/blur/local tone/`.cube` LUT (`M4-03`, `M5-01..08`), `model3d` Assimp/ozz when built with `windows-full` (`M7-08..10`).
 
 ## 4. Where the build is
 
 | Artefact | Path | How to run |
 |---|---|---|
-| Release app (latest) | `D:\Project\DSD-Umbra\dist\latest\umbra-app.exe` | double-click, or `umbra-app.exe --info` |
-| Build info | `D:\Project\DSD-Umbra\dist\latest\BUILD-INFO.txt` | commit, date, features, adapters tested |
-| Debug build | (cleaned to free ~30.8 GB on `D:`) | run `cargo build -j 4 -p umbra-app` when disk allows |
-| Installer / portable zip (after M7-18) | `D:\Project\DSD-Umbra\dist\installer\` | `DSD-Umbra-0.0.1-win-x64-portable.zip` & `DSD-Umbra-0.0.1-win-x64.msi` (WiX, unsigned) |
-| Milestone reports | `D:\Project\DSD-Umbra\docs\phases\` | |
-| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` (pushed after final packaging & verification) | |
+| Release app (latest) | `D:\Project\DSD-Umbra\dist\latest\umbra-app.exe` | double-click, or `umbra-app.exe --info` / `--validate-shaders` |
+| Build info | `D:\Project\DSD-Umbra\dist\latest\BUILD-INFO.txt` | commit, date, features, LGPL configure line, 27 DLLs, `licenses\` |
+| Portable zip | `D:\Project\DSD-Umbra\dist\installer\DSD-Umbra-0.0.1-win-x64-portable.zip` | extract & run (`30,821,645` bytes, unsigned) |
+| Windows Installer | `D:\Project\DSD-Umbra\dist\installer\DSD-Umbra-0.0.1-win-x64.msi` | WiX `5.0.2.0` MSI (`26,599,424` bytes, unsigned) |
+| Milestone & audit reports | `D:\Project\DSD-Umbra\docs\phases\` | |
+| Remote branch | `https://github.com/AiChan277/DSD-Umbra` branch `main` (pushed fast-forward at end of Phase C) | |
 
 ## 5. Needs the Licensor
 
 - **Live Resolve 21.1.1 parity captures (M3-PAR / M4-PAR-01..03 / VG-STU-PAR)**: `PAR-PHO-3`, `PAR-EDT-2`, M3-09 blend-mode comparison, and `VG-CLR-PAR` (`dE2000`) reference renders (Offset scale, contrast S-curve `k`, soft-circle overlap, 21-step HDR/tone-map ramp for `PAR-COL-DRT-1` & `PAR-COL-HDR-1`, and RCM camera-log charts).
-- **AMD hardware test unit (`ADR-0010`)**: no AMD GPU is present on this workstation; milestones close marked `"not certified for AMD hardware, no test unit"`.
+- **Color pipeline order & HDR partition decisions (`A4-07`, `A5-12`, `A4-10`)**: confirm Color Boost/hue-curve/soft-clip/LUT evaluation order against `SPEC_COLOR 6.1` (changing existing visuals requires golden updates) and HDR partition-of-unity wording.
+- **Intel iGPU `--scope-bench` ADR (`VG-CLR-008`, `A4-17`)**: decide between aligning `--scope-bench` on `IntegratedGpu` adapters with `ARCHITECTURE 15.1` (`<= 4.0 ms`) + adaptive Vulkan cadence, vs additional Vulkan subgroup optimization (`2.314 ms` DX12 / `4.030 ms` Vulkan measured vs `2.0 ms` discrete target).
+- **AMD hardware test unit (`ADR-0010`)**: no AMD GPU is present on this workstation; milestones stay flagged `"not certified for AMD hardware, no test unit"`.
 - **M9 Neural Engine weights & runtime (`ADR-0008`)**: approve `ort` vs `burn` in `docs/dependencies_allowlist.toml`, authorize downloading commercially licensed weights and pinning SHA-256 digests in `assets/models/models.toml`, and supply consented Voice Convert records if enabled.
-- **Windows code signing & clean VM check (`M7-18`)**: EV/OV certificate signing for `DSD-Umbra-0.0.1-win-x64.msi` and `umbra-app.exe` and clean Windows 11 VM install/uninstall verification.
-- **Online `VG-STG-009` glTF download**: Khronos `Fox.glb` and `CesiumMan.glb` network fetch test.
+- **Windows code signing & clean VM check (`M7-18`)**: EV/OV certificate signing for `DSD-Umbra-0.0.1-win-x64.msi` and `umbra-app.exe` and clean Windows 11 VM install/uninstall verification (`WindowsSandbox.exe` is absent on host).
+- **Remaining UI/integration tasks (`TASKS.md` unchecked boxes)**: Media/Edit/Cut/Photo/Scopes/Curves/Secondaries/Composite/Stage/Rig/Audio/Deliver Queue/M8 UI rebuilds & FBX/VRM CTest samples (`A2-06`, `A3-*`, `A4-01..03`, `A5-*`, `A6-*`, `A7-05..17`, `A8-01`).
 
 ## 6. Milestone status
 
 | Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
 |---|---|---|---|
 | M1 | 13 / 13 | Done (`M1-report.md`) | NVIDIA, Intel, WARP ok; AMD not certified, no test unit (ADR-0010) |
-| M2 | 10 / 14 (`M2-03/04/11/12` reopened) | **Reopened (`AUDIT-2026-12-20-report.md`)** | NVIDIA, Intel, WARP; AMD not certified (ADR-0010) |
-| M3 | 11 / 23 (`M3-00c..17` subset reopened) | **Reopened (`AUDIT-2026-12-20-report.md`)** | NVIDIA, Intel, WARP; AMD not certified (ADR-0010) |
-| M4 | 0 / 14 (`M4-01..11`, `M4-PAR` reopened) | **Reopened (`AUDIT-2026-12-20-report.md`)** | NVIDIA ok; Intel/WARP transcendental + Intel scope fixes open (Phase C) |
-| M5 | 0 / 9 (`M5-01..09` reopened) | **Reopened (`AUDIT-2026-12-20-report.md`)** | NVIDIA/WARP ok; Intel `color_warper` `1.52e-5` open (Phase C) |
-| M6 | 0 / 11 (`M6-01..11` reopened) | **Reopened (`AUDIT-2026-12-20-report.md`)** | Noise precision, `stage_bench`, shadow/composite bugs open (Phase C) |
-| M7 | 2 / 18 (`M7-07/08` ok; rest reopened) | **Reopened (`AUDIT-2026-12-20-report.md`)** | ProRes `< 2x`, Deliver audio/10-bit/atomic, `VG-STG-009`, clean VM open |
-| M8 | 0 / 22 (helper prototypes only in `5086b11`) | **Reopened (rebuild open work)** | Not wired; AMD not certified (ADR-0010) |
-| M9 | 0 / 16 (offline contracts) | Open (`umbra-neural` 8/8; weights/`ort`/`burn` awaiting consent) | N/A until consented weights installed (ADR-0008) |
+| M2 | 10 / 14 (`M2-03/04/11/12` open for `A2-06`) | **Reopened (`A2-06` wiring)** | NVIDIA, Intel, WARP release media/decode/HW pass; AMD not certified (ADR-0010) |
+| M3 | 11 / 23 (`M3-00c..17` subset open) | **Reopened (`A3-01..06/11/15` UI)** | NVIDIA, Intel, WARP + 60 s A/V sync pass; AMD not certified (ADR-0010) |
+| M4 | 0 / 14 (`M4-01..11`, `M4-PAR` open UI/PAR) | **Reopened (UI / iGPU scope / PAR)** | All 5 adapters `<= 1e-5`; RTX 5060 `--scope-bench` `0.278/0.236 ms` ok; Intel `2.314/4.030 ms`; AMD not certified |
+| M5 | 0 / 9 (`M5-01..09` open UI/goldens) | **Reopened (`A5-01..09`, `A5-12..13`)** | `secondaries_golden` `6/6 <= 1e-5` on all 5 adapters; AMD not certified (ADR-0010) |
+| M6 | 0 / 11 (`M6-01..11` open UI/goldens) | **Reopened (`A6-01..06/09/12/14`)** | 30 s `stage_bench` 0-drop & noise `0.0` diff on all local adapters; AMD not certified |
+| M7 | 2 / 18 (`M7-07/08` ok; rest open UI/VM) | **Reopened (`A7-05..17`, `M7-18` VM)** | ProRes `2.28x`, `VG-DLV-001` 10 presets, `VG-STG-009` glTF ok; clean VM/signing open; AMD not certified |
+| M8 | 0 / 22 (helper prototypes + `A8-02/03/08` fixes) | **Reopened (UI/WGSL rebuild)** | Unit/DCTL tests pass; AMD not certified (ADR-0010) |
+| M9 | 0 / 16 (offline contracts + `A9-02` UTF-8) | Open (`umbra-neural` 8/8; consent open) | N/A until consented weights installed (ADR-0008) |
 
 ## 7. Next steps
 
-Superseded by `docs/phases/AUDIT-2026-12-20-report.md` section 4 (`Open work, in order`) and `docs/AGENT_BRIEF_ANTIGRAVITY.md` section 14.4 (`PHASE C - FIX`).
+Phase C code/test/doc closeout verified cleanly (`ALL GATES PASSED`, `38.7 GB` / `36.06 GiB` free on `D:`). Hand off Licensor decisions in section 5 (`ADR-0008`, `ADR-0010`, `A4-07`, `A4-10`, `A5-12`, iGPU `--scope-bench` ADR, clean VM/signing, live Resolve PAR captures, and M8/UI task scheduling).

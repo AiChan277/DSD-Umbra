@@ -1,6 +1,6 @@
 # Audit 2026-12-20
 
-State: **audit recorded, fixes not started.** Audited commit: `c4c089f`.
+State: **Phase C fixes applied (`cec7f00..58f29eb`) and verified green on clean `.\tools\ci.ps1 -Full` (`ALL GATES PASSED`).** Initial audited commit: `c4c089f`.
 
 ## 1. What was checked, and how
 
@@ -193,3 +193,27 @@ The "fix" column is the proposed fix. None is applied except the unticked boxes 
 - Do not distribute `dist/latest` before A-L-01 to A-L-03 are fixed (missing licence texts).
 - Order of operations in the colour pipeline (A4-07, A5-12) and the HDR partition wording need a decision.
 - Open outside this repository: M7-18 clean VM and signing, M4-PAR sessions in Resolve, M9 runtime and models.
+
+---
+
+## 6. Phase C Resolution Status (2026-12-20)
+
+| Group / Findings | Status | Commit(s) | Verification Summary |
+|---|---|---|---|
+| `F4`, `F5`, `A-L-04..07` (allowlist, ADRs, deny) | **Fixed** | `cec7f00`, `7693215` | `dependencies_allowlist.toml` (`notify 9.0.1`, `rubato 5.1.1`, `opus`/`vpx`, `assert_no_alloc BSD-1-Clause`); `docs/README.md` (`0001..0011`); `cargo deny check` wired in CI |
+| `A-L-01..03`, `A-L-08..10`, `A7-21` (packaging/notices) | **Fixed** | `62f4c98`, `58f29eb` | `THIRD_PARTY_NOTICES.md`, `licenses\`, FFmpeg configure line, 27 static DLLs, `_upstream` excluded; `package_windows.ps1` AV handle retry -> `.zip` + `.msi` verified |
+| `F6`, `A-D-01..17`, `A4-15`, `A6-16`, `A7-20`, `A7-22`, `A8-11`, `A9-03` | **Fixed** | `7693215`, Step 7b | Specs, `STATUS.md`, `TASKS.md` filters, `README.md`, `M2..M9`, `RUN-2026-12-20-report.md` aligned cleanly (`R-05`, `R-20`) |
+| `A-G-01..05`, `A-G-08`, `A-G-10`, `A-G-14..15`, `A3-08..09`, `A6-13` | **Fixed** | `50c150e`, `513dc1c`, `bbee7a4` | `.github/workflows/ci.yml` updated (WARP, `--test-threads=1`, `cargo-deny`, awaiting post-push GH Actions run); `-Full` builds `windows-full` + fixtures before `G3`; `UMBRA_REQUIRE_FULL_BACKENDS=1`; strict `G5`; `GpuConfig::from_env()`; `2000` edit fuzz; all 6 `.rhai` scripts + `wayang_two_lamps_colored` golden compare in tests; clean cumulative `.\tools\ci.ps1 -Full` completed G3 (`50` binaries, `1,655.0 s`, `media_hw_zero_copy` `19.5 s`) with zero hangs |
+| `A2-01..05`, `A2-10` (Media decode/HW/metrics) | **Fixed** | `bbee7a4` | `--decode-bench` clip-clock drop counter + `>= 24 fps` check (60 s: `397.75 / 318.26 / 80.21 / 54.33 fps`, `0` drops, `0` CPU copies); `1e-3` relative floor; per-adapter QSV/Vulkan assertions; 5 DNxHR profiles & B-frame/lookahead tested (`hw_codec_probe` `1/1`, `media_hw_matrix` `2/2`, `media_hw_zero_copy` `3/3`, `media_prores_dnx_gpu` `4/4`) |
+| `A3-07`, `A3-12..14`, `A7-12`, `A7-14` (Sync, Audio RT, UI) | **Fixed** | `21ab483` | `--av-sync-test --seconds 60` (`max_offset=5.095 ms`, `drift=-0.3569 ms/min`, `0` underruns); undoable markers; audible fallback notice; inspector step-down; `rt_safety` 10-min `BusRouter` (`AllocDisabler` in debug CI `G3`); 4x polyphase true-peak `Limiter` |
+| `F3`, `A4-04`, `A4-16`, `A5-03`, `A5-10`, `A5-11`, `A5-14` (Color parity) | **Fixed** | `a3504bc` | Shared WGSL `log2`/`exp2`/`pow`/`sin_cos`/`atan2` in `shaders/common/color.wgsl`; out-of-range curve extrapolation; Matte Finesse spec order; per-channel sharpen & LUT domain; all Color + Secondaries parity tests pass (`<= 1e-5` unweakened) on NVIDIA DX12/Vk, Intel DX12/Vk, WARP DX12 |
+| `A4-17` (Scopes perf `VG-CLR-008`) | **Partial (`RTX ok`, `Intel ADR`)** | `a3504bc` | 2 KB SLM histograms: RTX 5060 passes (`p95=0.278 ms` DX12, `0.236 ms` Vulkan `<= 2.0 ms`); Intel reduced ~19x to `2.314 ms` DX12 (within `ARCHITECTURE 15.1` `<= 4.0 ms`) & `4.030 ms` Vulkan (`rc=1` vs universal `2.0 ms`; ADR proposed for Licensor) |
+| `A6-07..08`, `A6-10..11`, `A6-14` (flicker), `A-G-07`, `A-G-09` (Stage) | **Fixed** | `a3504bc`, `5449524` | `shadow_accum.wgsl` multi-caster & unoccluded screen; `2^-21` bit-exact integer noise (`0.0` diff); HG `<= 1e-5` fog; `stage_keying` `<= 4/255` edge assert; single flicker eval; 30 s `stage_bench` **720 frames / 0 dropped** on all 4 HW adapters (`9.2..38.9 ms <= 41.67 ms`) |
+| `A8-02..03`, `A8-08`, `A9-02` (Studio/Neural fixes) | **Fixed** | `8e448fb` | `render.queue` `-32001` Unsupported; music retimer infinite loop fixed; 8-neighbor sorted median dead pixels; UTF-8 `.chars().count()` cue wrap |
+| `F2`, `A7-01..04`, `A7-06`, `A7-18..19` (Deliver CLI & glTF/`ozz`) | **Fixed** | `29845a5` | `--timeline` validation & real timeline audio mix; `VG-DLV-001` 10-preset test (`29.31 s`); float-precision packers + atomic `.part`; zero-readback `prores_pack_rgba.wgsl` CLI (**`2.28x realtime`** `apch` 48 f, 48 kHz); independent T/R/S `ozz` keys (`11/11` `windows-full` CTest); `VG-STG-009` `Fox.glb`/`CesiumMan.glb` across all 5 adapters (`SPEC_STAGE 14` updated) |
+| `F1` (`M8`), `A2-06`, `A3-01..06/11/15`, `A4-01..03/05..13`, `A5-01..02/04..09/12..13`, `A6-01..06/09/12/14`, `A7-05/07..11/13/15..17`, `M7-18` VM | **Open / Reopened** | — | Missing UI panels/live callers/goldens, M8 UI/WGSL rebuild (`M8-01..22` `[ ]`), M9 weights/consent (`ADR-0008`), `M7-18` clean VM check (`WindowsSandbox.exe` absent on host), `M4-PAR` live Resolve `dE2000`, `A4-07`/`A4-10`/`A5-12` Licensor decisions, AMD certification (`ADR-0010`) |
+
+### Closing Clean Gate (`Step 7c`)
+- Executed `cargo clean` (freed `23.4 GiB`) followed by `.\tools\ci.ps1 -Full` (`34m32s`, `exit 0`):
+  - `G0` (`0.9 s`): `check_gates: 0 violation(s)`; `G0.5` (`2.4 s`): `cargo deny` ok; `G1` (`2.5 s`): `cargo fmt --check` ok; `G2` (`308.1 s`): `cargo clippy -D warnings` ok; `G9..G11` (`windows-full` `1/1` in `3.93 s`); `G3` (`1,655.0 s`): all `50` workspace test binaries + doctests ok; `G4` (`0.3 s`): `50 passed, 0 failed` shaders; `G5` (`1.7 s`): headless CLI renders ok; `G6..G8` (`windows-debug` `1/1` in `0.99 s`); `G12` (`45.5 s`): `umbra-ffi` native backend `6/6` ok.
+  - Last line: `ALL GATES PASSED`
