@@ -276,5 +276,5 @@ ADR or PAR task that resolves it.
 | Spec | Deviation | Reason | Resolution |
 |---|---|---|---|
 | R-15 | Milestones close without AMD verification (M2 onward) | No AMD test unit, no budget for one | ADR-0010 (2026-12-18): "not certified for AMD hardware, no test unit"; AMD rows run when a unit exists |
-| EMAD 1.2, UI_TOKENS UI-P1 | The GUI shell has eight pages (Cut since M3-16, Photo since M3-17); the Composite page is missing, Stage still sits in the Shift+5 slot and `--gui-smoke` walks eight pages | ADR-0009 (2026-12-12) added the full Resolve 21 page set after the M1 shell was built | M6-10 (Composite, moves Shift+5 from Stage), M3-PAR (shortcuts) |
+| EMAD 1.2, UI_TOKENS UI-P1 | Nine pages live since M6-10 (Media, Photo, Cut, Edit, Composite, Stage, Color, Audio, Deliver; `Shift+5` moved from Stage to Composite) | ADR-0009 (2026-12-12) added the full Resolve 21 page set after the M1 shell was built | Resolved in M6-10 (`docs/phases/M6-report.md`) |
 | UI_TOKENS UI-P6 | Density at 3840x2160 with 200 % scaling not captured | No 200 % display on the build machine; `HiDpiMode::Locked` crashes in dear-imgui-winit 0.24 with viewports | Open: needs a 200 % display (not part of M3-PAR) |

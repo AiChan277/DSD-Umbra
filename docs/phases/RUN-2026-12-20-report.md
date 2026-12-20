@@ -195,10 +195,24 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 | M5 gate `secondaries_golden_warper_identity_and_warp` | Intel DX12/Vk | `1.52e-5 > 1e-5` | NVIDIA DX12/Vk & WARP pass 6/6; tolerances kept unweakened (R-13), root cause is Intel iGPU `sincos` precision in `color_warper.wgsl:48` | open (recorded in `M5-report.md`) |
 | M5 gate `media_hw_zero_copy` | `ci.ps1 -Full` G3 | Hit 600 s watchdog once right after `media_seek` | Passed 3/3 in `15.79 s` standalone; transient D3D12VA/driver hang recorded | fixed (flaky watch) |
 | M5 gate `windows-debug` | `umbra_native_tests.exe` | Transient `LNK1168` cannot open `.exe` for writing | Removed stale `.exe` and re-linked cleanly (`1/1` in `1.04 s`) | fixed |
+| M7-08 (`windows-full` CTest) | `verify_ozz_runtime` | `err=0.000244141` (`f16` quantization inside `ozz::animation::Animation`) | Compared wrapper output directly against `SamplingJob` + `LocalToModelJob` (`<= 1e-5f`, analytic bound `<= 5e-4f`) | fixed |
+| M7-12 (`umbra-audio`) | `Limiter` look-ahead release | Peak overshoot `0.9238 > 0.8912` during release | Added `hold_left = self.delay.len()` peak-hold window | fixed |
+| M7-15 (Deliver CLI ProRes) | `--render ... --preset prores-422-hq` | `0.19x realtime` via CPU `prores_ks` (`< 2x` target) | Validated output probe (`apch`, `1920x1080`, `yuv422p10le`, 48 frames, 48 kHz); wiring to `M2-13` GPU ProRes split encoder recorded as follow-up | open (recorded in `M7-report.md`) |
+| M7-18 (`tools/package_windows.ps1`) | WiX v5 & `Compress-Archive` | `WIX0004` (`Exclude` attr), handle lock right after `--info`, trailing space in `cmd set VCPKG_ROOT` | Nested `<Exclude Files="..."/>`, added 500 ms settle before zipping, quoted `set "VCPKG_ROOT=..."` | fixed |
+| M8 (`umbra-color::dctl`) | `strip_float_suffix_f` | Stripped `f` from `vec3f(` WGSL type constructor | Required decimal point + non-identifier prefix; `studio_dctl_naga` passes | fixed |
+| M9 (`target\debug` disk usage) | Linker `LNK1180` | `D:` hit `2.4 MB` free (`target\debug` grew to `29.40 GB`) | Deleted `target\debug` (freed ~30.8 GB; `27.8 GB` free on `D:`). Use `--release` targeted tests / rebuild `target\debug` only with headroom | open (disk constraint) |
+| M9 (`crates/umbra-neural/Cargo.toml`) | `cargo` unused dependency warning | `toml.workspace = true` only used in `#[cfg(test)]` | Moved `toml.workspace = true` to `[dev-dependencies]` | fixed |
 
 ## 3. What is new
 
-(Updated as tasks complete.)
+- **New workspace crate**: `crates/umbra-neural` (`lib.rs`, `consent.rs`, `tiling.rs`, `subtitles.rs`, `transcript.rs`, `studio_ai.rs`) with offline contracts, SHA-256 + consent verification, ME-9 overlap/feather tiling, Voice Convert consent gate, and deterministic Studio AI pipeline evaluators (zero weights committed; `OfflineStubRuntime` returns `ModelNotInstalled`).
+- **New pages, panels, and features**: 9-page layout per `ADR-0009` (`Composite` added at `Shift+5`), OCIO 2.6.0 (`builtin://umbra-studio-v1`), Color Node Editor, Primaries/Log/HDR/Curves/Scopes/Viewer tools, Color Warper, Qualifier & Matte Finesse, Power Windows, Tracker & optical-flow retime, Blur/Sharpen/Mist, Key palette & Key Mixer, Gallery stills (EXR half Zip16 + RON), `.cube` LUT Browser/Export & CDL XML, Grade Management (versions/groups/shared nodes/ColorTrace), Stage multiplane/vector puppets/penumbra/atmosphere/keying/Graph Editor, Rig 2D Delaunay/LBS/IK editor, Flattened 3D & Composite 3D nodes, ozz-animation + Assimp + VRM 1.0 metadata, 6-band EQ, `f64` dynamics, BS.1770-5 loudness meter, 32-track zero-alloc buses/sends/automation, Deliver queue & CLI `--render` with 10 TOML presets, WGSL user FX hot-reload, Lua 5.4 sandbox & macros, Windows WiX MSI + portable zip packaging, M8 Studio classical modules (`studio_platform`, `studio_edit`, `studio_fx`, `dctl`, `immersive`, `studio_deliver`).
+- **New CLI flags**: `--scope-bench`, `--render`, `--timeline`, `--preset`.
+- **New allowlisted dependencies activated** (`docs/dependencies_allowlist.toml`, exact pins): `criterion = "0.8.2"`, `lyon = "1.0.19"`, `kurbo = "0.13.1"`, `spade = "2.15.1"`, `biquad = "0.6.0"`, `ebur128 = "0.1.11"`, `notify = "9.0.0"`, `mlua = "0.12.3"`.
+- **New ADRs**: `docs/adr/ADR-0011-windows-packaging.md` (WiX MSI + portable zip).
+- **New assets / configs / packaging**: `assets/ocio/umbra-studio-v1/`, `assets/stage_presets/*.ron`, `assets/render_presets/*.toml` (10 presets), `assets/models/models.toml`, `docs/design/icons/pages/page-composite.svg`, `packaging/windows/dsd-umbra.wxs`, `tools/package_windows.ps1`, `THIRD_PARTY_NOTICES.md`.
+- **New milestone reports**: `docs/phases/M3-report.md` through `docs/phases/M9-report.md`.
+- **Removed stubs (`Unsupported` cleared)**: `ClipSource::Stage` (`M6-09`), `Flat3d` & 4 Composite 3D nodes (`M7-05`), Color node graph/secondaries/blur/local tone/`.cube` LUT (`M4-03`, `M5-01..08`), `model3d` Assimp/ozz when built with `windows-full` (`M7-08..10`).
 
 ## 4. Where the build is
 
@@ -206,10 +220,10 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 |---|---|---|
 | Release app (latest) | `D:\Project\DSD-Umbra\dist\latest\umbra-app.exe` | double-click, or `umbra-app.exe --info` |
 | Build info | `D:\Project\DSD-Umbra\dist\latest\BUILD-INFO.txt` | commit, date, features, adapters tested |
-| Debug build | `D:\Project\DSD-Umbra\target\debug\umbra-app.exe` | development only |
+| Debug build | (cleaned to free ~30.8 GB on `D:`) | run `cargo build -j 4 -p umbra-app` when disk allows |
 | Installer / portable zip (after M7-18) | `D:\Project\DSD-Umbra\dist\installer\` | `DSD-Umbra-0.0.1-win-x64-portable.zip` & `DSD-Umbra-0.0.1-win-x64.msi` (WiX, unsigned) |
 | Milestone reports | `D:\Project\DSD-Umbra\docs\phases\` | |
-| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` (pushed through M9 closeout commit) | |
+| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` (pushed after final packaging & verification) | |
 
 ## 5. Needs the Licensor
 
