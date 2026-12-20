@@ -14,6 +14,7 @@
 
 mod audio_out;
 mod blend;
+mod color_graph_gpu;
 mod gui;
 mod hardware;
 mod layers;

@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 07:57 +07:00 |
-| Start commit / last commit | `3d26c7e` / `9cba7ab` (committing M4-02) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:00 +07:00 |
+| Start commit / last commit | `3d26c7e` / `d329fb9` (committing M4-03) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -21,7 +21,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-02 Colour science and output spaces - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `crates/umbra-color/src/color_mgmt.rs` (`TransferKind`, `OutputTransform`, `umbra_tone_map`, `gamut_compress`, `apply_output_transform`), `crates/umbra-color/src/transfer.rs` (`gamma22`), `crates/umbra-color/src/lib.rs`, `crates/umbra-color/src/ycbcr.rs` (`InputTransfer::Gamma22`, `is_analytic_color_space`), `crates/umbra-core/src/project.rs` (`OutputDrt`, `GamutMapping`, `LutProcessSpace`, `ColorManagement` on `ProjectSettings`), `shaders/common/color.wgsl` (`gamma22_encode`/`decode`), `shaders/color/csc.wgsl` (case 7, `mode: vec4f`, `umbra_tone_map`, `gamut_compress`), `crates/umbra-gpu/tests/gpu_engine.rs`, `crates/umbra-app/src/media_color.rs`, `crates/umbra-app/src/media_source.rs` (`ocio_input_color_space`, `ocio_working_linear_space`, `loaded_frame_to_cpu_working_rgba32f_with_ocio`), `crates/umbra-app/src/text.rs`, `crates/umbra-app/src/render_ref.rs` (all `OutputSpace` variants, `AcesCct`, `UmbraToneMap`, `GamutMapping`, OCIO input/output), `crates/umbra-app/src/render_gpu.rs` (`add_csc_pass_with_mode`, `enqueue_ocio_lut_pass`), `crates/umbra-app/tests/color_spaces.rs`, `docs/SPEC_COLOR_PAGE.md` (`PAR-COL-DRT-1`), `docs/STATUS.md`.
   - What I thought: Extended `CscParams` with a backwards-compatible zero-default `mode: vec4f` so all input/encoder CSC callers stay unaffected while output transforms gain tone mapping and saturation compression. Defaulted `OutputDrt` and `GamutMapping` to `None` (`PAR-COL-DRT-1`) because the uncalibrated extended Reinhard in SPEC_COLOR 4.3 anchors 0.18->0.18 and 10.0->1.0, pulling SDR diffuse white 1.0 down to 0.535; keeping `None` preserves existing M1-M3 SDR/text/Photo goldens without weakening any gate until `M4-PAR-02` measures Resolve's DaVinci Tone Mapping ramp. Detected OCIO camera logs explicitly in `is_analytic_color_space` (excluding logs like `Nikon N-Log BT.2020`) and routed them through `ocio_eval_cpu` / `lut3d.wgsl` cleanly.
-- [ ] M4-03 Node graph compiler - NOT STARTED
+- [ ] M4-03 Node graph compiler - IMPLEMENTED (Accept: run at the M4 gate)
+  - Changed: `crates/umbra-core/src/timeline.rs` (`Clip::color_group`), `crates/umbra-core/src/color_graph.rs` (`NodeSizing`, `Corrector::sizing`, `KeyTab` matte/invert fields), `crates/umbra-color/src/log_wheels.rs` (CPU reference), `crates/umbra-color/src/node_graph.rs` (full CPU compiler/evaluator for all `ColorNodeKind`s, fused/split planner per SPEC_COLOR 6.1.1, `m4_03_t2_fused_vs_split_parity` VG-CLR-004), `crates/umbra-color/src/lib.rs`, `shaders/color/node_mixers.wgsl` (ops 0..7 incl. all 29 blend modes, key mixer, splitter, combiner, key-op, key-combine), `crates/umbra-app/src/color_graph_gpu.rs` (GPU `RenderGraph` compiler + 12-graph `node_graph_golden` VG-CLR-006), `crates/umbra-app/src/main.rs`, `crates/umbra-app/src/render_ref.rs`, `crates/umbra-app/src/render_gpu.rs`.
+  - What I thought: Wired Pre-Clip, Clip, Post-Clip (inside `clip_layer` before transform/compositing) and Timeline (after compositing before output CSC) directly into both CPU and GPU renderers with zero overhead when ungraded. Kept node key strictly separate from clip alpha (restoring original clip alpha via `op=6`/`op=7` when `Output`'s Key port is unconnected). Reused `layer_transform.wgsl` (bilinear mode) for Node Sizing and implemented full `blend_ex` formulas in `node_mixers.wgsl` / `node_graph.rs` so Layer Mixer matches Edit compositing modes. Returned explicit `Unsupported` for M4-05..M4-09, M5-01..M5-05 and M7-16 features when non-neutral instead of silently skipping them.
 - [ ] M4-04 Node editor UI - NOT STARTED
 - [ ] M4-05 LUT parity - NOT STARTED
 - [ ] M4-06 Primaries palette (full) - NOT STARTED
@@ -154,6 +156,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Implement M4-03 (node graph compiler, fused/split Corrector rule, VG-CLR-004, VG-CLR-006 12 reference graphs).
-2. Continue through M4-04..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
+1. Implement M4-04 (Color page Node Editor UI, keyboard shortcuts, context menus, level selector, clip strip, `tests/ui/color_nodes.rhai`).
+2. Continue through M4-05..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
 3. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.

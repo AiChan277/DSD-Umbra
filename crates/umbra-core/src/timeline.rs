@@ -287,6 +287,9 @@ pub struct Clip {
     pub link_group: Option<u64>,
     /// Color page clip grade id (Pre/Post-clip groups resolved via `GradeOwner`).
     pub has_grade: bool,
+    /// Optional Color page group name resolving `PreClipGroup` / `PostClipGroup` grades (M4-03).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color_group: String,
     /// Ordered list of OFX-like effect instances by name (Edit/Stage FX library).
     pub effects: Vec<EffectInstance>,
     /// Inspector keyframes (M3-13): one curve per animated parameter, named by its
@@ -315,6 +318,7 @@ impl Clip {
             fade_out: 0,
             link_group: None,
             has_grade: false,
+            color_group: String::new(),
             effects: Vec::new(),
             keyframes: Vec::new(),
         }

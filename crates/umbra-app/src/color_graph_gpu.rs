@@ -1,0 +1,1360 @@
+//! GPU render-graph compiler for Color page node graphs (`SPEC_COLOR_PAGE.md` §5–§6, M4-03).
+//!
+//! Compiles `PreClipGroup`, `Clip`, `PostClipGroup`, and `Timeline` grades into
+//! `umbra_gpu::graph::RenderGraph` compute passes (`primaries.wgsl`, `log_wheels.wgsl`,
+//! `node_mixers.wgsl`, `csc.wgsl`, `compositing/layer_transform.wgsl`), mirroring
+//! `umbra_color::node_graph` exactly.
+
+use std::collections::{BTreeMap, HashMap};
+
+use bytemuck::{Pod, Zeroable};
+use umbra_color::gamut::DMat3;
+use umbra_color::luma::LumaWeights;
+use umbra_color::node_graph::{
+    CompileMode, CorrectorStagePlan, GradeError, combined_offset, fused_primaries, incoming_edges,
+    plan_corrector_stage, resolve_analytic_cst_space, resolve_shared_corrector, split_hue_sat,
+    split_lgg_contrast, validate_corrector_support,
+};
+use umbra_core::color_graph::{
+    ColorNode, ColorNodeKind, Corrector, Edge, Grade, GradeOwner, KeyOp, KeyTab, NodeGraph,
+    NodeSizing, Port, Primaries as PrimariesParams,
+};
+use umbra_core::ids::{ColorNodeId, TimelineId};
+use umbra_core::project::{ColorScience, Project};
+use umbra_core::timeline::{Clip, CompositeMode};
+use umbra_gpu::graph::{
+    BindingResourceDesc, ComputePassDesc, ImageDesc, PassBindingDesc, RenderGraph, VirtualImageId,
+};
+
+use crate::render_ref::RenderError;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PrimariesUniform {
+    lift: [f32; 4],
+    gamma: [f32; 4],
+    gain: [f32; 4],
+    offset: [f32; 4],
+    luma_k: [f32; 4],
+    cphs: [f32; 4],
+    misc: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LogUniform {
+    shadow: [f32; 4],
+    midtone: [f32; 4],
+    highlight: [f32; 4],
+    offset: [f32; 4],
+    ranges: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct MixUniform {
+    a: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct CscUniform {
+    m0: [f32; 4],
+    m1: [f32; 4],
+    m2: [f32; 4],
+    tf: [f32; 4],
+    mode: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct XfUniform {
+    rows: [[f32; 4]; 5],
+}
+
+/// Luma coefficients for grading (`SPEC_COLOR_PAGE.md` §3.4).
+#[must_use]
+pub(crate) const fn project_luma_weights(project: &Project) -> LumaWeights {
+    match project.settings.output_space {
+        umbra_core::project::OutputSpace::Rec2100Pq1000
+        | umbra_core::project::OutputSpace::Rec2100Hlg => umbra_color::luma::BT2020,
+        _ => umbra_color::luma::BT709,
+    }
+}
+
+/// Active non-bypassed clip-level grades in evaluation order: Pre-Clip, Clip, Post-Clip.
+#[must_use]
+pub(crate) fn clip_level_grades<'a>(project: &'a Project, clip: &Clip) -> Vec<&'a Grade> {
+    let mut out = Vec::new();
+    let find = |owner: GradeOwner| -> Option<&'a Grade> {
+        project.grades.iter().find(|(o, g)| *o == owner && !g.bypass).map(|(_, g)| g)
+    };
+    if !clip.color_group.is_empty()
+        && let Some(g) = find(GradeOwner::PreClipGroup(clip.color_group.clone()))
+    {
+        out.push(g);
+    }
+    if let Some(g) = find(GradeOwner::Clip(clip.id)) {
+        out.push(g);
+    }
+    if !clip.color_group.is_empty()
+        && let Some(g) = find(GradeOwner::PostClipGroup(clip.color_group.clone()))
+    {
+        out.push(g);
+    }
+    out
+}
+
+/// Active non-bypassed timeline-level grade (after compositing, before output transform).
+#[must_use]
+pub(crate) fn timeline_level_grade(project: &Project, tl_id: TimelineId) -> Option<&Grade> {
+    let owner = GradeOwner::Timeline(tl_id);
+    project.grades.iter().find(|(o, g)| *o == owner && !g.bypass).map(|(_, g)| g)
+}
+
+/// Active `NodeGraph` of `grade`.
+#[must_use]
+pub(crate) fn active_graph(grade: &Grade) -> Option<&NodeGraph> {
+    grade.versions.get(grade.active_version).or_else(|| grade.versions.first()).map(|(_, g)| g)
+}
+
+/// Collect all `Grade` values for shared-node lookup.
+#[must_use]
+pub(crate) fn all_grades(project: &Project) -> Vec<Grade> {
+    project.grades.iter().map(|(_, g)| g.clone()).collect()
+}
+
+/// Transfer id of the grading space used to bracket grades (`SPEC_COLOR_PAGE.md` §3.1, §4.1).
+#[must_use]
+pub(crate) const fn grading_transfer_id(cs: ColorScience) -> i32 {
+    match cs {
+        ColorScience::UmbraManaged => 1, // Umbra Intermediate
+        ColorScience::AcesCct => 2,      // ACEScct
+        ColorScience::Unmanaged => 0,    // direct
+    }
+}
+
+pub(crate) fn map_grade_err(e: GradeError) -> RenderError {
+    match e {
+        GradeError::Unsupported(s) => RenderError::Unsupported(s),
+        other => RenderError::Media(other.to_string()),
+    }
+}
+
+/// Evaluate a slice of grades on the CPU reference (handles grading-space encode/decode).
+pub(crate) fn eval_grades_cpu(
+    project: &Project,
+    grades: &[&Grade],
+    (w, h): (u32, u32),
+    rgba: Vec<[f32; 4]>,
+    weights: LumaWeights,
+) -> Result<Vec<[f32; 4]>, RenderError> {
+    if grades.is_empty() {
+        return Ok(rgba);
+    }
+    let cs = project.settings.color_science;
+    let tf = grading_transfer_id(cs);
+    let enc = |v: f32| match tf {
+        1 => umbra_color::transfer::umbra_intermediate::encode(f64::from(v)) as f32,
+        2 => umbra_color::transfer::acescct::encode(f64::from(v)) as f32,
+        _ => v,
+    };
+    let dec = |v: f32| match tf {
+        1 => umbra_color::transfer::umbra_intermediate::decode(f64::from(v)) as f32,
+        2 => umbra_color::transfer::acescct::decode(f64::from(v)) as f32,
+        _ => v,
+    };
+    let shared = all_grades(project);
+    let mut cur = rgba;
+    for grade in grades {
+        let Some(ng) = active_graph(grade) else { continue };
+        let clip_alpha: Vec<f32> = cur.iter().map(|p| p[3]).collect();
+        let src_rgb: Vec<[f32; 3]> =
+            cur.iter().map(|p| [enc(p[0]), enc(p[1]), enc(p[2])]).collect();
+        let src = umbra_color::node_graph::GradeImage {
+            width: w,
+            height: h,
+            rgb: src_rgb,
+            key: clip_alpha.clone(),
+        };
+        let out = umbra_color::node_graph::eval_node_graph(
+            ng,
+            &src,
+            &shared,
+            weights,
+            CompileMode::Auto,
+            0,
+        )
+        .map_err(map_grade_err)?;
+        let out_alpha = if output_has_key_edge(ng) { &out.key } else { &clip_alpha };
+        cur = out
+            .rgb
+            .iter()
+            .enumerate()
+            .map(|(i, c)| [dec(c[0]), dec(c[1]), dec(c[2]), out_alpha[i]])
+            .collect();
+    }
+    Ok(cur)
+}
+
+fn output_has_key_edge(ng: &NodeGraph) -> bool {
+    ng.nodes.iter().find(|n| matches!(n.kind, ColorNodeKind::Output)).is_some_and(|out| {
+        ng.edges.iter().any(|e| e.to.0 == out.id && matches!(e.to.1, Port::Key(_)))
+    })
+}
+
+/// Enqueue a slice of grades on the GPU `RenderGraph`, bracketing in grading space.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn enqueue_grades_gpu(
+    graph: &mut RenderGraph,
+    project: &Project,
+    grades: &[&Grade],
+    src: VirtualImageId,
+    (w, h): (u32, u32),
+    weights: LumaWeights,
+    tag: &str,
+) -> Result<VirtualImageId, RenderError> {
+    if grades.is_empty() {
+        return Ok(src);
+    }
+    let cs = project.settings.color_science;
+    let tf = grading_transfer_id(cs);
+    let shared = all_grades(project);
+    let mut cur = src;
+    let mut counter = 0usize;
+    for (gi, grade) in grades.iter().enumerate() {
+        let Some(ng) = active_graph(grade) else { continue };
+        let clip_alpha = cur;
+        let graded_in = if tf != 0 {
+            let enc = graph.create_image(ImageDesc::rgba32f(w, h, format!("{tag}_enc_{gi}")))?;
+            add_csc(
+                graph,
+                cur,
+                enc,
+                &format!("{tag}_enc_{gi}"),
+                DMat3::IDENTITY,
+                [0.0, tf as f32, 0.0, 100.0],
+                [0.0; 4],
+            )?;
+            enc
+        } else {
+            cur
+        };
+        let mut compiler = GpuGraphCompiler {
+            graph,
+            shared: &shared,
+            weights,
+            dims: (w, h),
+            tag,
+            counter: &mut counter,
+        };
+        let graded_out = compiler.compile(ng, graded_in, 0)?;
+        let out_rgb = if tf != 0 {
+            let dec = graph.create_image(ImageDesc::rgba32f(w, h, format!("{tag}_dec_{gi}")))?;
+            add_csc(
+                graph,
+                graded_out,
+                dec,
+                &format!("{tag}_dec_{gi}"),
+                DMat3::IDENTITY,
+                [tf as f32, 0.0, 0.0, 100.0],
+                [0.0; 4],
+            )?;
+            dec
+        } else {
+            graded_out
+        };
+        if output_has_key_edge(ng) {
+            cur = out_rgb;
+        } else {
+            // Preserve original clip alpha (`SPEC_COLOR 6.7`): force .a=1 then multiply by clip_alpha.a.
+            let rgb_a1 = graph.create_image(ImageDesc::rgba32f(w, h, format!("{tag}_a1_{gi}")))?;
+            add_mix(
+                graph,
+                out_rgb,
+                out_rgb,
+                out_rgb,
+                rgb_a1,
+                &format!("{tag}_a1_{gi}"),
+                [6.0, 0.0, 1.0, 0.0],
+            )?;
+            let restored =
+                graph.create_image(ImageDesc::rgba32f(w, h, format!("{tag}_alpha_{gi}")))?;
+            add_mix(
+                graph,
+                rgb_a1,
+                clip_alpha,
+                rgb_a1,
+                restored,
+                &format!("{tag}_alpha_{gi}"),
+                [7.0, 1.0, 0.0, 1.0],
+            )?;
+            cur = restored;
+        }
+    }
+    Ok(cur)
+}
+
+struct GpuGraphCompiler<'a, 'g> {
+    graph: &'g mut RenderGraph,
+    shared: &'a [Grade],
+    weights: LumaWeights,
+    dims: (u32, u32),
+    tag: &'a str,
+    counter: &'a mut usize,
+}
+
+impl GpuGraphCompiler<'_, '_> {
+    fn next_name(&mut self, prefix: &str) -> String {
+        let n = *self.counter;
+        *self.counter += 1;
+        format!("{}_{prefix}_{n}", self.tag)
+    }
+
+    fn new_img(&mut self, prefix: &str) -> Result<VirtualImageId, RenderError> {
+        let name = self.next_name(prefix);
+        Ok(self.graph.create_image(ImageDesc::rgba32f(self.dims.0, self.dims.1, name))?)
+    }
+
+    fn compile(
+        &mut self,
+        ng: &NodeGraph,
+        source: VirtualImageId,
+        depth: usize,
+    ) -> Result<VirtualImageId, RenderError> {
+        if depth > 8 {
+            return Err(RenderError::Unsupported("compound color node depth > 8".into()));
+        }
+        let order =
+            ng.topo_order().ok_or_else(|| RenderError::Media("color graph cycle".into()))?;
+        let node_map: BTreeMap<ColorNodeId, &ColorNode> =
+            ng.nodes.iter().map(|n| (n.id, n)).collect();
+        let mut outputs: HashMap<(ColorNodeId, Port), VirtualImageId> = HashMap::new();
+        let mut key_outs: HashMap<ColorNodeId, VirtualImageId> = HashMap::new();
+        let mut final_out: Option<VirtualImageId> = None;
+
+        for id in order {
+            let node = node_map
+                .get(&id)
+                .copied()
+                .ok_or_else(|| RenderError::Media(format!("missing node {id:?}")))?;
+            let rgb_ins = incoming_edges(ng, id, false);
+            let key_ins = incoming_edges(ng, id, true);
+            let get_rgb = |i: usize| -> VirtualImageId {
+                rgb_ins.get(i).and_then(|e| outputs.get(&e.from).copied()).unwrap_or(source)
+            };
+            let get_key = |i: usize| -> Option<VirtualImageId> {
+                key_ins.get(i).and_then(|e| {
+                    outputs.get(&e.from).copied().or_else(|| key_outs.get(&e.from.0).copied())
+                })
+            };
+
+            if !node.enabled && !matches!(node.kind, ColorNodeKind::Source | ColorNodeKind::Output)
+            {
+                let pass = get_rgb(0);
+                key_outs.insert(id, pass);
+                outputs.insert((id, Port::Rgb(0)), pass);
+                outputs.insert((id, Port::Key(0)), pass);
+                continue;
+            }
+
+            match &node.kind {
+                ColorNodeKind::Source => {
+                    key_outs.insert(id, source);
+                    outputs.insert((id, Port::Rgb(0)), source);
+                    outputs.insert((id, Port::Key(0)), source);
+                }
+                ColorNodeKind::Output => {
+                    let rgb = get_rgb(0);
+                    final_out = Some(if let Some(k) = get_key(0) {
+                        self.combine_rgb_and_key(rgb, k)?
+                    } else {
+                        rgb
+                    });
+                }
+                ColorNodeKind::Corrector(c) => {
+                    let out = self.emit_corrector(c, get_rgb(0), get_key(0), false)?;
+                    key_outs.insert(id, out);
+                    outputs.insert((id, Port::Rgb(0)), out);
+                    outputs.insert((id, Port::Key(0)), out);
+                }
+                ColorNodeKind::Outside { of, corrector } => {
+                    let k = get_key(0).or_else(|| key_outs.get(of).copied());
+                    let out = self.emit_corrector(corrector, get_rgb(0), k, true)?;
+                    key_outs.insert(id, out);
+                    outputs.insert((id, Port::Rgb(0)), out);
+                    outputs.insert((id, Port::Key(0)), out);
+                }
+                ColorNodeKind::Shared { shared } => {
+                    let c = resolve_shared_corrector(self.shared, *shared).ok_or_else(|| {
+                        RenderError::Media(format!("shared grade {shared:?} not found"))
+                    })?;
+                    let out = self.emit_corrector(c, get_rgb(0), get_key(0), false)?;
+                    key_outs.insert(id, out);
+                    outputs.insert((id, Port::Rgb(0)), out);
+                    outputs.insert((id, Port::Key(0)), out);
+                }
+                ColorNodeKind::Compound { graph: sub } => {
+                    let out = self.compile(sub, get_rgb(0), depth + 1)?;
+                    key_outs.insert(id, out);
+                    outputs.insert((id, Port::Rgb(0)), out);
+                    outputs.insert((id, Port::Key(0)), out);
+                }
+                ColorNodeKind::ParallelMixer { .. } => {
+                    let n = rgb_ins.len().max(1);
+                    let base = find_parallel_base_gpu(ng, &rgb_ins, &outputs, source);
+                    let w = 1.0 / n as f32;
+                    let mut acc = base;
+                    for i in 0..rgb_ins.len() {
+                        let branch = get_rgb(i);
+                        let next = self.new_img("pmix")?;
+                        let name = self.next_name("pmix_p");
+                        add_mix(self.graph, acc, branch, base, next, &name, [1.0, 0.0, w, 1.0])?;
+                        acc = next;
+                    }
+                    key_outs.insert(id, acc);
+                    outputs.insert((id, Port::Rgb(0)), acc);
+                    outputs.insert((id, Port::Key(0)), acc);
+                }
+                ColorNodeKind::LayerMixer { modes } => {
+                    let mut acc = get_rgb(0);
+                    for i in 1..rgb_ins.len() {
+                        let top = get_rgb(i);
+                        let m =
+                            modes.get(i).copied().unwrap_or(CompositeMode::Normal) as u32 as f32;
+                        let next = self.new_img("lmix")?;
+                        let name = self.next_name("lmix_p");
+                        add_mix(self.graph, acc, top, acc, next, &name, [2.0, m, 0.0, 1.0])?;
+                        acc = next;
+                    }
+                    key_outs.insert(id, acc);
+                    outputs.insert((id, Port::Rgb(0)), acc);
+                    outputs.insert((id, Port::Key(0)), acc);
+                }
+                ColorNodeKind::KeyMixer { ops } => {
+                    let mut acc_k = if key_ins.is_empty() {
+                        self.solid_key(source, 0.0)?
+                    } else {
+                        let first = get_key(0).unwrap_or(source);
+                        let op0 = ops.first().copied().unwrap_or(KeyOp::Add);
+                        match op0 {
+                            KeyOp::Multiply => self.key_op(first, 1.0, 0.0, false)?,
+                            KeyOp::Add => self.key_op(first, 1.0, 0.0, false)?,
+                            KeyOp::Subtract => self.solid_key(source, 0.0)?,
+                        }
+                    };
+                    for i in 1..key_ins.len() {
+                        let ki = get_key(i).unwrap_or(source);
+                        let mode = match ops.get(i).copied().unwrap_or(KeyOp::Add) {
+                            KeyOp::Add => 0.0,
+                            KeyOp::Subtract => 1.0,
+                            KeyOp::Multiply => 2.0,
+                        };
+                        let next = self.new_img("kmix")?;
+                        let name = self.next_name("kmix_p");
+                        add_mix(self.graph, acc_k, ki, acc_k, next, &name, [3.0, mode, 0.0, 1.0])?;
+                        acc_k = next;
+                    }
+                    let out = self.combine_rgb_and_key(source, acc_k)?;
+                    key_outs.insert(id, out);
+                    outputs.insert((id, Port::Rgb(0)), out);
+                    outputs.insert((id, Port::Key(0)), out);
+                }
+                ColorNodeKind::Splitter => {
+                    let inp = get_rgb(0);
+                    for ch in 0..3u8 {
+                        let out = self.new_img("split")?;
+                        let name = self.next_name("split_p");
+                        add_mix(
+                            self.graph,
+                            inp,
+                            inp,
+                            inp,
+                            out,
+                            &name,
+                            [4.0, f32::from(ch), 0.0, 1.0],
+                        )?;
+                        outputs.insert((id, Port::Rgb(ch)), out);
+                    }
+                    key_outs.insert(id, inp);
+                    outputs.insert((id, Port::Key(0)), inp);
+                }
+                ColorNodeKind::Combiner => {
+                    let r = get_rgb(0);
+                    let g = get_rgb(1);
+                    let b = get_rgb(2);
+                    let out = self.new_img("comb")?;
+                    let name = self.next_name("comb_p");
+                    add_mix(self.graph, r, g, b, out, &name, [5.0, 0.0, 0.0, 1.0])?;
+                    key_outs.insert(id, out);
+                    outputs.insert((id, Port::Rgb(0)), out);
+                    outputs.insert((id, Port::Key(0)), out);
+                }
+                ColorNodeKind::ColorSpaceTransform { from, to, tone_map, gamut_map } => {
+                    let (src_p, src_tf) = resolve_analytic_cst_space(from).ok_or_else(|| {
+                        RenderError::Unsupported(format!("non-analytic CST source '{from}'"))
+                    })?;
+                    let (dst_p, dst_tf) = resolve_analytic_cst_space(to).ok_or_else(|| {
+                        RenderError::Unsupported(format!("non-analytic CST target '{to}'"))
+                    })?;
+                    let mat = umbra_color::gamut::conversion(&src_p, &dst_p);
+                    let out = self.new_img("cst")?;
+                    let name = self.next_name("cst_p");
+                    let mode = [
+                        if *tone_map { 1.0 } else { 0.0 },
+                        if *gamut_map { 1.0 } else { 0.0 },
+                        10.0,
+                        1.0,
+                    ];
+                    add_csc(
+                        self.graph,
+                        get_rgb(0),
+                        out,
+                        &name,
+                        mat,
+                        [src_tf.shader_id() as f32, dst_tf.shader_id() as f32, 0.0, 100.0],
+                        mode,
+                    )?;
+                    key_outs.insert(id, out);
+                    outputs.insert((id, Port::Rgb(0)), out);
+                    outputs.insert((id, Port::Key(0)), out);
+                }
+                ColorNodeKind::CustomWgsl { name, .. } => {
+                    return Err(RenderError::Unsupported(format!(
+                        "CustomWgsl node '{name}' (M7-16)"
+                    )));
+                }
+            }
+        }
+        Ok(final_out.unwrap_or(source))
+    }
+
+    fn emit_corrector(
+        &mut self,
+        c: &Corrector,
+        inp: VirtualImageId,
+        key_in: Option<VirtualImageId>,
+        force_input_invert: bool,
+    ) -> Result<VirtualImageId, RenderError> {
+        validate_corrector_support(c).map_err(map_grade_err)?;
+
+        // Compute effective node key in `.a` (`SPEC_COLOR 6.6`).
+        let key_tex = self.emit_node_key(inp, key_in, &c.key, force_input_invert)?;
+
+        let graded = match plan_corrector_stage(c, CompileMode::Auto) {
+            CorrectorStagePlan::PassThrough => inp,
+            CorrectorStagePlan::Fused => self.emit_primaries(inp, &fused_primaries(c))?,
+            CorrectorStagePlan::Split => {
+                let p1 = self.emit_primaries(inp, &split_lgg_contrast(c))?;
+                let mut log = c.log;
+                log.offset = combined_offset(c);
+                let p3 = self.emit_log_wheels(p1, &log, c.primaries.pivot)?;
+                self.emit_primaries(p3, &split_hue_sat(c))?
+            }
+        };
+
+        // Mix input and graded RGB by node key, preserving effective node key in `.a`.
+        let mixed = self.new_img("kmix_node")?;
+        let mname = self.next_name("kmix_node_p");
+        let graded_with_key = self.combine_rgb_and_key(graded, key_tex)?;
+        add_mix(self.graph, inp, graded_with_key, inp, mixed, &mname, [0.0, 0.0, 0.0, 1.0])?;
+        let out = self.combine_rgb_and_key(mixed, key_tex)?;
+        Ok(match c.sizing {
+            Some(s) if !s.is_identity() => self.emit_sizing(out, s)?,
+            _ => out,
+        })
+    }
+
+    fn emit_node_key(
+        &mut self,
+        inp: VirtualImageId,
+        key_in: Option<VirtualImageId>,
+        tab: &KeyTab,
+        force_input_invert: bool,
+    ) -> Result<VirtualImageId, RenderError> {
+        let base_k = if let Some(k) = key_in { k } else { self.solid_key(inp, 1.0)? };
+        let k_in = self.key_op(
+            base_k,
+            tab.input_gain,
+            tab.input_offset,
+            tab.input_invert || force_input_invert,
+        )?;
+        let out_k = self.key_op(k_in, tab.output_gain, tab.output_offset, tab.output_invert)?;
+        Ok(out_k)
+    }
+
+    fn solid_key(
+        &mut self,
+        rgb_src: VirtualImageId,
+        val: f32,
+    ) -> Result<VirtualImageId, RenderError> {
+        self.key_op(rgb_src, 0.0, val, false)
+    }
+
+    fn key_op(
+        &mut self,
+        src: VirtualImageId,
+        gain: f32,
+        offset: f32,
+        invert: bool,
+    ) -> Result<VirtualImageId, RenderError> {
+        let out = self.new_img("keyop")?;
+        let name = self.next_name("keyop_p");
+        let mode = if invert { 1.0 } else { 0.0 };
+        add_mix(self.graph, src, src, src, out, &name, [6.0, mode, offset, gain])?;
+        Ok(out)
+    }
+
+    fn combine_rgb_and_key(
+        &mut self,
+        rgb: VirtualImageId,
+        key: VirtualImageId,
+    ) -> Result<VirtualImageId, RenderError> {
+        // Store `key.a` into `rgb.a` without changing `rgb.rgb` via `op = 0`?
+        // Actually `op = 7` copies `key.a` (with `acc = rgb` and `top = key`? No, op=7 combines `a` and `b`).
+        // With `key_op(key, 1, 0)` we have `key.a`; `op = 7` mode 1 = `acc.a * top.a`.
+        // To set `rgb.a = key.a` regardless of `rgb.a`, first force `rgb.a = 1.0` then multiply by `key.a`!
+        let rgb_a1 = self.key_op(rgb, 0.0, 1.0, false)?;
+        let out = self.new_img("attach_k")?;
+        let name = self.next_name("attach_k_p");
+        add_mix(self.graph, rgb_a1, key, rgb_a1, out, &name, [7.0, 1.0, 0.0, 1.0])?;
+        Ok(out)
+    }
+
+    fn emit_primaries(
+        &mut self,
+        src: VirtualImageId,
+        p: &PrimariesParams,
+    ) -> Result<VirtualImageId, RenderError> {
+        let out = self.new_img("prim")?;
+        let name = self.next_name("prim_p");
+        let u = PrimariesUniform {
+            lift: [p.lift.r, p.lift.g, p.lift.b, p.lift.y],
+            gamma: [p.gamma.r, p.gamma.g, p.gamma.b, p.gamma.y],
+            gain: [p.gain.r, p.gain.g, p.gain.b, p.gain.y],
+            offset: [p.offset[0], p.offset[1], p.offset[2], 0.0],
+            luma_k: [self.weights.kr, self.weights.kg, self.weights.kb, 0.0],
+            cphs: [p.contrast, p.pivot, p.saturation, p.hue],
+            misc: [p.lum_mix, 0.0, 0.0, 0.0],
+        };
+        self.graph.add_compute_pass(ComputePassDesc {
+            name,
+            shader_path: "color/primaries.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+                },
+            ],
+        })?;
+        Ok(out)
+    }
+
+    fn emit_log_wheels(
+        &mut self,
+        src: VirtualImageId,
+        l: &umbra_core::color_graph::LogWheels,
+        pivot: f32,
+    ) -> Result<VirtualImageId, RenderError> {
+        let out = self.new_img("log")?;
+        let name = self.next_name("log_p");
+        let u = LogUniform {
+            shadow: [l.shadow[0], l.shadow[1], l.shadow[2], 0.0],
+            midtone: [l.midtone[0], l.midtone[1], l.midtone[2], 0.0],
+            highlight: [l.highlight[0], l.highlight[1], l.highlight[2], 0.0],
+            offset: [l.offset[0], l.offset[1], l.offset[2], 0.0],
+            ranges: [l.low_range, l.high_range, 1.0, pivot],
+        };
+        self.graph.add_compute_pass(ComputePassDesc {
+            name,
+            shader_path: "color/log_wheels.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+                },
+            ],
+        })?;
+        Ok(out)
+    }
+
+    fn emit_sizing(
+        &mut self,
+        src: VirtualImageId,
+        s: NodeSizing,
+    ) -> Result<VirtualImageId, RenderError> {
+        let (w, h) = (self.dims.0 as f32, self.dims.1 as f32);
+        let (sin_a, cos_a) = s.rotate_deg.to_radians().sin_cos();
+        let zx = if s.zoom[0].abs() < 1e-6 { 1.0 } else { s.zoom[0] };
+        let zy = if s.zoom[1].abs() < 1e-6 { 1.0 } else { s.zoom[1] };
+        let sx = if s.flip_h { -1.0 } else { 1.0 };
+        let sy = if s.flip_v { -1.0 } else { 1.0 };
+        let cx = w * 0.5;
+        let cy = h * 0.5;
+        let ox = -cx - s.pan[0];
+        let oy = -cy - s.pan[1];
+        let h00 = sx * cos_a / zx;
+        let h01 = sy * sin_a / zx;
+        let h02 = (ox * sx * cos_a + oy * sy * sin_a) / zx + cx;
+        let h10 = -sx * sin_a / zy;
+        let h11 = sy * cos_a / zy;
+        let h12 = (-ox * sx * sin_a + oy * sy * cos_a) / zy + cy;
+        let u = XfUniform {
+            rows: [
+                [h00, h01, h02, 0.0],
+                [h10, h11, h12, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0], // bilinear filter = 1.0
+                [0.0, 0.0, 0.0, 0.0],
+            ],
+        };
+        let out = self.new_img("sizing")?;
+        let name = self.next_name("sizing_p");
+        self.graph.add_compute_pass(ComputePassDesc {
+            name,
+            shader_path: "compositing/layer_transform.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTextureWhole(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+                },
+                PassBindingDesc::tile_info(),
+            ],
+        })?;
+        Ok(out)
+    }
+}
+
+fn find_parallel_base_gpu(
+    graph: &NodeGraph,
+    rgb_ins: &[&Edge],
+    outputs: &HashMap<(ColorNodeId, Port), VirtualImageId>,
+    fallback: VirtualImageId,
+) -> VirtualImageId {
+    if let Some(first) = rgb_ins.first()
+        && let Some(parent_edge) = incoming_edges(graph, first.from.0, false).first()
+        && let Some(&img) = outputs.get(&parent_edge.from)
+    {
+        return img;
+    }
+    fallback
+}
+
+fn add_mix(
+    graph: &mut RenderGraph,
+    acc: VirtualImageId,
+    top: VirtualImageId,
+    base: VirtualImageId,
+    dst: VirtualImageId,
+    name: &str,
+    a: [f32; 4],
+) -> Result<(), RenderError> {
+    let desc = graph.image_desc(dst).ok_or(RenderError::InvalidDimensions(0, 0))?;
+    let u = MixUniform { a };
+    graph.add_compute_pass(ComputePassDesc {
+        name: name.to_owned(),
+        shader_path: "color/node_mixers.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [desc.width.div_ceil(8), desc.height.div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc {
+                group: 0,
+                binding: 0,
+                resource: BindingResourceDesc::SampledTexture(acc),
+            },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(dst),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 1,
+                resource: BindingResourceDesc::SampledTexture(top),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 2,
+                resource: BindingResourceDesc::SampledTexture(base),
+            },
+        ],
+    })?;
+    Ok(())
+}
+
+fn add_csc(
+    graph: &mut RenderGraph,
+    src: VirtualImageId,
+    dst: VirtualImageId,
+    name: &str,
+    m: DMat3,
+    tf: [f32; 4],
+    mode: [f32; 4],
+) -> Result<(), RenderError> {
+    let desc = graph.image_desc(dst).ok_or(RenderError::InvalidDimensions(0, 0))?;
+    let u = CscUniform {
+        m0: [m.row(0).x as f32, m.row(0).y as f32, m.row(0).z as f32, 0.0],
+        m1: [m.row(1).x as f32, m.row(1).y as f32, m.row(1).z as f32, 0.0],
+        m2: [m.row(2).x as f32, m.row(2).y as f32, m.row(2).z as f32, 0.0],
+        tf,
+        mode,
+    };
+    graph.add_compute_pass(ComputePassDesc {
+        name: name.to_owned(),
+        shader_path: "color/csc.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [desc.width.div_ceil(8), desc.height.div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc {
+                group: 0,
+                binding: 0,
+                resource: BindingResourceDesc::SampledTexture(src),
+            },
+            PassBindingDesc {
+                group: 0,
+                binding: 1,
+                resource: BindingResourceDesc::StorageWriteTexture(dst),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+        ],
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use umbra_core::color_graph::{Corrector, LogWheels, Rgby};
+    use umbra_core::ids::{ClipId, ColorNodeId, GradeId};
+    use umbra_core::time::{FrameRange, Rational};
+    use umbra_core::timeline::{ClipSource, Generator, Timeline};
+    use umbra_gpu::device::GpuConfig;
+
+    fn node(id: u128, num: u16, kind: ColorNodeKind) -> ColorNode {
+        ColorNode {
+            id: ColorNodeId::from_u128(id),
+            label_number: num,
+            label: String::new(),
+            enabled: true,
+            position: [num as f32 * 160.0, 0.0],
+            kind,
+        }
+    }
+
+    fn edge(from: u128, fp: Port, to: u128, tp: Port) -> Edge {
+        Edge { from: (ColorNodeId::from_u128(from), fp), to: (ColorNodeId::from_u128(to), tp) }
+    }
+
+    fn base_project(graph: NodeGraph, shared: Vec<(GradeOwner, Grade)>) -> Project {
+        let mut p = Project::new("ng_golden");
+        p.settings.timeline_width = 64;
+        p.settings.timeline_height = 36;
+        let mut tl = Timeline::new("Main", Rational::FPS_24);
+        let mut clip = Clip::new(
+            "grad",
+            ClipSource::Generator(Generator::Gradient {
+                from: [0.05, 0.12, 0.35, 1.0],
+                to: [0.85, 0.55, 0.18, 1.0],
+                angle_deg: 25.0,
+            }),
+            FrameRange::new(0, 12),
+        );
+        clip.id = ClipId::from_u128(100);
+        clip.has_grade = true;
+        clip.color_group = "G1".to_owned();
+        let gid = GradeId::from_u128(500);
+        p.grades.extend(shared);
+        p.grades.push((
+            GradeOwner::Clip(clip.id),
+            Grade {
+                id: gid,
+                versions: vec![("v1".into(), graph)],
+                active_version: 0,
+                bypass: false,
+            },
+        ));
+        let _ = tl.video_tracks[0].insert_clip(clip);
+        p.active_timeline = Some(tl.id);
+        p.timelines.push(tl);
+        p
+    }
+
+    /// The 12 reference graphs for `VG-CLR-006` (`SPEC_COLOR_PAGE.md` §14).
+    fn twelve_reference_projects() -> Vec<(&'static str, Project)> {
+        let rgb0 = Port::Rgb(0);
+        let key0 = Port::Key(0);
+        let src_out = || (node(1, 0, ColorNodeKind::Source), node(99, 0, ColorNodeKind::Output));
+        let corr = |lift: f32, gamma: f32, gain: f32, sat: f32, hue: f32, out_gain: f32| {
+            let mut c = Corrector::default();
+            c.primaries.lift.y = lift;
+            c.primaries.gamma.y = gamma;
+            c.primaries.gain.y = gain;
+            c.primaries.saturation = sat;
+            c.primaries.hue = hue;
+            c.key.output_gain = out_gain;
+            ColorNodeKind::Corrector(Box::new(c))
+        };
+
+        let mut list = Vec::new();
+        // 1. Identity
+        let (s, o) = src_out();
+        list.push((
+            "01_identity",
+            base_project(
+                NodeGraph {
+                    nodes: vec![s, node(2, 1, ColorNodeKind::Corrector(Box::default())), o],
+                    edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+                },
+                vec![],
+            ),
+        ));
+        // 2. Serial two nodes
+        let (s, o) = src_out();
+        list.push((
+            "02_serial_two",
+            base_project(
+                NodeGraph {
+                    nodes: vec![
+                        s,
+                        node(2, 1, corr(0.03, 0.1, 1.1, 55.0, 50.0, 1.0)),
+                        node(3, 2, corr(-0.02, -0.05, 1.05, 45.0, 54.0, 1.0)),
+                        o,
+                    ],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(2, rgb0, 3, rgb0),
+                        edge(3, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 3. Split compile (Log S/M/H non-zero)
+        let (s, o) = src_out();
+        let mut c3 = Corrector::default();
+        c3.primaries.gain.y = 1.2;
+        c3.primaries.contrast = 1.15;
+        c3.primaries.saturation = 60.0;
+        c3.log = LogWheels {
+            shadow: [0.02, -0.01, 0.03],
+            midtone: [0.01, 0.02, -0.01],
+            highlight: [-0.02, 0.01, 0.0],
+            offset: [0.01, 0.0, -0.01],
+            low_range: 0.333,
+            high_range: 0.550,
+        };
+        list.push((
+            "03_serial_split_log",
+            base_project(
+                NodeGraph {
+                    nodes: vec![s, node(2, 1, ColorNodeKind::Corrector(Box::new(c3))), o],
+                    edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+                },
+                vec![],
+            ),
+        ));
+        // 4. Disabled middle node
+        let (s, o) = src_out();
+        let mut off = node(3, 2, corr(0.2, 0.5, 2.0, 0.0, 80.0, 1.0));
+        off.enabled = false;
+        list.push((
+            "04_serial_disabled",
+            base_project(
+                NodeGraph {
+                    nodes: vec![s, node(2, 1, corr(0.02, 0.05, 1.0, 50.0, 50.0, 1.0)), off, o],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(2, rgb0, 3, rgb0),
+                        edge(3, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 5. Parallel two branches
+        let (s, o) = src_out();
+        list.push((
+            "05_parallel_two",
+            base_project(
+                NodeGraph {
+                    nodes: vec![
+                        s,
+                        node(2, 1, corr(0.05, 0.1, 1.0, 50.0, 50.0, 1.0)),
+                        node(3, 2, corr(-0.02, 0.0, 1.25, 65.0, 45.0, 1.0)),
+                        node(4, 3, ColorNodeKind::ParallelMixer { inputs: 2 }),
+                        o,
+                    ],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(1, rgb0, 3, rgb0),
+                        edge(2, rgb0, 4, Port::Rgb(0)),
+                        edge(3, rgb0, 4, Port::Rgb(1)),
+                        edge(4, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 6. Parallel three branches
+        let (s, o) = src_out();
+        list.push((
+            "06_parallel_three",
+            base_project(
+                NodeGraph {
+                    nodes: vec![
+                        s,
+                        node(2, 1, corr(0.02, 0.0, 1.1, 70.0, 50.0, 1.0)),
+                        node(3, 2, corr(0.0, 0.15, 0.9, 50.0, 60.0, 1.0)),
+                        node(4, 3, corr(-0.01, -0.05, 1.2, 30.0, 40.0, 1.0)),
+                        node(5, 4, ColorNodeKind::ParallelMixer { inputs: 3 }),
+                        o,
+                    ],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(1, rgb0, 3, rgb0),
+                        edge(1, rgb0, 4, rgb0),
+                        edge(2, rgb0, 5, Port::Rgb(0)),
+                        edge(3, rgb0, 5, Port::Rgb(1)),
+                        edge(4, rgb0, 5, Port::Rgb(2)),
+                        edge(5, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 7. Layer Mixer Normal with Key Output Gain 0.5
+        let (s, o) = src_out();
+        list.push((
+            "07_layer_normal_key",
+            base_project(
+                NodeGraph {
+                    nodes: vec![
+                        s,
+                        node(2, 1, corr(0.0, 0.0, 1.1, 50.0, 50.0, 1.0)),
+                        node(3, 2, corr(0.1, 0.0, 0.8, 80.0, 65.0, 0.5)),
+                        node(
+                            4,
+                            3,
+                            ColorNodeKind::LayerMixer {
+                                modes: vec![CompositeMode::Normal, CompositeMode::Normal],
+                            },
+                        ),
+                        o,
+                    ],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(1, rgb0, 3, rgb0),
+                        edge(2, rgb0, 4, Port::Rgb(0)),
+                        edge(3, rgb0, 4, Port::Rgb(1)),
+                        edge(4, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 8. Layer Mixer Multiply + Screen
+        let (s, o) = src_out();
+        list.push((
+            "08_layer_multiply_screen",
+            base_project(
+                NodeGraph {
+                    nodes: vec![
+                        s,
+                        node(2, 1, corr(0.0, 0.0, 1.0, 50.0, 50.0, 1.0)),
+                        node(3, 2, corr(0.0, 0.0, 1.2, 60.0, 50.0, 0.6)),
+                        node(4, 3, corr(0.05, 0.0, 0.9, 50.0, 45.0, 0.4)),
+                        node(
+                            5,
+                            4,
+                            ColorNodeKind::LayerMixer {
+                                modes: vec![
+                                    CompositeMode::Normal,
+                                    CompositeMode::Multiply,
+                                    CompositeMode::Screen,
+                                ],
+                            },
+                        ),
+                        o,
+                    ],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(1, rgb0, 3, rgb0),
+                        edge(1, rgb0, 4, rgb0),
+                        edge(2, rgb0, 5, Port::Rgb(0)),
+                        edge(3, rgb0, 5, Port::Rgb(1)),
+                        edge(4, rgb0, 5, Port::Rgb(2)),
+                        edge(5, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 9. Outside node
+        let (s, o) = src_out();
+        let mut co = Corrector::default();
+        co.primaries.gain.r = 1.4;
+        co.primaries.gain.b = 0.7;
+        list.push((
+            "09_outside_node",
+            base_project(
+                NodeGraph {
+                    nodes: vec![
+                        s,
+                        node(2, 1, corr(0.0, 0.1, 1.2, 65.0, 50.0, 0.6)),
+                        node(
+                            3,
+                            2,
+                            ColorNodeKind::Outside {
+                                of: ColorNodeId::from_u128(2),
+                                corrector: Box::new(co),
+                            },
+                        ),
+                        o,
+                    ],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(2, rgb0, 3, rgb0),
+                        edge(2, key0, 3, key0),
+                        edge(3, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 10. Key Mixer Add & Subtract
+        let (s, o) = src_out();
+        list.push((
+            "10_key_mixer_add_sub",
+            base_project(
+                NodeGraph {
+                    nodes: vec![
+                        s,
+                        node(2, 1, corr(0.0, 0.0, 1.0, 50.0, 50.0, 0.8)),
+                        node(3, 2, corr(0.0, 0.0, 1.0, 50.0, 50.0, 0.3)),
+                        node(
+                            4,
+                            3,
+                            ColorNodeKind::KeyMixer { ops: vec![KeyOp::Add, KeyOp::Subtract] },
+                        ),
+                        node(5, 4, corr(0.05, 0.1, 1.3, 70.0, 55.0, 1.0)),
+                        o,
+                    ],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(1, rgb0, 3, rgb0),
+                        edge(2, key0, 4, Port::Key(0)),
+                        edge(3, key0, 4, Port::Key(1)),
+                        edge(1, rgb0, 5, rgb0),
+                        edge(4, key0, 5, key0),
+                        edge(5, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 11. Splitter / Combiner
+        let (s, o) = src_out();
+        list.push((
+            "11_splitter_combiner",
+            base_project(
+                NodeGraph {
+                    nodes: vec![
+                        s,
+                        node(2, 1, ColorNodeKind::Splitter),
+                        node(3, 2, corr(0.0, 0.0, 1.2, 50.0, 50.0, 1.0)),
+                        node(4, 3, corr(0.02, 0.0, 0.9, 50.0, 50.0, 1.0)),
+                        node(5, 4, corr(-0.01, 0.1, 1.1, 50.0, 50.0, 1.0)),
+                        node(6, 5, ColorNodeKind::Combiner),
+                        o,
+                    ],
+                    edges: vec![
+                        edge(1, rgb0, 2, rgb0),
+                        edge(2, Port::Rgb(0), 3, rgb0),
+                        edge(2, Port::Rgb(1), 4, rgb0),
+                        edge(2, Port::Rgb(2), 5, rgb0),
+                        edge(3, rgb0, 6, Port::Rgb(0)),
+                        edge(4, rgb0, 6, Port::Rgb(1)),
+                        edge(5, rgb0, 6, Port::Rgb(2)),
+                        edge(6, rgb0, 99, rgb0),
+                    ],
+                },
+                vec![],
+            ),
+        ));
+        // 12. Shared + Compound + Pre/Post/Timeline levels
+        let (s, o) = src_out();
+        let shared_id = GradeId::from_u128(777);
+        let mut sc = Corrector::default();
+        sc.primaries.gain = Rgby { r: 1.15, g: 1.0, b: 0.9, y: 1.0 };
+        let shared_graph = NodeGraph {
+            nodes: vec![
+                node(1, 0, ColorNodeKind::Source),
+                node(2, 1, ColorNodeKind::Corrector(Box::new(sc))),
+                node(99, 0, ColorNodeKind::Output),
+            ],
+            edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+        };
+        let sub_graph = NodeGraph {
+            nodes: vec![
+                node(1, 0, ColorNodeKind::Source),
+                node(2, 1, corr(0.0, 0.05, 1.0, 60.0, 50.0, 1.0)),
+                node(99, 0, ColorNodeKind::Output),
+            ],
+            edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+        };
+        let mut pre_g = Grade {
+            id: GradeId::from_u128(701),
+            versions: vec![(
+                "v1".into(),
+                NodeGraph {
+                    nodes: vec![
+                        node(1, 0, ColorNodeKind::Source),
+                        node(2, 1, corr(0.01, 0.0, 1.0, 50.0, 50.0, 1.0)),
+                        node(99, 0, ColorNodeKind::Output),
+                    ],
+                    edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+                },
+            )],
+            active_version: 0,
+            bypass: false,
+        };
+        let post_g = Grade {
+            id: GradeId::from_u128(702),
+            versions: vec![(
+                "v1".into(),
+                NodeGraph {
+                    nodes: vec![
+                        node(1, 0, ColorNodeKind::Source),
+                        node(2, 1, corr(0.0, 0.02, 1.02, 52.0, 50.0, 1.0)),
+                        node(99, 0, ColorNodeKind::Output),
+                    ],
+                    edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+                },
+            )],
+            active_version: 0,
+            bypass: false,
+        };
+        let shared_entry = (
+            GradeOwner::PreClipGroup("__shared__".into()),
+            Grade {
+                id: shared_id,
+                versions: vec![("v1".into(), shared_graph)],
+                active_version: 0,
+                bypass: true,
+            },
+        );
+        pre_g.bypass = false;
+        let mut proj = base_project(
+            NodeGraph {
+                nodes: vec![
+                    s,
+                    node(2, 1, ColorNodeKind::Shared { shared: shared_id }),
+                    node(3, 2, ColorNodeKind::Compound { graph: Box::new(sub_graph) }),
+                    o,
+                ],
+                edges: vec![
+                    edge(1, rgb0, 2, rgb0),
+                    edge(2, rgb0, 3, rgb0),
+                    edge(3, rgb0, 99, rgb0),
+                ],
+            },
+            vec![
+                shared_entry,
+                (GradeOwner::PreClipGroup("G1".into()), pre_g),
+                (GradeOwner::PostClipGroup("G1".into()), post_g),
+            ],
+        );
+        if let Some(tl_id) = proj.active_timeline {
+            proj.grades.push((
+                GradeOwner::Timeline(tl_id),
+                Grade {
+                    id: GradeId::from_u128(703),
+                    versions: vec![(
+                        "v1".into(),
+                        NodeGraph {
+                            nodes: vec![
+                                node(1, 0, ColorNodeKind::Source),
+                                node(2, 1, corr(0.0, 0.0, 1.0, 55.0, 50.0, 1.0)),
+                                node(99, 0, ColorNodeKind::Output),
+                            ],
+                            edges: vec![edge(1, rgb0, 2, rgb0), edge(2, rgb0, 99, rgb0)],
+                        },
+                    )],
+                    active_version: 0,
+                    bypass: false,
+                },
+            ));
+        }
+        list.push(("12_shared_compound_levels", proj));
+        list
+    }
+
+    /// `VG-CLR-006`: all 12 reference graphs render identically (GPU vs CPU max diff <= 1).
+    #[test]
+    fn node_graph_golden_twelve_graphs_match_cpu() -> Result<(), Box<dyn std::error::Error>> {
+        let shaders_root =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shaders");
+        let mut gpu = crate::render_gpu::GpuRenderer::new(&GpuConfig::from_env()?, shaders_root)?;
+        for (name, project) in twelve_reference_projects() {
+            let cpu = crate::render_ref::render_frame(&project, 0, None)?;
+            let gpu_img = gpu.render_frame(&project, 0, None)?;
+            assert_eq!(cpu.dimensions(), gpu_img.dimensions(), "{name}");
+            let max_diff = cpu
+                .pixels()
+                .zip(gpu_img.pixels())
+                .flat_map(|(a, b)| a.0.iter().zip(b.0.iter()).map(|(x, y)| x.abs_diff(*y)))
+                .max()
+                .unwrap_or(0);
+            assert!(max_diff <= 1, "VG-CLR-006 {name}: GPU vs CPU max diff {max_diff} > 1");
+        }
+        Ok(())
+    }
+}

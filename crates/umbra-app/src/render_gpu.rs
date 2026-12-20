@@ -332,7 +332,22 @@ fn add_scene_passes(
 ) -> Result<VirtualImageId, RenderError> {
     let mut ctx =
         SceneCtx { gpu, shared_hw, pool, graph, project, base_dir, frames_copied_cpu, next: 0 };
-    ctx.stack(&plan.stack, frame, (plan.width, plan.height), [0.0, 0.0, 0.0, 1.0])
+    let mut acc = ctx.stack(&plan.stack, frame, (plan.width, plan.height), [0.0, 0.0, 0.0, 1.0])?;
+    if let Some(tl_id) = project.active_timeline
+        && let Some(tl_grade) = crate::color_graph_gpu::timeline_level_grade(project, tl_id)
+    {
+        let weights = crate::color_graph_gpu::project_luma_weights(project);
+        acc = crate::color_graph_gpu::enqueue_grades_gpu(
+            ctx.graph,
+            project,
+            &[tl_grade],
+            acc,
+            (plan.width, plan.height),
+            weights,
+            "tl_grade",
+        )?;
+    }
+    Ok(acc)
 }
 
 /// Shared state while the render graph of one frame is built (M3-07).
@@ -753,7 +768,7 @@ impl SceneCtx<'_, '_> {
         let dispatch = [w.div_ceil(8), h.div_ceil(8), 1];
         let idx = self.next;
         self.next += 1;
-        let (src, sw, sh) = match &clip.source {
+        let (mut src, sw, sh) = match &clip.source {
             ClipSource::Generator(Generator::Solid { rgba }) => {
                 (self.generator(*rgba, [0.0; 4], [0.0; 4], &format!("clip_{idx}"), (w, h))?, w, h)
             }
@@ -834,6 +849,19 @@ impl SceneCtx<'_, '_> {
                 return Err(RenderError::Unsupported("Stage clips (M6-09)".into()));
             }
         };
+        let clip_grades = crate::color_graph_gpu::clip_level_grades(self.project, clip);
+        if !clip_grades.is_empty() {
+            let weights = crate::color_graph_gpu::project_luma_weights(self.project);
+            src = crate::color_graph_gpu::enqueue_grades_gpu(
+                self.graph,
+                self.project,
+                &clip_grades,
+                src,
+                (sw, sh),
+                weights,
+                &format!("clip_grade_{idx}"),
+            )?;
+        }
         if crate::layers::is_passthrough(&clip.transform, (sw, sh), (w, h)) {
             return Ok(src);
         }

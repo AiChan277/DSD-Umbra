@@ -14,7 +14,9 @@
 
 pub mod color_mgmt;
 pub mod gamut;
+pub mod log_wheels;
 pub mod luma;
+pub mod node_graph;
 pub mod photo;
 pub mod primaries;
 pub mod transfer;

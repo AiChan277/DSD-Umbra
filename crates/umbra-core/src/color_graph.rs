@@ -398,16 +398,28 @@ impl Default for BlurTab {
     }
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 /// Key tab (§6.6): node key input/output controls.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct KeyTab {
     pub input_gain: f32,
     pub input_offset: f32,
     pub input_invert: bool,
+    #[serde(default = "default_true")]
+    pub input_matte: bool,
     pub qualifier_gain: f32,
     pub qualifier_offset: f32,
+    #[serde(default)]
+    pub qualifier_invert: bool,
+    #[serde(default = "default_true")]
+    pub qualifier_matte: bool,
     pub output_gain: f32,
     pub output_offset: f32,
+    #[serde(default)]
+    pub output_invert: bool,
 }
 
 impl Default for KeyTab {
@@ -416,11 +428,44 @@ impl Default for KeyTab {
             input_gain: 1.0,
             input_offset: 0.0,
             input_invert: false,
+            input_matte: true,
             qualifier_gain: 1.0,
             qualifier_offset: 0.0,
+            qualifier_invert: false,
+            qualifier_matte: true,
             output_gain: 1.0,
             output_offset: 0.0,
+            output_invert: false,
         }
+    }
+}
+
+/// Node sizing transform applied at row 22 of the Corrector order (`SPEC_COLOR_PAGE.md` §6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NodeSizing {
+    pub pan: [f32; 2],
+    pub zoom: [f32; 2],
+    pub rotate_deg: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+}
+
+impl Default for NodeSizing {
+    fn default() -> Self {
+        Self { pan: [0.0, 0.0], zoom: [1.0, 1.0], rotate_deg: 0.0, flip_h: false, flip_v: false }
+    }
+}
+
+impl NodeSizing {
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        self.pan[0].abs() < 1e-6
+            && self.pan[1].abs() < 1e-6
+            && (self.zoom[0] - 1.0).abs() < 1e-6
+            && (self.zoom[1] - 1.0).abs() < 1e-6
+            && self.rotate_deg.abs() < 1e-6
+            && !self.flip_h
+            && !self.flip_v
     }
 }
 
@@ -449,6 +494,9 @@ pub struct Corrector {
     pub lut_position: LutPosition,
     /// Node-level colour space (Resolve "Node Color Space"/"Gamma" override). `None` = timeline grading space.
     pub node_color_space: Option<String>,
+    /// Optional Node Sizing transform (row 22, `SPEC_COLOR_PAGE.md` §6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sizing: Option<NodeSizing>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

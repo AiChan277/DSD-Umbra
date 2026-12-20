@@ -320,7 +320,13 @@ pub fn render_frame(
     let plan = prepare_frame_plan(project, frame)?;
     let (w, h) = (plan.width, plan.height);
     let black = [0.0_f32, 0.0, 0.0, 1.0];
-    let acc = render_stack(project, &plan.stack, frame, base_dir, (w, h), black)?;
+    let mut acc = render_stack(project, &plan.stack, frame, base_dir, (w, h), black)?;
+    if let Some(tl_id) = project.active_timeline
+        && let Some(tl_grade) = crate::color_graph_gpu::timeline_level_grade(project, tl_id)
+    {
+        let weights = crate::color_graph_gpu::project_luma_weights(project);
+        acc = crate::color_graph_gpu::eval_grades_cpu(project, &[tl_grade], (w, h), acc, weights)?;
+    }
     let mut img = Image::new(w, h);
     match &plan.output {
         ResolvedOutput::Analytic(xf) => {
@@ -409,7 +415,7 @@ fn clip_layer(
     (w, h): (u32, u32),
     below: &[[f32; 4]],
 ) -> Result<Vec<[f32; 4]>, RenderError> {
-    let (sw, sh, pixels) = match &c.source {
+    let (sw, sh, mut pixels) = match &c.source {
         ClipSource::Generator(Generator::Text { text, font, size_px, rgba, style }) => {
             let layer = text_layer(project, text, font, *size_px, *rgba, style, (w, h))?;
             let mut px = Vec::with_capacity((w * h) as usize);
@@ -482,6 +488,17 @@ fn clip_layer(
             return Err(RenderError::Unsupported("Stage clips (M6-09)".into()));
         }
     };
+    let clip_grades = crate::color_graph_gpu::clip_level_grades(project, c);
+    if !clip_grades.is_empty() {
+        let weights = crate::color_graph_gpu::project_luma_weights(project);
+        pixels = crate::color_graph_gpu::eval_grades_cpu(
+            project,
+            &clip_grades,
+            (sw, sh),
+            pixels,
+            weights,
+        )?;
+    }
     if crate::layers::is_passthrough(&c.transform, (sw, sh), (w, h)) {
         return Ok(pixels);
     }
@@ -606,14 +623,27 @@ pub(crate) fn render_linear(
     base_dir: Option<&Path>,
 ) -> Result<Vec<[f32; 4]>, RenderError> {
     let plan = prepare_frame_plan(project, frame)?;
-    render_stack(
+    let mut acc = render_stack(
         project,
         &plan.stack,
         frame,
         base_dir,
         (plan.width, plan.height),
         [0.0, 0.0, 0.0, 1.0],
-    )
+    )?;
+    if let Some(tl_id) = project.active_timeline
+        && let Some(tl_grade) = crate::color_graph_gpu::timeline_level_grade(project, tl_id)
+    {
+        let weights = crate::color_graph_gpu::project_luma_weights(project);
+        acc = crate::color_graph_gpu::eval_grades_cpu(
+            project,
+            &[tl_grade],
+            (plan.width, plan.height),
+            acc,
+            weights,
+        )?;
+    }
+    Ok(acc)
 }
 
 #[cfg(test)]
