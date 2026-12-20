@@ -632,12 +632,51 @@ fn hw_m2_13_vg_hw_006_ffmpeg_parity() {
         );
     }
 
-    // Also test DNxHR FFmpeg parity (`dnxhr_hq` 8-bit & `dnxhr_hqx` 10-bit).
-    for (profile_opt, dnx_profile, depth) in
-        [("dnxhr_hq", dnx::Profile::Hq, 8u8), ("dnxhr_hqx", dnx::Profile::Hqx, 10u8)]
-    {
+    // Also test all 5 DNxHR FFmpeg parity profiles (`lb`, `sq`, `hq`, `hqx`, `444`).
+    for (profile_opt, dnx_profile, depth, chroma_fmt, chroma_sub, pix_fmt_str) in [
+        (
+            "dnxhr_lb",
+            dnx::Profile::Lb,
+            8u8,
+            dnx::ChromaFormat::Yuv422,
+            EncodeChromaSubsampling::Chroma422,
+            "yuv422p",
+        ),
+        (
+            "dnxhr_sq",
+            dnx::Profile::Sq,
+            8u8,
+            dnx::ChromaFormat::Yuv422,
+            EncodeChromaSubsampling::Chroma422,
+            "yuv422p",
+        ),
+        (
+            "dnxhr_hq",
+            dnx::Profile::Hq,
+            8u8,
+            dnx::ChromaFormat::Yuv422,
+            EncodeChromaSubsampling::Chroma422,
+            "yuv422p",
+        ),
+        (
+            "dnxhr_hqx",
+            dnx::Profile::Hqx,
+            10u8,
+            dnx::ChromaFormat::Yuv422,
+            EncodeChromaSubsampling::Chroma422,
+            "yuv422p10le",
+        ),
+        (
+            "dnxhr_444",
+            dnx::Profile::R444,
+            10u8,
+            dnx::ChromaFormat::Yuv444,
+            EncodeChromaSubsampling::Chroma444,
+            "yuv444p10le",
+        ),
+    ] {
         let src_frames: Vec<dnx::Frame> = (0..num_frames)
-            .map(|i| make_dnx_test_frame(w, h, dnx::ChromaFormat::Yuv422, depth, i as u32 + 50))
+            .map(|i| make_dnx_test_frame(w, h, chroma_fmt, depth, i as u32 + 50))
             .collect();
         let ff_dnx = tmp_dir.join(format!("ff_{profile_opt}.mov"));
         let mut ff_writer = MediaWriter::open(&EncodeJobSpec {
@@ -658,7 +697,7 @@ fn hw_m2_13_vg_hw_006_ffmpeg_parity() {
             gop_size: 1,
             rate_control: RateControlMode::Auto,
             preset_step: 0,
-            chroma_subsampling: EncodeChromaSubsampling::Chroma422,
+            chroma_subsampling: chroma_sub,
             b_frames: 0,
             look_ahead_frames: 0,
             video_level: String::new(),
@@ -677,7 +716,6 @@ fn hw_m2_13_vg_hw_006_ffmpeg_parity() {
         })
         .expect("open dnxhd writer");
 
-        let pix_fmt_str = if depth == 10 { "yuv422p10le" } else { "yuv422p" };
         let cw = src_frames[0].chroma_width();
         for f in &src_frames {
             let (planes, bytes) = if depth == 10 {
@@ -767,7 +805,7 @@ fn hw_m2_13_vg_hw_006_ffmpeg_parity() {
             gop_size: 1,
             rate_control: RateControlMode::Auto,
             preset_step: 0,
-            chroma_subsampling: EncodeChromaSubsampling::Chroma422,
+            chroma_subsampling: chroma_sub,
             b_frames: 0,
             look_ahead_frames: 0,
             video_level: String::new(),

@@ -102,10 +102,9 @@ struct HwCtxCloser {
 using HwCtxPtr = std::unique_ptr<AVBufferRef, HwCtxCloser>;
 
 #ifdef _WIN32
-/// DXGI `EnumAdapters` index of the adapter with `luid_bits`, as the decimal string FFmpeg's
-/// D3D12VA device takes; empty when the LUID is unknown or not found (FFmpeg then uses adapter 0).
-std::string dxgi_adapter_index_for_luid(std::int64_t luid_bits) {
-    if (luid_bits == 0) {
+/// DXGI `EnumAdapters` index matching `luid_bits` (when non-zero) or `vendor_id` (when non-zero).
+std::string dxgi_find_adapter_index(std::int64_t luid_bits, UINT vendor_id) {
+    if (luid_bits == 0 && vendor_id == 0) {
         return {};
     }
     IDXGIFactory1* factory = nullptr;
@@ -121,15 +120,24 @@ std::string dxgi_adapter_index_for_luid(std::int64_t luid_bits) {
         DXGI_ADAPTER_DESC1 desc{};
         const bool ok = SUCCEEDED(adapter->GetDesc1(&desc));
         adapter->Release();
+        if (!ok) {
+            continue;
+        }
         std::int64_t bits = 0;
         std::memcpy(&bits, &desc.AdapterLuid, sizeof(bits));
-        if (ok && bits == luid_bits) {
+        if ((luid_bits != 0 && bits == luid_bits) ||
+            (luid_bits == 0 && vendor_id != 0 && desc.VendorId == vendor_id &&
+             (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0)) {
             out = std::to_string(i);
             break;
         }
     }
     factory->Release();
     return out;
+}
+
+std::string dxgi_adapter_index_for_luid(std::int64_t luid_bits) {
+    return dxgi_find_adapter_index(luid_bits, 0);
 }
 #endif
 
@@ -222,7 +230,24 @@ const AVCodec* select_software_decoder(AVCodecID codec_id, const AVCodec* defaul
     return (default_dec != nullptr) ? default_dec : avcodec_find_decoder(codec_id);
 }
 
-const AVCodec* select_hardware_decoder(AVCodecID codec_id, const AVCodec* default_dec) {
+const AVCodec* select_hardware_decoder(AVCodecID codec_id,
+                                       const AVCodec* default_dec,
+                                       AVHWDeviceType hw_type) {
+    if (hw_type == AV_HWDEVICE_TYPE_QSV) {
+        const char* qsv_name = nullptr;
+        switch (codec_id) {
+            case AV_CODEC_ID_H264: qsv_name = "h264_qsv"; break;
+            case AV_CODEC_ID_HEVC: qsv_name = "hevc_qsv"; break;
+            case AV_CODEC_ID_AV1: qsv_name = "av1_qsv"; break;
+            case AV_CODEC_ID_VP9: qsv_name = "vp9_qsv"; break;
+            default: break;
+        }
+        if (qsv_name != nullptr) {
+            if (const AVCodec* qsv_dec = avcodec_find_decoder_by_name(qsv_name)) {
+                return qsv_dec;
+            }
+        }
+    }
     if (codec_id == AV_CODEC_ID_AV1) {
         // FFmpeg's built-in `av1` decoder exposes D3D12VA/D3D11VA/Vulkan hwaccel configs;
         // `libdav1d` (often returned by av_find_best_stream) is software-only.
@@ -751,7 +776,7 @@ struct VideoReader::Impl {
 
         const AVStream* vs = fmt->streams[video_idx];
         if (hw_type != AV_HWDEVICE_TYPE_NONE) {
-            const AVCodec* hw_dec = select_hardware_decoder(vs->codecpar->codec_id, base_dec);
+            const AVCodec* hw_dec = select_hardware_decoder(vs->codecpar->codec_id, base_dec, hw_type);
             const AVPixelFormat hw_fmt = find_hw_config_pix_fmt(hw_dec, hw_type);
             if (hw_fmt == AV_PIX_FMT_NONE) {
                 reason_out = "unsupported by hardware decoder config";
@@ -781,16 +806,32 @@ struct VideoReader::Impl {
 #ifdef _WIN32
                 if (hw_type == AV_HWDEVICE_TYPE_D3D12VA && shared_device != nullptr) {
                     device_index = dxgi_adapter_index_for_luid(shared_device->adapter_luid());
+                } else if (hw_type == AV_HWDEVICE_TYPE_QSV) {
+                    // Derive QSV from Intel DXGI/D3D11 adapter so hybrid laptops pick Intel GPU.
+                    const std::string intel_idx = dxgi_find_adapter_index(0, 0x8086U);
+                    if (!intel_idx.empty()) {
+                        AVBufferRef* d3d11_ref = nullptr;
+                        if (av_hwdevice_ctx_create(&d3d11_ref, AV_HWDEVICE_TYPE_D3D11VA,
+                                                   intel_idx.c_str(), nullptr, 0) >= 0 &&
+                            d3d11_ref != nullptr) {
+                            (void)av_hwdevice_ctx_create_derived(
+                                &raw_hw, AV_HWDEVICE_TYPE_QSV, d3d11_ref, 0);
+                            av_buffer_unref(&d3d11_ref);
+                        }
+                    }
                 }
 #endif
                 const char* device_arg = device_index.empty() ? nullptr : device_index.c_str();
-                if (const int herr = av_hwdevice_ctx_create(&raw_hw, hw_type, device_arg, nullptr, 0);
-                    herr < 0 || raw_hw == nullptr) {
-                    if (raw_hw != nullptr) {
-                        av_buffer_unref(&raw_hw);
+                if (raw_hw == nullptr) {
+                    if (const int herr =
+                            av_hwdevice_ctx_create(&raw_hw, hw_type, device_arg, nullptr, 0);
+                        herr < 0 || raw_hw == nullptr) {
+                        if (raw_hw != nullptr) {
+                            av_buffer_unref(&raw_hw);
+                        }
+                        reason_out = make_ffmpeg_err("av_hwdevice_ctx_create", herr);
+                        return Status::DecodeError;
                     }
-                    reason_out = make_ffmpeg_err("av_hwdevice_ctx_create", herr);
-                    return Status::DecodeError;
                 }
                 dev_guard.reset(raw_hw);
             }
@@ -1107,8 +1148,8 @@ Result<std::unique_ptr<VideoReader>> VideoReader::open_with_shared_device(
     bool attempted_hw = false;
     std::string hw_failure_reason;
     const auto candidates = platform_hw_candidates(options, impl->shared_device.get());
-    const AVCodec* hw_dec = select_hardware_decoder(vs->codecpar->codec_id, dec);
     for (AVHWDeviceType hw_type : candidates) {
+        const AVCodec* hw_dec = select_hardware_decoder(vs->codecpar->codec_id, dec, hw_type);
         // PAR (EMAD §7.6): upstream FFmpeg prores_vulkan deadlocks/hangs on teardown (>8s) on
         // Windows NVIDIA/Intel drivers; Umbra routes ProRes/DNxHR through its own WGSL compute +
         // T4 split codec (`shaders/codec/*.wgsl`, M2-13) uniformly on DX12 and Vulkan.

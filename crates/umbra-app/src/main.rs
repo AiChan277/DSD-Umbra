@@ -800,6 +800,13 @@ fn run_decode_bench(
     let mut frames_copied_cpu = 0u64;
 
     let codec_lc = probe.codec.to_ascii_lowercase();
+    let clip_fps = if probe.fps_num > 0 && probe.fps_den > 0 {
+        (probe.fps_num as f64) / (probe.fps_den as f64)
+    } else {
+        24.0
+    };
+    let frame_dt_s = 1.0 / clip_fps.max(1e-3);
+    let mut dropped_frames = 0u64;
     let started: Instant;
     // Taken at the end of the run while the reader, pool and pipelines are alive.
     let mut mem_snap: Option<mem_report::MemSnapshot> = None;
@@ -870,6 +877,9 @@ fn run_decode_bench(
             let _ = graph.execute(&gpu, &mut pool, &mut shaders, out_id)?;
             pool.end_frame();
             in_flight.submitted(&gpu);
+            if started.elapsed().as_secs_f64() > (frames_done as f64 + 1.0) * frame_dt_s {
+                dropped_frames += 1;
+            }
             frames_done += 1;
         }
         let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
@@ -930,6 +940,9 @@ fn run_decode_bench(
             let _ = graph.execute(&gpu, &mut pool, &mut shaders, out_id)?;
             pool.end_frame();
             in_flight.submitted(&gpu);
+            if started.elapsed().as_secs_f64() > (frames_done as f64 + 1.0) * frame_dt_s {
+                dropped_frames += 1;
+            }
             frames_done += 1;
             frame_idx += 1;
         }
@@ -948,7 +961,7 @@ fn run_decode_bench(
     let fps = (frames_done as f64) / elapsed;
     anyhow::ensure!(frames_done > 0, "no frames decoded in decode-bench");
     println!(
-        "decode-bench: file={} codec={} adapter=\"{}\" backend={:?} size={}x{} frames={} elapsed_s={:.3} fps={:.2} dropped_frames=0 frames_copied_cpu={}",
+        "decode-bench: file={} codec={} adapter=\"{}\" backend={:?} size={}x{} frames={} elapsed_s={:.3} fps={:.2} dropped_frames={} frames_copied_cpu={}",
         path.display(),
         probe.codec,
         gpu.info().name,
@@ -958,7 +971,16 @@ fn run_decode_bench(
         frames_done,
         elapsed,
         fps,
+        dropped_frames,
         frames_copied_cpu
+    );
+    anyhow::ensure!(
+        fps >= 24.0,
+        "decode-bench below 24 fps target: {fps:.2} fps (dropped_frames={dropped_frames})"
+    );
+    anyhow::ensure!(
+        dropped_frames == 0,
+        "decode-bench dropped {dropped_frames} frames against {clip_fps:.2} fps clip clock (sustained {fps:.2} fps)"
     );
     if let Some(snap) = mem_snap {
         return print_mem_report(&snap, mem_report::MemTarget::Playback4k, json);

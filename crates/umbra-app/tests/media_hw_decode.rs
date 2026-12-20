@@ -98,7 +98,29 @@ fn m2_03_hw_decode_parity_and_forced_fallback() {
     .expect("open h264 with prefer_vulkan_video");
     assert!(vk_reader.read_frame(0).is_ok());
 
-    // 3. Explicit D3D12VA / D3D11VA / Vulkan / CUDA / QSV checks (hw parity or clean fallback).
+    // 3. Explicit D3D12VA / D3D11VA / Vulkan / CUDA / QSV checks (assert HW wherever probe reports support).
+    let hw_probe = umbra_app::codec_matrix::probe_all_adapters_with_cache(None).ok();
+    let probed_has_vendor = |vid: u32| {
+        hw_probe.as_ref().is_some_and(|r| {
+            r.adapters.iter().any(|a| {
+                !a.is_warp
+                    && a.vendor_id == vid
+                    && a.entries.iter().any(|e| e.codec == "h264" && e.decode_supported)
+            })
+        })
+    };
+    let probed_has_backend = |tag: &str| {
+        hw_probe.as_ref().is_some_and(|r| {
+            r.adapters.iter().any(|a| {
+                !a.is_warp
+                    && a.entries.iter().any(|e| {
+                        e.codec == "h264"
+                            && e.decode_supported
+                            && e.decode_backend.eq_ignore_ascii_case(tag)
+                    })
+            })
+        })
+    };
     for (pref, tag) in [
         (DecodePreference::PreferD3D12VA, "d3d12va"),
         (DecodePreference::PreferD3D11VA, "d3d11va"),
@@ -122,8 +144,22 @@ fn m2_03_hw_decode_parity_and_forced_fallback() {
         let f_pref = r.read_frame(12).expect("read frame 12");
         let f_sw = sw.read_frame(12).expect("read sw frame 12");
         let delta = max_plane_code_delta(&f_pref, &f_sw).expect("delta");
-        eprintln!("M2-03 backend probe [{tag}]: {} (delta={delta:?})", r.stats().decode_notice);
+        let stats = r.stats();
+        eprintln!(
+            "M2-03 backend probe [{tag}]: {} (hw={}, delta={delta:?})",
+            stats.decode_notice, stats.using_hardware
+        );
         assert!(delta.iter().all(|&d| d <= 1), "{tag}: delta {delta:?} > 1");
+        let must_hw = probed_has_backend(tag)
+            || (matches!(tag, "d3d11va" | "cuda") && probed_has_vendor(0x10DE))
+            || (matches!(tag, "d3d11va" | "qsv") && probed_has_vendor(0x8086));
+        if must_hw {
+            assert!(
+                stats.using_hardware,
+                "{tag}: probe reports H.264 HW decode support, but reader used {}",
+                stats.decode_notice
+            );
+        }
     }
 
     // 4. AV1 libdav1d software path + auto hardware parity when generated.
@@ -145,6 +181,18 @@ fn m2_03_hw_decode_parity_and_forced_fallback() {
         let f_auto = av1_auto.read_frame(10).expect("decode av1 auto");
         let delta = max_plane_code_delta(&f_auto, &f_sw).expect("av1 delta");
         assert!(delta.iter().all(|&d| d <= 1), "av1 delta {delta:?} > 1");
+        let av1_hw_probed = hw_probe.as_ref().is_some_and(|r| {
+            r.adapters.iter().any(|a| {
+                !a.is_warp && a.entries.iter().any(|e| e.codec == "av1" && e.decode_supported)
+            })
+        });
+        if av1_hw_probed {
+            assert!(
+                av1_auto.stats().using_hardware,
+                "AV1 HW decode probed supported, yet auto fell back to {}",
+                av1_auto.stats().decode_notice
+            );
+        }
     } else {
         umbra_ffi::skip_unless_full_backends("M2-03 AV1 decode parity (av1_bt709.mkv missing)");
     }

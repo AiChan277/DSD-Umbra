@@ -140,7 +140,9 @@ fn try_open_vendor_gpu(
     } else {
         AdapterSelector::Auto
     };
-    GpuDevice::new(&GpuConfig { backend, selector }).ok()
+    Some(GpuDevice::new(&GpuConfig { backend, selector }).unwrap_or_else(|e| {
+        panic!("open enumerated adapter ({backend:?}, vendor={vendor_id:?}, warp={warp}): {e}")
+    }))
 }
 
 fn render_gradient_into_pool(
@@ -443,7 +445,14 @@ fn m2_12_vg_hw_002_zero_copy_decode_parity_all_adapters() {
             path_a_dx12_adapters += 1;
         }
     }
-    assert!(path_a_dx12_adapters >= 1, "expected at least one hardware DX12 adapter tested");
+    let expected_dx12 = enumerate_adapters(GpuBackend::Dx12)
+        .into_iter()
+        .filter(|a| !a.is_warp && (a.vendor == VENDOR_NVIDIA || a.vendor == VENDOR_INTEL))
+        .count();
+    assert!(
+        expected_dx12 >= 1 && path_a_dx12_adapters == expected_dx12,
+        "expected all {expected_dx12} hardware DX12 adapters tested, got {path_a_dx12_adapters}"
+    );
 }
 
 #[test]
@@ -596,9 +605,20 @@ fn m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode() {
             audio_channels: 2,
             audio_bitrate_kbps: 192,
         };
-        if let Ok(mut writer) = MediaWriter::open_with_shared_device(&enc_spec, &shared)
-            && writer.accepts_gpu_encode_surfaces()
-        {
+        let open_writer = MediaWriter::open_with_shared_device(&enc_spec, &shared);
+        let writer_opt = if backend == GpuBackend::Dx12 {
+            let w = open_writer.unwrap_or_else(|e| {
+                panic!("{label}: zero-copy GPU encode open failed on DX12: {e}")
+            });
+            assert!(
+                w.accepts_gpu_encode_surfaces(),
+                "{label}: DX12 writer must accept GPU encode surfaces"
+            );
+            Some(w)
+        } else {
+            open_writer.ok().filter(MediaWriter::accepts_gpu_encode_surfaces)
+        };
+        if let Some(mut writer) = writer_opt {
             let mut enc_session = GpuYuvEncodeSession::new(
                 &gpu,
                 Some(&shared),
@@ -660,7 +680,14 @@ fn m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode() {
             tested_encode += 1;
         }
     }
-    assert!(tested_encode >= 1, "expected at least one adapter to verify zero-copy GPU encode");
+    let expected_dx12_enc = enumerate_adapters(GpuBackend::Dx12)
+        .into_iter()
+        .filter(|a| !a.is_warp && (a.vendor == VENDOR_NVIDIA || a.vendor == VENDOR_INTEL))
+        .count();
+    assert!(
+        expected_dx12_enc >= 1 && tested_encode >= expected_dx12_enc,
+        "expected at least {expected_dx12_enc} DX12 adapters to verify zero-copy GPU encode, got {tested_encode}"
+    );
 }
 
 #[test]

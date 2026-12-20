@@ -502,6 +502,7 @@ impl VkSubmitState {
             }
 
             let mut barriers = Vec::with_capacity(img_indices.len());
+            let mut restore_barriers = Vec::with_capacity(img_indices.len());
             let mut waits = Vec::with_capacity(img_indices.len());
             let mut signals = Vec::with_capacity(img_indices.len() + 1);
             let mut used_sems = Vec::<vk::Semaphore>::new();
@@ -546,9 +547,35 @@ impl VkSubmitState {
                             layer_count: 1,
                         }),
                 );
-                snap.vk_layouts[img_idx] = vk::ImageLayout::TRANSFER_SRC_OPTIMAL.as_raw();
-                if need_qf {
-                    snap.vk_queue_families[img_idx] = inner.graphics_qf;
+                if old_layout != vk::ImageLayout::UNDEFINED
+                    && old_layout != vk::ImageLayout::PREINITIALIZED
+                {
+                    restore_barriers.push(
+                        vk::ImageMemoryBarrier2::default()
+                            .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                            .src_access_mask(vk::AccessFlags2::TRANSFER_READ)
+                            .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
+                            .dst_access_mask(
+                                vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE,
+                            )
+                            .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                            .new_layout(old_layout)
+                            .src_queue_family_index(dst_qf)
+                            .dst_queue_family_index(src_qf)
+                            .image(img)
+                            .subresource_range(vk::ImageSubresourceRange {
+                                aspect_mask: aspect,
+                                base_mip_level: 0,
+                                level_count: 1,
+                                base_array_layer: 0,
+                                layer_count: 1,
+                            }),
+                    );
+                } else {
+                    snap.vk_layouts[img_idx] = vk::ImageLayout::TRANSFER_SRC_OPTIMAL.as_raw();
+                    if need_qf {
+                        snap.vk_queue_families[img_idx] = inner.graphics_qf;
+                    }
                 }
                 let sem = vk::Semaphore::from_raw(snap.vk_sems[img_idx]);
                 if sem != vk::Semaphore::null() && !used_sems.contains(&sem) {
@@ -595,8 +622,9 @@ impl VkSubmitState {
                 .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
                 .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
                 .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE);
-            let post_dep =
-                vk::DependencyInfo::default().memory_barriers(std::slice::from_ref(&post_barrier));
+            let post_dep = vk::DependencyInfo::default()
+                .memory_barriers(std::slice::from_ref(&post_barrier))
+                .image_memory_barriers(&restore_barriers);
             let cmd_submit = vk::CommandBufferSubmitInfo::default().command_buffer(cmd);
             let submit_info = vk::SubmitInfo2::default()
                 .wait_semaphore_infos(&waits)

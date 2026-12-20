@@ -569,7 +569,7 @@ pub fn uwg_linear_to_rec709_png(
     img
 }
 
-/// Compute maximum relative component error `|gpu - cpu| / max(|cpu|, 1.0)` across RGBA32F frames.
+/// Compute maximum relative component error `|gpu - cpu| / max(|cpu|, 1e-3)` across RGBA32F frames.
 #[must_use]
 pub fn max_relative_rgba32f_diff(gpu: &[[f32; 4]], cpu: &[[f32; 4]]) -> (f64, usize) {
     let mut worst = 0.0_f64;
@@ -578,7 +578,7 @@ pub fn max_relative_rgba32f_diff(gpu: &[[f32; 4]], cpu: &[[f32; 4]]) -> (f64, us
         for ch in 0..4 {
             let gf = f64::from(g[ch]);
             let cf = f64::from(c[ch]);
-            let rel = (gf - cf).abs() / cf.abs().max(1.0);
+            let rel = (gf - cf).abs() / cf.abs().max(1e-3);
             if rel > worst {
                 worst = rel;
                 worst_idx = idx;

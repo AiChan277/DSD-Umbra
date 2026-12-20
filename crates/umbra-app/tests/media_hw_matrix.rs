@@ -759,17 +759,21 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
         bit_depth: u8,
         chroma: EncodeChromaSubsampling,
         hdr10: bool,
+        b_frames: u8,
+        look_ahead_frames: u8,
     }
 
     let mut ext_cases = Vec::new();
     if let Some(ref nv) = nvidia_dx12 {
-        for (key, prof, bits, ch, hdr) in [
-            ("h264_high10_422", "high422", 10, EncodeChromaSubsampling::Chroma422, false),
-            ("hevc_main10_420", "main10", 10, EncodeChromaSubsampling::Chroma420, true),
-            ("hevc_rext_422_10", "rext", 10, EncodeChromaSubsampling::Chroma422, false),
-            ("hevc_rext_444_8", "rext", 8, EncodeChromaSubsampling::Chroma444, false),
-            ("hevc_rext_444_10", "rext", 10, EncodeChromaSubsampling::Chroma444, false),
-            ("av1_main_10_420", "main", 10, EncodeChromaSubsampling::Chroma420, true),
+        for (key, prof, bits, ch, hdr, bf, la) in [
+            ("h264_high10_422", "high422", 10, EncodeChromaSubsampling::Chroma422, false, 0u8, 0u8),
+            ("h264_high_8_420", "high", 8, EncodeChromaSubsampling::Chroma420, false, 2, 8),
+            ("hevc_main_8_420", "main", 8, EncodeChromaSubsampling::Chroma420, false, 2, 8),
+            ("hevc_main10_420", "main10", 10, EncodeChromaSubsampling::Chroma420, true, 0, 0),
+            ("hevc_rext_422_10", "rext", 10, EncodeChromaSubsampling::Chroma422, false, 0, 0),
+            ("hevc_rext_444_8", "rext", 8, EncodeChromaSubsampling::Chroma444, false, 0, 0),
+            ("hevc_rext_444_10", "rext", 10, EncodeChromaSubsampling::Chroma444, false, 0, 0),
+            ("av1_main_10_420", "main", 10, EncodeChromaSubsampling::Chroma420, true, 0, 0),
         ] {
             if let Some((enc, _)) = entry_supported(nv, key) {
                 let vc = if key.starts_with("h264") {
@@ -780,7 +784,11 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
                     VideoEncodeCodec::Hevc
                 };
                 ext_cases.push(ExtProfileCase {
-                    tag: key,
+                    tag: if bf > 0 {
+                        Box::leak(format!("{key}_bf{bf}_la{la}").into_boxed_str())
+                    } else {
+                        key
+                    },
                     enc: Box::leak(enc.into_boxed_str()),
                     vcodec: vc,
                     container: ContainerFormat::Mp4,
@@ -788,28 +796,76 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
                     bit_depth: bits,
                     chroma: ch,
                     hdr10: hdr,
+                    b_frames: bf,
+                    look_ahead_frames: la,
                 });
             }
         }
     }
     if let Some(ref intel) = intel_dx12 {
-        for (key, prof, bits, ch, container) in [
+        for (key, prof, bits, ch, container, bf, la) in [
+            (
+                "h264_high_8_420",
+                "high",
+                8,
+                EncodeChromaSubsampling::Chroma420,
+                ContainerFormat::Mp4,
+                2u8,
+                8u8,
+            ),
+            (
+                "hevc_main_8_420",
+                "main",
+                8,
+                EncodeChromaSubsampling::Chroma420,
+                ContainerFormat::Mp4,
+                2,
+                8,
+            ),
             (
                 "hevc_main10_420",
                 "main10",
                 10,
                 EncodeChromaSubsampling::Chroma420,
                 ContainerFormat::Mp4,
+                0,
+                0,
             ),
-            ("hevc_rext_422_10", "", 10, EncodeChromaSubsampling::Chroma422, ContainerFormat::Mp4),
-            ("hevc_rext_444_8", "", 8, EncodeChromaSubsampling::Chroma444, ContainerFormat::Mp4),
-            ("hevc_rext_444_10", "", 10, EncodeChromaSubsampling::Chroma444, ContainerFormat::Mp4),
+            (
+                "hevc_rext_422_10",
+                "",
+                10,
+                EncodeChromaSubsampling::Chroma422,
+                ContainerFormat::Mp4,
+                0,
+                0,
+            ),
+            (
+                "hevc_rext_444_8",
+                "",
+                8,
+                EncodeChromaSubsampling::Chroma444,
+                ContainerFormat::Mp4,
+                0,
+                0,
+            ),
+            (
+                "hevc_rext_444_10",
+                "",
+                10,
+                EncodeChromaSubsampling::Chroma444,
+                ContainerFormat::Mp4,
+                0,
+                0,
+            ),
             (
                 "av1_main_10_420",
                 "main",
                 10,
                 EncodeChromaSubsampling::Chroma420,
                 ContainerFormat::Mp4,
+                0,
+                0,
             ),
             (
                 "vp9_profile2_10_420",
@@ -817,10 +873,14 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
                 10,
                 EncodeChromaSubsampling::Chroma420,
                 ContainerFormat::Mkv,
+                0,
+                0,
             ),
         ] {
             if let Some((enc, _)) = entry_supported(intel, key) {
-                let vc = if key.starts_with("vp9") {
+                let vc = if key.starts_with("h264") {
+                    VideoEncodeCodec::H264
+                } else if key.starts_with("vp9") {
                     VideoEncodeCodec::Vp9
                 } else if key.starts_with("av1") {
                     VideoEncodeCodec::Av1
@@ -828,7 +888,11 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
                     VideoEncodeCodec::Hevc
                 };
                 ext_cases.push(ExtProfileCase {
-                    tag: key,
+                    tag: if bf > 0 {
+                        Box::leak(format!("{key}_bf{bf}_la{la}").into_boxed_str())
+                    } else {
+                        key
+                    },
                     enc: Box::leak(enc.into_boxed_str()),
                     vcodec: vc,
                     container,
@@ -836,6 +900,8 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
                     bit_depth: bits,
                     chroma: ch,
                     hdr10: false,
+                    b_frames: bf,
+                    look_ahead_frames: la,
                 });
             }
         }
@@ -867,8 +933,8 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
             },
             preset_step: 6,
             chroma_subsampling: ec.chroma,
-            b_frames: 0,
-            look_ahead_frames: 0,
+            b_frames: ec.b_frames,
+            look_ahead_frames: ec.look_ahead_frames,
             closed_gop: true,
             audio_codec: AudioEncodeCodec::None,
             ..EncodeJobSpec::default()
@@ -884,17 +950,18 @@ fn vg_hw_004_deliver_matrix_psnr_speed_and_explicit_errors() {
                 ..HdrMetadataSpec::default()
             };
         }
-        let src_ref = match (ec.bit_depth, ec.chroma) {
-            (8, EncodeChromaSubsampling::Chroma444) => &ref_frames_8_444,
-            (_, EncodeChromaSubsampling::Chroma444) => &ref_frames_10_444,
-            (_, EncodeChromaSubsampling::Chroma422) => &ref_frames_10_422,
-            (_, EncodeChromaSubsampling::Chroma420) => &ref_frames_10_420,
+        let (enc_in, psnr_ref) = match (ec.bit_depth, ec.chroma) {
+            (8, EncodeChromaSubsampling::Chroma444) => (&ref_frames_8_444, &ref_frames_8_444),
+            (8, EncodeChromaSubsampling::Chroma420) => (&nv12_frames, &ref_frames_8),
+            (_, EncodeChromaSubsampling::Chroma444) => (&ref_frames_10_444, &ref_frames_10_444),
+            (_, EncodeChromaSubsampling::Chroma422) => (&ref_frames_10_422, &ref_frames_10_422),
+            (_, EncodeChromaSubsampling::Chroma420) => (&ref_frames_10_420, &ref_frames_10_420),
         };
-        let (summary, fps) = encode_frames_timed(&spec, src_ref);
+        let (summary, fps) = encode_frames_timed(&spec, &enc_in[..48]);
         assert!(summary.used_hardware);
         assert_eq!(summary.frames_encoded, 48);
         let decoded = read_all_frames_sw(&summary.output_path, 48);
-        let psnr = compute_sequence_psnr_db(src_ref, &decoded);
+        let psnr = compute_sequence_psnr_db(&psnr_ref[..48], &decoded);
         if ec.hdr10 && ec.vcodec == VideoEncodeCodec::Hevc {
             let p = probe_media(&summary.output_path).expect("probe HDR10 HEVC");
             assert!(p.has_mastering_display, "missing HDR10 mastering display metadata");
