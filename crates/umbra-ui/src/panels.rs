@@ -299,6 +299,58 @@ pub(crate) fn render_panel_body(
         && let Some(p) = project
     {
         crate::node_editor::draw_clip_strip(ui, theme, metrics, &mut content.color, p);
+    } else if panel == Panel::ColorPalettes
+        && let Some(p) = project
+    {
+        if let Some(owner) = content.color.active_owner(p) {
+            let default_g = umbra_core::color_graph::NodeGraph::default_clip_graph();
+            let g = umbra_core::color_edit::grade_graph(p, &owner).unwrap_or(&default_g);
+            let target_node = content.color.selected_node.and_then(|id| g.node(id)).or_else(|| {
+                g.nodes.iter().find(|n| {
+                    matches!(
+                        n.kind,
+                        umbra_core::color_graph::ColorNodeKind::Corrector(_)
+                            | umbra_core::color_graph::ColorNodeKind::Outside { .. }
+                    )
+                })
+            });
+            if let Some(n) = target_node {
+                let mut corr = match &n.kind {
+                    umbra_core::color_graph::ColorNodeKind::Corrector(c) => (**c).clone(),
+                    umbra_core::color_graph::ColorNodeKind::Outside { corrector, .. } => {
+                        (**corrector).clone()
+                    }
+                    _ => umbra_core::color_graph::Corrector::default(),
+                };
+                let mut auto_bal = false;
+                if crate::color_palettes::draw_primaries_palette(
+                    ui,
+                    theme,
+                    metrics,
+                    &mut content.color.palette_tab,
+                    &mut corr,
+                    &mut auto_bal,
+                ) {
+                    content.color.pending.push(
+                        crate::node_editor::NodeEditorAction::UpdateCorrector {
+                            id: n.id,
+                            corrector: Box::new(corr),
+                        },
+                    );
+                }
+                if auto_bal {
+                    content.color.pending.push(crate::node_editor::NodeEditorAction::AutoBalance);
+                }
+            }
+        } else {
+            crate::panel_content::draw_empty_state(
+                ui,
+                theme,
+                metrics,
+                "No clip selected",
+                "Select a clip on the Color page to adjust Primaries",
+            );
+        }
     } else if panel == Panel::SyncBin
         && let Some(p) = project
     {

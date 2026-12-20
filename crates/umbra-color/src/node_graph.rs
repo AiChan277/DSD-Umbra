@@ -105,16 +105,19 @@ pub fn is_neutral_primaries(p: &PrimariesParams) -> bool {
     *p == PrimariesParams::default()
 }
 
-/// True when only Lift/Gamma/Gain/Contrast/Pivot/Offset/Sat/Hue/LumMix are non-neutral
-/// (the M4-03 / `primaries.wgsl` core set, excluding M4-06 extras).
+/// True when Midtone Detail / Shadows / Highlights (local tone blur passes) are non-neutral.
 #[must_use]
-pub fn has_primaries_extras(p: &PrimariesParams) -> bool {
-    p.temp.abs() > 1e-6
-        || p.tint.abs() > 1e-6
-        || p.midtone_detail.abs() > 1e-6
-        || p.color_boost.abs() > 1e-6
-        || p.shadows.abs() > 1e-6
-        || p.highlights.abs() > 1e-6
+pub fn has_local_tone(p: &PrimariesParams) -> bool {
+    p.midtone_detail.abs() > 1e-6 || p.shadows.abs() > 1e-6 || p.highlights.abs() > 1e-6
+}
+
+/// True when Temp/Tint, Color Boost, or RGB Mixer are non-neutral (`primaries_extras.wgsl`).
+#[must_use]
+pub fn has_primaries_extras_pass(c: &Corrector) -> bool {
+    c.primaries.temp.abs() > 1e-6
+        || c.primaries.tint.abs() > 1e-6
+        || c.primaries.color_boost.abs() > 1e-6
+        || !c.rgb_mixer.is_identity()
 }
 
 /// True when all custom and HSL curves are empty and soft clip is zero.
@@ -201,11 +204,11 @@ pub fn split_hue_sat(c: &Corrector) -> PrimariesParams {
     }
 }
 
-/// Verify that a Corrector contains only operations implemented in M4-03.
+/// Verify that a Corrector contains only operations implemented in the active renderer.
 pub fn validate_corrector_support(c: &Corrector) -> Result<(), GradeError> {
-    if has_primaries_extras(&c.primaries) {
+    if has_local_tone(&c.primaries) {
         return Err(GradeError::Unsupported(
-            "Primaries Temp/Tint/Midtone Detail/Color Boost/Shadows/Highlights (M4-06)".into(),
+            "Midtone Detail / Shadows / Highlights blur pass in node graph (M5-05)".into(),
         ));
     }
     if c.lut.is_some() {
@@ -489,7 +492,8 @@ pub fn resolve_analytic_cst_space(name: &str) -> Option<(Primaries, TransferKind
     Some((prim, kind))
 }
 
-/// Evaluate a single Corrector pixel through the fused or split primaries/log stages.
+/// Evaluate a single Corrector pixel through the fused or split primaries/log stages
+/// plus Temp/Tint, Color Boost, and RGB Mixer.
 #[must_use]
 pub fn eval_corrector_pixel(
     c: &Corrector,
@@ -497,17 +501,29 @@ pub fn eval_corrector_pixel(
     weights: LumaWeights,
     mode: CompileMode,
 ) -> [f32; 3] {
-    match plan_corrector_stage(c, mode) {
-        CorrectorStagePlan::PassThrough => rgb,
-        CorrectorStagePlan::Fused => primaries::apply(&fused_primaries(c), rgb, weights),
+    let mut px = rgb;
+    if c.primaries.temp.abs() > 1e-6 || c.primaries.tint.abs() > 1e-6 {
+        let wb = primaries::temp_tint_matrix(c.primaries.temp, c.primaries.tint);
+        px = primaries::apply_temp_tint(px, wb);
+    }
+    px = match plan_corrector_stage(c, mode) {
+        CorrectorStagePlan::PassThrough => px,
+        CorrectorStagePlan::Fused => primaries::apply(&fused_primaries(c), px, weights),
         CorrectorStagePlan::Split => {
-            let p1 = primaries::apply(&split_lgg_contrast(c), rgb, weights);
+            let p1 = primaries::apply(&split_lgg_contrast(c), px, weights);
             let mut log_with_offset = c.log;
             log_with_offset.offset = combined_offset(c);
             let p3 = log_wheels::apply(&log_with_offset, p1, 1.0, c.primaries.pivot);
             primaries::apply(&split_hue_sat(c), p3, weights)
         }
+    };
+    if c.primaries.color_boost.abs() > 1e-6 {
+        px = primaries::apply_color_boost(px, c.primaries.color_boost, weights);
     }
+    if !c.rgb_mixer.is_identity() {
+        px = primaries::apply_rgb_mixer(&c.rgb_mixer, px);
+    }
+    px
 }
 
 /// Evaluate a full [`NodeGraph`] on the CPU (oracle for `color_graph_gpu.rs`).

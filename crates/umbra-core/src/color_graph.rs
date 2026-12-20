@@ -477,10 +477,40 @@ pub enum LutPosition {
     Post,
 }
 
+/// RGB Mixer 3x3 matrix (`SPEC_COLOR_PAGE.md` §7.5, M4-06).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RgbMixer {
+    pub rows: [[f32; 3]; 3],
+    pub preserve_luminance: bool,
+    pub monochrome: bool,
+}
+
+impl Default for RgbMixer {
+    fn default() -> Self {
+        Self {
+            rows: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            preserve_luminance: true,
+            monochrome: false,
+        }
+    }
+}
+
+impl RgbMixer {
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        !self.monochrome
+            && (0..3).all(|r| {
+                (0..3).all(|c| (self.rows[r][c] - if r == c { 1.0 } else { 0.0 }).abs() < 1e-6)
+            })
+    }
+}
+
 /// Full state of a Corrector node.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Corrector {
     pub primaries: Primaries,
+    #[serde(default)]
+    pub rgb_mixer: RgbMixer,
     pub log: LogWheels,
     pub hdr: HdrWheels,
     pub curves: Curves,

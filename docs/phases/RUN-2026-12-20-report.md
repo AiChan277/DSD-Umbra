@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:07 +07:00 |
-| Start commit / last commit | `3d26c7e` / `7af9fa4` (committing M4-05) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:10 +07:00 |
+| Start commit / last commit | `3d26c7e` / `80ed597` (committing M4-06) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -30,7 +30,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-05 LUT parity - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `cpp/bridge/umbra_bridge.{hpp,cc}` (`CubeLutHandle::export_data` reusing `OcioBakedLutData`), `crates/umbra-ffi/src/lib.rs` (`CubeLut::export_data -> Option<OcioBakedLut>`), `crates/umbra-color/src/lut.rs` (`LutBrowserEntry`, `LutBrowserModel` recursive scan/group/filter/favorite, `LutPosition::Post` default test), `crates/umbra-color/src/lib.rs`, `crates/umbra-app/tests/lut_parity.rs` (`vg_clr_005_lut_tetrahedral_parity` across 17/33/65 cubes + 64-entry 1D shaper, 1,000,000 inputs incl. out-of-domain, GPU `lut3d.wgsl` vs C++ `<= 1e-5`).
   - What I thought: Reused `OcioBakedLutData` / `OcioBakedLut` directly instead of adding a redundant CXX struct so `.cube` LUTs and baked OCIO transforms share the exact same GPU upload contract. Placed `vg_clr_005` in `umbra-app` because `umbra-gpu` has no `umbra-ffi` dependency (HR-03); `M4-report.md` will run `umbra-app -- parity` alongside gate row 2. Note: disk loading of node `.cube` files into the live render graph arrives with the full LUT browser/export task `M5-08`.
-- [ ] M4-06 Primaries palette (full) - NOT STARTED
+- [ ] M4-06 Primaries palette (full) - IMPLEMENTED (Accept: run at the M4 gate)
+  - Changed: `crates/umbra-core/src/color_graph.rs` (`RgbMixer`, `Corrector::rgb_mixer`), `crates/umbra-color/src/primaries.rs` (`contrast_s_curve`, `temp_tint_matrix`, `apply_temp_tint`, `apply_color_boost`, `rgb_mixer_matrix`, `apply_rgb_mixer`, `auto_balance_gains`, `gaussian_blur_luma`, `apply_local_tone`), `crates/umbra-color/src/node_graph.rs` (wired Temp/Tint, Color Boost, RGB Mixer; kept local-tone blur gated for M5-05), `shaders/color/primaries.wgsl` (`misc.y` S-curve toggle), `shaders/color/primaries_extras.wgsl` (Temp/Tint, Color Boost, RGB Mixer), `crates/umbra-app/src/color_graph_gpu.rs` (`emit_extras`), `crates/umbra-app/tests/primaries_parity.rs` (`vg_clr_003_primaries_gpu_matches_cpu_parity`, 4096 px x 256 states `<= 1e-5` + extras), `crates/umbra-ui/src/color_palettes.rs` (Wheels & Bars UI, RGB Mixer, Auto Balance, balanced wheel-ball drag, ring drag, fine 0.1x, reset + unit tests), `crates/umbra-ui/src/lib.rs`, `crates/umbra-ui/src/node_editor.rs`, `crates/umbra-ui/src/panels.rs`, `crates/umbra-ui/src/shell.rs` (`UpdateCorrector`, real `viewer.picked` `AutoBalance`).
+  - What I thought: Kept `Primaries` struct fields untouched and added `#[serde(default)]` `RgbMixer` on `Corrector` to preserve RON compatibility. Computed Bradford Temp/Tint and normalized RGB Mixer 3x3 matrices on CPU and passed them as uniforms to `primaries_extras.wgsl` for exact CPU/GPU parity with zero shader trig drift. Used `viewer.picked.scene_linear` for Auto Balance (returning an explicit message when no frame is rendered) instead of a fake 1.0 stub. Note: Midtone Detail / Shadows / Highlights separable Gaussian blur pass in the node graph stays explicitly `Unsupported` until M5-05's blur infrastructure lands.
 - [ ] M4-07 Log wheels - NOT STARTED
 - [ ] M4-08 HDR wheels - NOT STARTED
 - [ ] M4-09 Curves - NOT STARTED
@@ -160,6 +162,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Implement M4-06 (full Primaries palette: Temp/Tint, Midtone Detail, Color Boost, Shadows/Highlights, S-curve contrast, Auto balance, RGB Mixer, wheels/bars UI, VG-CLR-003).
-2. Continue through M4-07..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
+1. Implement M4-07 (Log wheels with Low/High Range and Low/High Soft, UI tab, parity test).
+2. Continue through M4-08..M4-PAR-03 in order per `TASKS.md` and brief section 14.2.
 3. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.

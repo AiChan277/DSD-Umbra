@@ -42,6 +42,19 @@ struct PrimariesUniform {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct PrimariesExtrasUniform {
+    wb0: [f32; 4],
+    wb1: [f32; 4],
+    wb2: [f32; 4],
+    mx0: [f32; 4],
+    mx1: [f32; 4],
+    mx2: [f32; 4],
+    luma_k: [f32; 4],
+    flags: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct LogUniform {
     shadow: [f32; 4],
     midtone: [f32; 4],
@@ -541,17 +554,27 @@ impl GpuGraphCompiler<'_, '_> {
         // Compute effective node key in `.a` (`SPEC_COLOR 6.6`).
         let key_tex = self.emit_node_key(inp, key_in, &c.key, force_input_invert)?;
 
-        let graded = match plan_corrector_stage(c, CompileMode::Auto) {
-            CorrectorStagePlan::PassThrough => inp,
-            CorrectorStagePlan::Fused => self.emit_primaries(inp, &fused_primaries(c))?,
+        let pre = if c.primaries.temp.abs() > 1e-6 || c.primaries.tint.abs() > 1e-6 {
+            self.emit_extras(inp, c, true, false)?
+        } else {
+            inp
+        };
+
+        let mut graded = match plan_corrector_stage(c, CompileMode::Auto) {
+            CorrectorStagePlan::PassThrough => pre,
+            CorrectorStagePlan::Fused => self.emit_primaries(pre, &fused_primaries(c))?,
             CorrectorStagePlan::Split => {
-                let p1 = self.emit_primaries(inp, &split_lgg_contrast(c))?;
+                let p1 = self.emit_primaries(pre, &split_lgg_contrast(c))?;
                 let mut log = c.log;
                 log.offset = combined_offset(c);
                 let p3 = self.emit_log_wheels(p1, &log, c.primaries.pivot)?;
                 self.emit_primaries(p3, &split_hue_sat(c))?
             }
         };
+
+        if c.primaries.color_boost.abs() > 1e-6 || !c.rgb_mixer.is_identity() {
+            graded = self.emit_extras(graded, c, false, true)?;
+        }
 
         // Mix input and graded RGB by node key, preserving effective node key in `.a`.
         let mixed = self.new_img("kmix_node")?;
@@ -640,6 +663,59 @@ impl GpuGraphCompiler<'_, '_> {
         self.graph.add_compute_pass(ComputePassDesc {
             name,
             shader_path: "color/primaries.wgsl".to_owned(),
+            entry_point: "cs_main".to_owned(),
+            dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
+            bindings: vec![
+                PassBindingDesc {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResourceDesc::SampledTexture(src),
+                },
+                PassBindingDesc {
+                    group: 0,
+                    binding: 1,
+                    resource: BindingResourceDesc::StorageWriteTexture(out),
+                },
+                PassBindingDesc {
+                    group: 1,
+                    binding: 0,
+                    resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+                },
+            ],
+        })?;
+        Ok(out)
+    }
+
+    fn emit_extras(
+        &mut self,
+        src: VirtualImageId,
+        c: &Corrector,
+        do_wb: bool,
+        do_post: bool,
+    ) -> Result<VirtualImageId, RenderError> {
+        let out = self.new_img("prim_ex")?;
+        let name = self.next_name("prim_ex_p");
+        let wb = if do_wb {
+            umbra_color::primaries::temp_tint_matrix(c.primaries.temp, c.primaries.tint)
+        } else {
+            DMat3::IDENTITY
+        };
+        let do_mixer = do_post && !c.rgb_mixer.is_identity();
+        let mx = umbra_color::primaries::rgb_mixer_matrix(&c.rgb_mixer);
+        let boost = if do_post { c.primaries.color_boost } else { 0.0 };
+        let u = PrimariesExtrasUniform {
+            wb0: [wb.row(0).x as f32, wb.row(0).y as f32, wb.row(0).z as f32, 0.0],
+            wb1: [wb.row(1).x as f32, wb.row(1).y as f32, wb.row(1).z as f32, 0.0],
+            wb2: [wb.row(2).x as f32, wb.row(2).y as f32, wb.row(2).z as f32, 0.0],
+            mx0: [mx[0][0], mx[0][1], mx[0][2], 0.0],
+            mx1: [mx[1][0], mx[1][1], mx[1][2], 0.0],
+            mx2: [mx[2][0], mx[2][1], mx[2][2], 0.0],
+            luma_k: [self.weights.kr, self.weights.kg, self.weights.kb, 0.0],
+            flags: [boost, if do_wb { 1.0 } else { 0.0 }, if do_mixer { 1.0 } else { 0.0 }, 0.0],
+        };
+        self.graph.add_compute_pass(ComputePassDesc {
+            name,
+            shader_path: "color/primaries_extras.wgsl".to_owned(),
             entry_point: "cs_main".to_owned(),
             dispatch: [self.dims.0.div_ceil(8), self.dims.1.div_ceil(8), 1],
             bindings: vec![

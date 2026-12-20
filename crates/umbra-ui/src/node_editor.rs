@@ -42,12 +42,27 @@ pub enum NodeEditorAction {
     SelectClip(ClipId),
     SelectNode(Option<ColorNodeId>),
     SetLevel(GradeLevel),
-    MoveNode { id: ColorNodeId, pos: [f32; 2] },
-    Connect { from: (ColorNodeId, Port), to: (ColorNodeId, Port) },
+    MoveNode {
+        id: ColorNodeId,
+        pos: [f32; 2],
+    },
+    Connect {
+        from: (ColorNodeId, Port),
+        to: (ColorNodeId, Port),
+    },
     DeleteNode(ColorNodeId),
-    SetLabel { id: ColorNodeId, label: String },
+    SetLabel {
+        id: ColorNodeId,
+        label: String,
+    },
     CleanupLayout,
     ResetAll,
+    /// Edit the selected Corrector's state from the Color palettes dock (M4-06).
+    UpdateCorrector {
+        id: ColorNodeId,
+        corrector: Box<umbra_core::color_graph::Corrector>,
+    },
+    AutoBalance,
     AddNodeKind(&'static str),
 }
 
@@ -62,6 +77,7 @@ pub struct ColorEditorState {
     pub dragging_node: Option<(ColorNodeId, [f32; 2])>,
     pub connecting_from: Option<(ColorNodeId, Port)>,
     pub label_edit: Option<(ColorNodeId, String)>,
+    pub palette_tab: crate::color_palettes::PaletteTab,
     pub bypass_all: bool,
     pub pending: Vec<NodeEditorAction>,
 }
@@ -77,6 +93,7 @@ impl Default for ColorEditorState {
             dragging_node: None,
             connecting_from: None,
             label_edit: None,
+            palette_tab: crate::color_palettes::PaletteTab::default(),
             bypass_all: false,
             pending: Vec::new(),
         }

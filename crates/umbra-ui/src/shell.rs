@@ -1262,6 +1262,55 @@ impl UiShellState {
                     Ok(None)
                 })
                 .map(|_| ()),
+            NodeEditorAction::UpdateCorrector { id, corrector } => self
+                .run_color_edit("Adjust Primaries", |g, sel| {
+                    if let Some(n) = g.nodes.iter_mut().find(|n| n.id == id) {
+                        match &mut n.kind {
+                            ColorNodeKind::Corrector(c) => *c = corrector,
+                            ColorNodeKind::Outside { corrector: c, .. } => *c = corrector,
+                            _ => {}
+                        }
+                    }
+                    Ok(sel)
+                })
+                .map(|_| ()),
+            NodeEditorAction::AutoBalance => {
+                let Some(picked) = self.viewer.picked else {
+                    return Err(
+                        "Auto Balance needs a rendered viewer frame (click a neutral pixel first)"
+                            .to_owned(),
+                    );
+                };
+                let [r, g, b, _] = picked.scene_linear;
+                let r = r.max(1e-6);
+                let g = g.max(1e-6);
+                let b = b.max(1e-6);
+                let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                let gains =
+                    [(y / r).clamp(0.1, 4.0), (y / g).clamp(0.1, 4.0), (y / b).clamp(0.1, 4.0)];
+                self.run_color_edit("Auto Balance", |g, sel| {
+                    if let Some(n) = g.nodes.iter_mut().find(|n| {
+                        sel.is_none_or(|s| n.id == s)
+                            && matches!(
+                                n.kind,
+                                ColorNodeKind::Corrector(_) | ColorNodeKind::Outside { .. }
+                            )
+                    }) {
+                        let gain = match &mut n.kind {
+                            ColorNodeKind::Corrector(c) => &mut c.primaries.gain,
+                            ColorNodeKind::Outside { corrector, .. } => {
+                                &mut corrector.primaries.gain
+                            }
+                            _ => return Ok(sel),
+                        };
+                        gain.r = gains[0];
+                        gain.g = gains[1];
+                        gain.b = gains[2];
+                    }
+                    Ok(sel)
+                })
+                .map(|_| ())
+            }
             NodeEditorAction::AddNodeKind(kind) => {
                 let k = match kind {
                     "parallel" => ColorNodeKind::ParallelMixer { inputs: 2 },

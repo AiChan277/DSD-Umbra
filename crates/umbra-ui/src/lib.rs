@@ -10,6 +10,7 @@
 //! * [`commands`] — command registry + keymap presets (DaVinci / Premiere / Blender).
 //! * [`workspace`] — multi-window workspace presets (tear-off layout persistence).
 
+pub mod color_palettes;
 pub mod commands;
 pub mod cut_page;
 pub mod deliver;

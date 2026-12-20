@@ -14,7 +14,7 @@ struct PrimariesParams {
     luma_k: vec4f,    // Kr, Kg, Kb, unused
     // contrast, pivot, saturation (0..100), hue (0..100)
     cphs: vec4f,
-    // lum_mix (0..100), unused x3
+    // lum_mix (0..100), use_s_curve (0/1), unused x2
     misc: vec4f,
 };
 
@@ -42,7 +42,13 @@ fn primaries(rgb: vec3f) -> vec3f {
 
     let contrast = P.cphs.x;
     let pivot = P.cphs.y;
-    out = (out - vec3f(pivot)) * contrast + vec3f(pivot) + P.offset.xyz;
+    if (P.misc.y > 0.5 && contrast > 1.0) {
+        let d = out - vec3f(pivot);
+        out = vec3f(pivot) + d * contrast / (vec3f(1.0) + abs(d) * (contrast - 1.0));
+    } else {
+        out = (out - vec3f(pivot)) * contrast + vec3f(pivot);
+    }
+    out = out + P.offset.xyz;
 
     let ycc = to_ycbcr(out, k);
     let angle = ((P.cphs.w - 50.0) / 50.0) * 3.14159265358979;
