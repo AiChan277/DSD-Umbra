@@ -576,7 +576,5 @@ UmbraFile(
             ),
         ],
         grades: [],
-        curves: {},
-        composites: [],
     ),
 )

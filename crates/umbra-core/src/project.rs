@@ -555,10 +555,10 @@ pub struct Project {
     /// All Color page grades, keyed by their owner (clip / group / timeline).
     pub grades: Vec<(GradeOwner, Grade)>,
     /// Keyframe curves shared by Stage, Rig, Composite, and Inspector properties (M6-08).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub curves: BTreeMap<CurveId, Curve>,
     /// Composite page node graphs keyed by timeline clip (`SPEC_COMPOSITE_PAGE.md`, M6-10).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub composites: Vec<(ClipId, CompGraph)>,
 }
 

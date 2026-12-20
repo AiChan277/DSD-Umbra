@@ -837,6 +837,10 @@ mod tests {
                     | Panel::TimelineViewer
                     | Panel::ColorViewer
                     | Panel::RenderSettings
+                    | Panel::CompViewerA
+                    | Panel::CompViewerB
+                    | Panel::CompNodeEditor
+                    | Panel::CompInspector
             );
             match empty_state(p) {
                 Some((head, hint)) => {

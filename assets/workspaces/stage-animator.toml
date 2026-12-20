@@ -147,6 +147,50 @@ panels = [
 active = 0
 
 [[pages]]
+page = "Composite"
+windows = []
+
+[pages.dock.Split]
+dir = "Vertical"
+ratio = 0.54
+
+[pages.dock.Split.a.Split]
+dir = "Horizontal"
+ratio = 0.76
+
+[pages.dock.Split.a.Split.a.Split]
+dir = "Horizontal"
+ratio = 0.5
+
+[pages.dock.Split.a.Split.a.Split.a.Tabs]
+panels = ["CompViewerA"]
+active = 0
+
+[pages.dock.Split.a.Split.a.Split.b.Tabs]
+panels = ["CompViewerB"]
+active = 0
+
+[pages.dock.Split.a.Split.b.Tabs]
+panels = ["CompInspector"]
+active = 0
+
+[pages.dock.Split.b.Split]
+dir = "Horizontal"
+ratio = 0.18
+
+[pages.dock.Split.b.Split.a.Tabs]
+panels = ["EffectsLibrary"]
+active = 0
+
+[pages.dock.Split.b.Split.b.Tabs]
+panels = [
+    "CompNodeEditor",
+    "GraphEditor",
+    "Keyframes",
+]
+active = 0
+
+[[pages]]
 page = "Stage"
 
 [pages.dock.Split]
