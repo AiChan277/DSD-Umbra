@@ -11,6 +11,7 @@ pub enum PaletteTab {
     #[default]
     PrimariesWheels,
     PrimariesBars,
+    LogWheels,
     RgbMixer,
 }
 
@@ -65,6 +66,10 @@ pub fn draw_primaries_palette(
     ui.same_line();
     if ui.small_button("Bars") {
         *tab = PaletteTab::PrimariesBars;
+    }
+    ui.same_line();
+    if ui.small_button("Log") {
+        *tab = PaletteTab::LogWheels;
     }
     ui.same_line();
     if ui.small_button("RGB Mixer") {
@@ -138,6 +143,24 @@ pub fn draw_primaries_palette(
             changed |= draw_bars(&mut corrector.primaries, ui);
             ui.separator();
             changed |= draw_bottom_row(&mut corrector.primaries, ui);
+        }
+        PaletteTab::LogWheels => {
+            let l = &mut corrector.log;
+            changed |= ui.slider("Low Range", &mut l.low_range, 0.0, 1.0);
+            changed |= ui.slider("High Range", &mut l.high_range, 0.0, 1.0);
+            changed |= ui.slider("Low Soft", &mut l.low_soft, 0.0, 0.5);
+            changed |= ui.slider("High Soft", &mut l.high_soft, 0.0, 0.5);
+            ui.separator();
+            for (name, arr) in [
+                ("Shadow", &mut l.shadow),
+                ("Midtone", &mut l.midtone),
+                ("Highlight", &mut l.highlight),
+                ("Offset", &mut l.offset),
+            ] {
+                changed |= ui.slider(format!("{name} R"), &mut arr[0], -1.0, 1.0);
+                changed |= ui.slider(format!("{name} G"), &mut arr[1], -1.0, 1.0);
+                changed |= ui.slider(format!("{name} B"), &mut arr[2], -1.0, 1.0);
+            }
         }
         PaletteTab::RgbMixer => {
             changed |= draw_rgb_mixer(&mut corrector.rgb_mixer, ui);

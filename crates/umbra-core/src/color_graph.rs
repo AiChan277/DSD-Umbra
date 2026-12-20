@@ -99,6 +99,10 @@ pub struct LogWheels {
     pub offset: [f32; 3],
     pub low_range: f32,
     pub high_range: f32,
+    #[serde(default)]
+    pub low_soft: f32,
+    #[serde(default)]
+    pub high_soft: f32,
 }
 
 impl Default for LogWheels {
@@ -110,6 +114,8 @@ impl Default for LogWheels {
             offset: [0.0; 3],
             low_range: 0.333,
             high_range: 0.550,
+            low_soft: 0.0,
+            high_soft: 0.0,
         }
     }
 }

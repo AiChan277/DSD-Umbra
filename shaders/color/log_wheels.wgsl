@@ -10,17 +10,31 @@ struct LogParams {
     offset: vec4f,
     // low_range, high_range, contrast, pivot
     ranges: vec4f,
+    // low_soft, high_soft, unused, unused
+    soft: vec4f,
 };
 
 @group(1) @binding(0) var<uniform> L: LogParams;
 
-// Zone weights: shadow falls 1 -> 0 across [0, low_range]; highlight rises 0 -> 1 across
-// [high_range, 1]; midtone is the remainder. Weights always sum to 1.
+// Zone weights: shadow falls 1 -> 0 across [0, low_range] (or centered low_soft);
+// highlight rises 0 -> 1 across [high_range, 1] (or centered high_soft); midtone is remainder.
 fn zone_weights(x: f32) -> vec3f {
     let lo = max(L.ranges.x, 1e-4);
     let hi = min(L.ranges.y, 1.0 - 1e-4);
-    let ws = 1.0 - smoothstep(0.0, lo, x);
-    let wh = smoothstep(hi, 1.0, x);
+    var ws: f32;
+    if (L.soft.x > 1e-5) {
+        let half = L.soft.x * 0.5;
+        ws = 1.0 - smoothstep(lo - half, lo + half, x);
+    } else {
+        ws = 1.0 - smoothstep(0.0, lo, x);
+    }
+    var wh: f32;
+    if (L.soft.y > 1e-5) {
+        let half = L.soft.y * 0.5;
+        wh = smoothstep(hi - half, hi + half, x);
+    } else {
+        wh = smoothstep(hi, 1.0, x);
+    }
     let wm = max(1.0 - ws - wh, 0.0);
     return vec3f(ws, wm, wh);
 }

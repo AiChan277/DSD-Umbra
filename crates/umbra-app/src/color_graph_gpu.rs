@@ -61,6 +61,7 @@ struct LogUniform {
     highlight: [f32; 4],
     offset: [f32; 4],
     ranges: [f32; 4],
+    soft: [f32; 4],
 }
 
 #[repr(C)]
@@ -753,6 +754,7 @@ impl GpuGraphCompiler<'_, '_> {
             highlight: [l.highlight[0], l.highlight[1], l.highlight[2], 0.0],
             offset: [l.offset[0], l.offset[1], l.offset[2], 0.0],
             ranges: [l.low_range, l.high_range, 1.0, pivot],
+            soft: [l.low_soft, l.high_soft, 0.0, 0.0],
         };
         self.graph.add_compute_pass(ComputePassDesc {
             name,
@@ -1066,6 +1068,8 @@ mod tests {
             offset: [0.01, 0.0, -0.01],
             low_range: 0.333,
             high_range: 0.550,
+            low_soft: 0.0,
+            high_soft: 0.0,
         };
         list.push((
             "03_serial_split_log",
