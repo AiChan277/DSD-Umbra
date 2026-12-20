@@ -78,7 +78,11 @@ fn verify_200_random_seeks(path: &str, target_fps_num: i64, target_fps_den: i64,
         let seq_idx = usize::try_from(idx_u64).expect("frame usize");
         let got = rand_reader.read_frame(target_frame).expect("random seek decode");
         assert_frames_bit_equal(
-            &format!("{label} step={step} frame={target_frame}"),
+            &format!(
+                "{label} step={step} frame={target_frame} (seq_backend={} rand_backend={})",
+                seq_reader.stats().decode_backend,
+                rand_reader.stats().decode_backend
+            ),
             &sequential[seq_idx],
             &got,
         );

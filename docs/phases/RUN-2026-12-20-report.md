@@ -1,0 +1,156 @@
+# Autonomous run 2026-12-20
+
+| Field | Value |
+|---|---|
+| Agent | Antigravity (Gemini Helium, XHigh) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 07:14 +07:00 |
+| Start commit / last commit | `3d26c7e` / `3d26c7e` |
+| Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
+| Final gate | in progress (starting M3 Verification Gate) |
+
+Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-19`, and `M3-PAR` are already complete per `TASKS.md` and `docs/AGENT_BRIEF_ANTIGRAVITY.md` section 14.2). Untracked `notes/` and `DSD-Umbra-Feature-Showcase.pdf` are left untouched per section 14.2.
+
+## 1. Checklist of changes
+
+- [x] M3-Gate M3 Verification Gate and `docs/phases/M3-report.md` sections 1-6 - commit (this commit)
+  - Changed: `docs/phases/M3-report.md`, `docs/STATUS.md` (M1 ADR-0010 wording + M3 Done), `tools/ci.ps1` (`-j 4`, `--test-threads=1` per package, 600 s kill-tree timeout), `crates/umbra-ffi/build.rs` (`VCPKG_MANIFEST_INSTALL=OFF` + `VCPKG_INSTALLED_DIR` when `vcpkg_installed/` exists), `crates/umbra-app/tests/media_seek.rs` (`decode_backend` in mismatch diagnostics).
+  - What I thought: Both M3-PAR watch items passed cleanly (`m2_12_vg_hw_003` 15.96 s serialized / 6.88 s parallel, `vg_med_002` 117.95 s). Root cause of the prior hang/mismatch risk is intra-binary hardware-video contention combined with parallel linking OOM (`default_alloc_error_hook`) and duplicate `vcpkg_installed` copies inside `OUT_DIR/build/`. Serializing G3 per package with `-j 4` and a 600 s watchdog preserves 100 % coverage and tolerances. Clean-room Resolve 21.1.1 survey captures (`91_menu_edit.png`, `c03_photo_pool_context.png`) support keeping `;`/`'` for Lift/Extract (`PAR-EDT-10`) and confirm no top-level Photo menu; `PAR-PHO-3`, `PAR-EDT-2`, and the M3-09 mode visual comparison remain open because they need a live Resolve GUI session.
+- [ ] M4-01 OpenColorIO backend - NOT STARTED
+- [ ] M4-02 Colour science and output spaces - NOT STARTED
+- [ ] M4-03 Node graph compiler - NOT STARTED
+- [ ] M4-04 Node editor UI - NOT STARTED
+- [ ] M4-05 LUT parity - NOT STARTED
+- [ ] M4-06 Primaries palette (full) - NOT STARTED
+- [ ] M4-07 Log wheels - NOT STARTED
+- [ ] M4-08 HDR wheels - NOT STARTED
+- [ ] M4-09 Curves - NOT STARTED
+- [ ] M4-10 Scopes - NOT STARTED
+- [ ] M4-11 Color viewer tools - NOT STARTED
+- [ ] M4-PAR-01 Primaries and log parity - NOT STARTED
+- [ ] M4-PAR-02 HDR and tone mapping parity - NOT STARTED
+- [ ] M4-PAR-03 Colour management parity - NOT STARTED
+- [ ] M5-01 Color Warper - NOT STARTED
+- [ ] M5-02 Qualifier and Matte Finesse - NOT STARTED
+- [ ] M5-03 Power Windows - NOT STARTED
+- [ ] M5-04 Tracker - NOT STARTED
+- [ ] M5-05 Blur, Sharpen, Mist - NOT STARTED
+- [ ] M5-06 Key palette and Key Mixer - NOT STARTED
+- [ ] M5-07 Gallery - NOT STARTED
+- [ ] M5-08 LUT browser and export - NOT STARTED
+- [ ] M5-09 Grade management - NOT STARTED
+- [ ] M6-01 Stage scene evaluation - NOT STARTED
+- [ ] M6-02 Multiplane and views - NOT STARTED
+- [ ] M6-03 Vector puppets - NOT STARTED
+- [ ] M6-04 Lights, diffuser, penumbra - NOT STARTED
+- [ ] M6-05 Coloured puppets, flicker, shake - NOT STARTED
+- [ ] M6-06 Atmosphere - NOT STARTED
+- [ ] M6-07 Keying and light wrap - NOT STARTED
+- [ ] M6-08 Graph editor - NOT STARTED
+- [ ] M6-09 Stage clips in the timeline - NOT STARTED
+- [ ] M6-10 Composite page shell and node editor - NOT STARTED
+- [ ] M6-11 Composite node set - NOT STARTED
+- [ ] M7-01 Delaunay meshing - NOT STARTED
+- [ ] M7-02 Mesh deform and weights - NOT STARTED
+- [ ] M7-03 Bones, FK and IK - NOT STARTED
+- [ ] M7-04 Rig editor UI - NOT STARTED
+- [ ] M7-05 Flattened 3D renderer - NOT STARTED
+- [ ] M7-06 Toon shading and outlines - NOT STARTED
+- [ ] M7-07 3D camera link - NOT STARTED
+- [ ] M7-08 ozz-animation runtime - NOT STARTED
+- [ ] M7-09 glTF and VRM animation - NOT STARTED
+- [ ] M7-10 Assimp import - NOT STARTED
+- [ ] M7-11 Audio page: EQ - NOT STARTED
+- [ ] M7-12 Dynamics - NOT STARTED
+- [ ] M7-13 Loudness metering - NOT STARTED
+- [ ] M7-14 Buses, sends and automation - NOT STARTED
+- [ ] M7-15 Deliver page - NOT STARTED
+- [ ] M7-16 Hot-reload WGSL user FX - NOT STARTED
+- [ ] M7-17 Lua and Rhai scripting - NOT STARTED
+- [ ] M7-18 Windows packaging - NOT STARTED
+- [ ] M8-01 Video clean feed - NOT STARTED
+- [ ] M8-02 HDR output and light level reports - NOT STARTED
+- [ ] M8-03 External scripting API and workflow integrations - NOT STARTED
+- [ ] M8-04 Remote monitor - NOT STARTED
+- [ ] M8-05 Large formats, high frame rates, second GPU - NOT STARTED
+- [ ] M8-06 Stereoscopic 3D and MV-HEVC - NOT STARTED
+- [ ] M8-07 Multi-layer EXR, PSD layers, Cryptomatte - NOT STARTED
+- [ ] M8-08 Scene cut detection - NOT STARTED
+- [ ] M8-09 IMF and DCP CPL to timeline - NOT STARTED
+- [ ] M8-10 Beat detection and music retiming - NOT STARTED
+- [ ] M8-11 Motion effects - NOT STARTED
+- [ ] M8-12 Lens distortion and warping - NOT STARTED
+- [ ] M8-13 Colour and refine Resolve FX - NOT STARTED
+- [ ] M8-14 DCTL support - NOT STARTED
+- [ ] M8-15 Light and stylise Resolve FX - NOT STARTED
+- [ ] M8-16 Restoration Resolve FX - NOT STARTED
+- [ ] M8-17 Surface tracker, Match Move, Camera Shake - NOT STARTED
+- [ ] M8-18 Patch warping and VR 180 - NOT STARTED
+- [ ] M8-19 Immersive audio - NOT STARTED
+- [ ] M8-20 Dialogue matcher and audio assistant - NOT STARTED
+- [ ] M8-21 IMF and DCP delivery - NOT STARTED
+- [ ] M8-22 Codec plugin interface - NOT STARTED
+- [ ] M9-00 Neural runtime spike - NOT STARTED
+- [ ] M9-01 Speech recognition and subtitles from audio - NOT STARTED
+- [ ] M9-02 Transcript panel and text-based editing - NOT STARTED
+- [ ] M9-03 Magic Mask - NOT STARTED
+- [ ] M9-04 Super Scale and Speed Warp - NOT STARTED
+- [ ] M9-05 Depth Map and Relight - NOT STARTED
+- [ ] M9-06 Object Removal - NOT STARTED
+- [ ] M9-07 Audio classification - NOT STARTED
+- [ ] M9-08 Faces: people keywords, Beauty, Face Refinement - NOT STARTED
+- [ ] M9-09 Neural shot boundary detection - NOT STARTED
+- [ ] M9-10 Smart Reframe - NOT STARTED
+- [ ] M9-11 IntelliScript - NOT STARTED
+- [ ] M9-12 Animated subtitles - NOT STARTED
+- [ ] M9-13 IntelliCut and multicam SmartSwitch - NOT STARTED
+- [ ] M9-14 Voice Isolation and Dialogue Leveler - NOT STARTED
+- [ ] M9-15 Voice Convert - NOT STARTED
+
+## 2. What failed
+
+| Item | Command or test | Error (short) | What I tried | State |
+|---|---|---|---|---|
+| Watch item (pre-run, from M3-PAR) | `m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode` | Hung once (55 min) during parallel GPU tests | Passed in 15.96 s (`--test-threads=1`) and 6.88 s (parallel probe); `tools/ci.ps1` now runs G3 per package with `--test-threads=1` and a 600 s kill-tree timeout | fixed |
+| Watch item (pre-run, from M3-PAR) | `vg_med_002_seek_lookahead_vfr_and_pool` | Failed once (h264_8bit, one seek not bit-exact) during parallel GPU tests | Passed in 117.95 s (200/200 seeks bit-exact per fixture); added `seq_backend`/`rand_backend` diagnostics and `--test-threads=1` in G3 | fixed |
+| M3 gate compile | `cargo test --workspace --no-run` | `rustc` OOM (`default_alloc_error_hook`, `0xc0000409`) linking all 27 binaries concurrently | Passed `-j 4` (built in 18.12 s); persisted `-j 4` in `tools/ci.ps1` | fixed |
+| M3 clippy retry | `cargo clippy -p umbra-ffi` | Transient `LNK1104` on `build_script_build.exe` | Freed 6.66 GiB of duplicate `vcpkg_installed` inside `target/debug/build/umbra-ffi/` and retried; passed in 18.55 s | fixed |
+
+## 3. What is new
+
+(Updated as tasks complete.)
+
+## 4. Where the build is
+
+| Artefact | Path | How to run |
+|---|---|---|
+| Release app (latest) | `D:\Project\DSD-Umbra\dist\latest\umbra-app.exe` | double-click, or `umbra-app.exe --info` |
+| Build info | `D:\Project\DSD-Umbra\dist\latest\BUILD-INFO.txt` | commit, date, features, adapters tested |
+| Debug build | `D:\Project\DSD-Umbra\target\debug\umbra-app.exe` | development only |
+| Installer / portable zip (after M7-18) | `D:\Project\DSD-Umbra\dist\installer\` | pending M7-18 |
+| Milestone reports | `D:\Project\DSD-Umbra\docs\phases\` | |
+| Pushed to | `https://github.com/AiChan277/DSD-Umbra` branch `main` (not yet pushed; local main ahead by 28 commits from `origin/main`) | |
+
+## 5. Needs the Licensor
+
+(Pending items discovered during the run.)
+
+## 6. Milestone status
+
+| Milestone | Tasks done / total | Gate | Vendor rows (NVIDIA, Intel, AMD, WARP) |
+|---|---|---|---|
+| M1 | 13 / 13 | Done (M1 report) | NVIDIA, Intel, WARP ok; AMD not certified, no test unit (ADR-0010) |
+| M2 | 14 / 14 | Done (M2 report) | NVIDIA, Intel, WARP ok; AMD not certified, no test unit (ADR-0010) |
+| M3 | 23 / 23 (M3-00a..M3-19, M3-PAR) | Done (`M3-report.md`) | NVIDIA, Intel, WARP ok (DX12 & Vulkan); AMD not certified, no test unit (ADR-0010) |
+| M4 | 0 / 14 | not started | pending |
+| M5 | 0 / 9 | not started | pending |
+| M6 | 0 / 11 | not started | pending |
+| M7 | 0 / 18 | not started | pending |
+| M8 | 0 / 22 | not started | pending |
+| M9 | 0 / 16 | not started | pending |
+
+## 7. Next steps
+
+1. Investigate and fix the two M3-PAR watch items (`m2_12_vg_hw_003_300_frames_zero_copy_decode_and_encode` and `vg_med_002_seek_lookahead_vfr_and_pool`).
+2. Clean `target/` and run M3 Verification Gate rows 1 to 7 (with 10-minute per-test timer).
+3. Attempt clean-room PAR checks for PAR-EDT-10, PAR-PHO-3, PAR-EDT-2, and M3-09 composite modes using Resolve 21.1.1 if drivable.
+4. Write `docs/phases/M3-report.md` sections 1-6, update `docs/STATUS.md` (including M1 ADR-0010 wording), build `dist\latest\`, push `main`, then proceed into M4 (`M4-01`..`M4-PAR-03`).

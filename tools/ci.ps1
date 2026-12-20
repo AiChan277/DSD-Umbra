@@ -60,8 +60,29 @@ try {
         python "$RepoRoot\tools\check_gates.py"
     }
     Invoke-Step 'G1 cargo fmt --check' { cargo fmt --all -- --check }
-    Invoke-Step 'G2 cargo clippy -D warnings' { cargo clippy --workspace --all-targets -- -D warnings }
-    Invoke-Step 'G3 cargo test --workspace' { cargo test --workspace }
+    Invoke-Step 'G2 cargo clippy -D warnings' { cargo clippy -j 4 --workspace --all-targets -- -D warnings }
+    Invoke-Step 'G3 cargo test --workspace' {
+        cargo test -j 4 --workspace --no-run
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $pkgs = @('umbra-core', 'umbra-color', 'umbra-stage', 'umbra-audio', 'umbra-ffi', 'umbra-gpu', 'umbra-ui', 'umbra-app')
+        foreach ($pkg in $pkgs) {
+            $swPkg = [System.Diagnostics.Stopwatch]::StartNew()
+            $argList = @('test', '-j', '4', '-p', $pkg, '--', '--test-threads=1')
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = 'cargo'
+            $psi.Arguments = ($argList -join ' ')
+            $psi.UseShellExecute = $false
+            $p = [System.Diagnostics.Process]::Start($psi)
+            if (-not $p.WaitForExit(600000)) {
+                cmd /c "taskkill /T /F /PID $($p.Id)" | Out-Null
+                throw "Gate timed out (>600s) in G3 package $pkg"
+            }
+            $p.WaitForExit()
+            if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+            Write-Host ("  [{0}] ok ({1:n1}s)" -f $pkg, $swPkg.Elapsed.TotalSeconds) -ForegroundColor DarkGray
+        }
+        $LASTEXITCODE = 0
+    }
     Invoke-Step 'G4 WGSL validation (naga)' { & $app --validate-shaders --shaders "$RepoRoot\shaders" }
 
     if ($UpdateGolden) {

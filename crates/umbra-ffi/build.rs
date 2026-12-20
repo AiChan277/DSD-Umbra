@@ -108,7 +108,9 @@ fn main() {
         cfg.define("CMAKE_PREFIX_PATH", cmake_fwd(dir))
             .define("CMAKE_MODULE_PATH", cmake_fwd(&dir.join("share/ffmpeg")))
             .define("CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO", "RELEASE")
-            .define("CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL", "RELEASE");
+            .define("CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL", "RELEASE")
+            .define("VCPKG_MANIFEST_INSTALL", "OFF")
+            .define("VCPKG_INSTALLED_DIR", cmake_fwd(&installed_root));
     }
     let dst = cfg.build();
 

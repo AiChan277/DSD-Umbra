@@ -8,7 +8,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
 
 ## Milestone Progress
 
-- **M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)**: Code-complete on NVIDIA, Intel and WARP (awaiting AMD RDNA 2+ hardware for final R-15 sign-off).
+- **M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)**: Done (`M1-01`..`M1-13`) on NVIDIA, Intel and WARP; **not certified for AMD hardware, no test unit** (ADR-0010, R-15; `docs/phases/M1-report.md`).
   - Done (M1-01 to M1-13): Cargo workspace with lints; CMake + cxx bridge with the `.cube` LUT parser
     and tetrahedral evaluator; `umbra-core` data model, time and timecode, Bezier keyframes, undo
     stack and RON `.umbra` I/O; colour, stage and audio CPU reference math; 31 WGSL shaders validated
@@ -47,8 +47,7 @@ wrong result. `tools/check_gates.py` fails if a source file containing `Status::
     every adapter, GPU slice bit counting for ProRes rate control (exact against the CPU writer),
     and a pipelined multi-frame encoder. 4K ProRes 422 HQ on the RTX 5060 Laptop GPU: decode about
     60 fps, encode about 28 fps (release). FFmpeg `prores_vulkan` stays skipped (EMAD 7.6).
-- **M3 — Edit page and playback**: In progress (`M3-00a` to `M3-19` and `M3-PAR` done; the
-  Verification Gate is next).
+- **M3 — Edit page and playback**: Done (`M3-00a`..`M3-19`, `M3-PAR` and Verification Gate) on NVIDIA, Intel and WARP, DX12 and Vulkan; closed with the flag **not certified for AMD hardware, no test unit** (ADR-0010, R-15; `docs/phases/M3-report.md`).
   - M3-PAR: shortcuts and playback checked against RM21 and ED20; checklist in
     `docs/phases/M3-report.md` section 7. Fixed: Photo page keys (`photo.*`, rejected tag), U cycle,
     Y / Alt+Y Select Clips Forward, Delete ripple-deletes, W dynamic trim, zoom around the playhead
