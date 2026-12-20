@@ -1,7 +1,7 @@
 # ADR-0002: UI Toolkit — Dear ImGui Docking with Multi-Viewport Tear-off
 
 - **Status**: Accepted
-- **Date**: 2026-12-10
+- **Date**: 2026-12-10 (amended 2026-12-20: bumped `dear-imgui-wgpu` and `dear-imgui-winit` to `0.24.0` matching `Cargo.lock`)
 - **Spec Reference**: `UMBRA-ARCH-001` section 10; `UMBRA-SPEC-EMAD` sections 1, 12.1
 
 ## Context
@@ -17,15 +17,15 @@ Candidates evaluated:
 
 | Option | Docking | Real OS-window tear-off | wgpu 30 | Custom widget cost |
 |---|---|---|---|---|
-| Dear ImGui (docking branch) via dear-imgui-rs 0.24 + dear-imgui-wgpu 0.23 + dear-imgui-winit 0.23 | yes, mature | yes (multi-viewport, `multi-viewport-winit` feature) | yes | low (immediate mode, draw lists) |
+| Dear ImGui (docking branch) via dear-imgui-rs 0.24 + dear-imgui-wgpu 0.24 + dear-imgui-winit 0.24 | yes, mature | yes (multi-viewport, `multi-viewport-winit` feature) | yes | low (immediate mode, draw lists) |
 | egui 0.38 + egui_dock 0.23 | yes | partial (deferred viewports; tab drag to a new window is limited) | yes | low |
 | Slint / Iced | limited | no standard tear-off | varies | medium |
 | Qt (C++) | yes | yes | no (separate GPU context) | high, adds a large C++ surface |
 
 ## Decision
 
-Use **Dear ImGui (docking branch) through dear-imgui-rs 0.24**, renderer **dear-imgui-wgpu 0.23**
-with `multi-viewport-winit`, platform **dear-imgui-winit 0.23**. Umbra keeps its own layout model
+Use **Dear ImGui (docking branch) through dear-imgui-rs 0.24**, renderer **dear-imgui-wgpu 0.24**
+with `multi-viewport-winit`, platform **dear-imgui-winit 0.24**. Umbra keeps its own layout model
 (`umbra-ui::workspace`) as the source of truth and translates it to and from ImGui's dock builder and
 viewport state, so presets are toolkit-independent TOML.
 

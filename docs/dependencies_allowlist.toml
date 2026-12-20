@@ -39,17 +39,17 @@ kurbo            = { version = "0.13.1",  license = "MIT OR Apache-2.0", status 
 cpal             = { version = "0.18.2",  license = "Apache-2.0",        status = "active",   first_use = "M3-10" }
 ebur128          = { version = "0.1.11",  license = "MIT",               status = "active",   first_use = "M7-13", note = "cross-check only; umbra-audio owns the meter" }
 biquad           = { version = "0.6.0",   license = "MIT OR Apache-2.0", status = "active",   first_use = "M7-11", note = "cross-check only" }
-rubato           = { version = "5.1.0",   license = "MIT",               status = "active",   first_use = "M2-05" }
+rubato           = { version = "5.1.1",   license = "MIT",               status = "active",   first_use = "M2-05" }
 mlua             = { version = "0.12.3",  license = "MIT",               status = "active",   first_use = "M7-17" }
 rhai             = { version = "1.27.0",  license = "MIT OR Apache-2.0", status = "active",   first_use = "M3-gate", note = "pulled forward from M7-17 by the Licensor (2026-12-18) for the M3 gate 5 `--gui-smoke --script`" }
-notify           = { version = "9.0.0",   license = "CC0-1.0 OR Artistic-2.0", status = "active", first_use = "M7-16" }
+notify           = { version = "9.0.1",   license = "CC0-1.0 OR Artistic-2.0", status = "active", first_use = "M7-16" }
 insta            = { version = "1.49.0",  license = "Apache-2.0",        status = "active",   first_use = "M3-01" }
 criterion        = { version = "0.8.2",   license = "MIT OR Apache-2.0", status = "active",   first_use = "M4-09" }
 # Approved by licence, version pinned by the task that first uses it (latest release at that time).
 rustybuzz        = { version = "0.20.1",           license = "MIT",               status = "active",   first_use = "M3-12", purpose = "text shaping" }
 swash            = { version = "0.2.11",           license = "Apache-2.0 OR MIT", status = "active",   first_use = "M3-12", purpose = "glyph rasterisation / SDF atlas" }
 quick-xml        = { version = "0.41.0",  license = "MIT",               status = "active",   first_use = "M3-14", purpose = "FCPXML" }
-assert_no_alloc  = { version = "1.1.2",           license = "BSD-2-Clause",      status = "active",   first_use = "M3-10", purpose = "test-only: audio callback allocation check (HR-02)" }
+assert_no_alloc  = { version = "1.1.2",           license = "BSD-1-Clause",      status = "active",   first_use = "M3-10", purpose = "test-only: audio callback allocation check (HR-02)" }
 png              = { version = "0.18.1",          license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-08", purpose = "16-bit PNG sequences (also via image)" }
 wgpu-hal         = { version = "30",              license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-12", purpose = "zero-copy interop with hardware video surfaces (ADR-0007), unsafe confined to umbra-gpu/src/interop" }
 windows          = { version = "0.62.2",          license = "MIT OR Apache-2.0", status = "active",   first_use = "M2-12", purpose = "DXGI/D3D12 raw device, resource, fence and NT shared handles (ADR-0007)" }
@@ -76,6 +76,8 @@ dav1d         = { license = "BSD-2-Clause",      link = "dynamic", first_use = "
 nv-codec-headers = { license = "MIT",            link = "header-only", first_use = "M2-12", note = "NVENC/NVDEC through FFmpeg; no --enable-nonfree" }
 amf-headers   = { license = "MIT",               link = "header-only", first_use = "M2-12", note = "AMD AMF through FFmpeg" }
 libvpl        = { license = "MIT",               link = "dynamic", first_use = "M2-12", note = "Intel Quick Sync through FFmpeg --enable-libvpl" }
+opus          = { license = "BSD-3-Clause",      link = "dynamic", first_use = "M2-07", note = "Opus audio codec through FFmpeg --enable-libopus (vcpkg.json)" }
+vpx           = { license = "BSD-3-Clause",      link = "static",  first_use = "M2-10", note = "VP8/VP9 video codec through FFmpeg --enable-libvpx (vcpkg.json; ASM macros ISC)" }
 openjpeg      = { license = "BSD-2-Clause",      link = "dynamic", first_use = "M8-21", note = "JPEG 2000 for DCP and IMF" }
 onnxruntime   = { license = "MIT",               link = "dynamic", first_use = "M9-00", note = "Neural Engine runtime; Windows ML / DirectML / vendor EP binaries are redistributed under their own Microsoft or vendor terms, verified in M9-00" }
 
