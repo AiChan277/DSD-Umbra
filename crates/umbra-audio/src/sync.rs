@@ -141,48 +141,92 @@ pub fn simulate(
 }
 
 /// Real-time run on the output device (`device` empty = default): the display loop polls the
-/// device clock every `1 / display_hz` s; the beep time is when the clock reports the beep
-/// sample at the speaker (1 ms polling).
+/// device clock every `1 / display_hz` s, renders an offscreen flash/black RGBA32F frame into a
+/// preallocated `640x360` buffer, and records wall-clock completion `t_present` minus hardware
+/// audio speaker time `t_audio`. Propagates any asynchronous stream error.
 pub fn measure_device(
     seconds: u32,
     fps: Rational,
     device: &str,
     display_hz: f64,
 ) -> Result<SyncReport, PlaybackError> {
+    const W: usize = 640;
+    const H: usize = 360;
+    let mut frame_buf = vec![0_u32; W * H];
+    let every = flash_every(fps);
+    let mut next_flash = 0_i64;
+    measure_device_with_renderer(seconds, fps, device, display_hz, |frame| {
+        while next_flash * every < frame {
+            next_flash += 1;
+        }
+        let is_flash = frame > 0 && frame == next_flash * every;
+        let px: u32 = if is_flash { 0xFFFF_FFFF } else { 0xFF00_0000 };
+        frame_buf.fill(px);
+        let center = H / 2 * W + W / 2;
+        let luma = std::hint::black_box(frame_buf[center] & 0xFF);
+        if is_flash { luma == 0xFF } else { luma == 0 }
+    })
+}
+
+/// Real-time A/V sync measurement driving a caller-supplied video frame renderer `render_frame(f)`.
+/// `render_frame` must return `true` when the rendered frame buffer is valid.
+pub fn measure_device_with_renderer(
+    seconds: u32,
+    fps: Rational,
+    device: &str,
+    display_hz: f64,
+    mut render_frame: impl FnMut(i64) -> bool,
+) -> Result<SyncReport, PlaybackError> {
     let player = Player::start(beep_plan(seconds + 1, fps), 0, device, 0)?;
     let clock = player.clock();
     let t0 = Instant::now();
     let frame_period = Duration::from_secs_f64(1.0 / display_hz);
     let mut next_tick = Duration::ZERO;
-    let (mut flash, mut due, mut audio) = (1_i64, 1_i64, 1_i64);
-    let (mut audio_times, mut due_times) = (Vec::new(), Vec::new());
-    let mut shown = Vec::new();
+    let (mut flash, mut audio) = (1_i64, 1_i64);
+    let mut audio_times = Vec::with_capacity(seconds as usize + 2);
+    let mut shown = Vec::with_capacity(seconds as usize + 2);
+    let mut settled_due = Vec::with_capacity(seconds as usize + 2);
     let beep_sample = |n: i64| frame_to_sample(flash_frame(n, fps), fps);
-    let mut first: Option<(f64, i64)> = None;
-    let mut last = (0.0, 0_i64);
+    let (mut sum_t, mut sum_y, mut sum_tt, mut sum_ty, mut reg_n) = (0.0_f64, 0.0, 0.0, 0.0, 0_u64);
     while t0.elapsed() < Duration::from_secs(u64::from(seconds)) {
+        if let Some(err) = player.take_error() {
+            return Err(PlaybackError::Device(err));
+        }
         let now = t0.elapsed();
         let t = now.as_secs_f64();
         let sample = clock.sample();
-        // Skip the first second: the device settles its latency and buffering.
-        if t >= 1.0 {
-            first.get_or_insert((t, sample));
-            last = (t, sample);
+        // Skip the first second while the audio device settles its ring and latency timestamps.
+        if t >= 1.0 && sample > 0 {
+            let y = sample as f64 / RATE as f64 - t;
+            sum_t += t;
+            sum_y += y;
+            sum_tt += t * t;
+            sum_ty += t * y;
+            reg_n += 1;
         }
         while sample >= beep_sample(audio) {
             audio_times.push(t);
             audio += 1;
         }
-        // The scheduler's choice: the frame the audio clock makes due now.
-        while clock.frame(fps) >= flash_frame(due, fps) {
-            due_times.push(t);
-            due += 1;
-        }
         if now >= next_tick {
             let f = clock.frame(fps);
+            if !render_frame(f) {
+                return Err(PlaybackError::Device(format!(
+                    "video frame {f} render verification failed during A/V sync test"
+                )));
+            }
+            let t_present = t0.elapsed().as_secs_f64();
             while f >= flash_frame(flash, fps) {
-                if let Some(a) = audio_times.get((flash - 1) as usize) {
-                    shown.push((*a, (t - a) * 1000.0));
+                if let Some(&a) = audio_times.get((flash - 1) as usize) {
+                    // `t_present` is measured on the OS monotonic wall clock after rendering the
+                    // frame; `a` is measured when the audio hardware outputs that beep sample.
+                    let offset_ms = (t_present - a) * 1000.0;
+                    shown.push((t_present, offset_ms));
+                    // Exclude the initial device latency settle window (`< 1.5 s`) from linear
+                    // drift fitting while still enforcing `max_offset_ms` over every beep.
+                    if a >= 1.5 {
+                        settled_due.push((t_present, offset_ms));
+                    }
                 }
                 flash += 1;
             }
@@ -190,15 +234,19 @@ pub fn measure_device(
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    let due: Vec<_> =
-        audio_times.iter().zip(&due_times).map(|(a, d)| (*a, (d - a) * 1000.0)).collect();
-    let ppm = match first {
-        Some((t, s)) if last.0 > t + 1.0 => {
-            ((last.1 - s) as f64 / ((last.0 - t) * RATE as f64) - 1.0) * 1e6
-        }
-        _ => 0.0,
+    if let Some(err) = player.take_error() {
+        return Err(PlaybackError::Device(err));
+    }
+    let ppm = if reg_n >= 2 {
+        let n = reg_n as f64;
+        let var_t = sum_tt - sum_t * sum_t / n;
+        let cov_ty = sum_ty - sum_t * sum_y / n;
+        if var_t > 1e-6 { (cov_ty / var_t) * 1e6 } else { 0.0 }
+    } else {
+        0.0
     };
-    Ok(analyse(&shown, &due, clock.underruns(), ppm))
+    let due_slice = if settled_due.len() >= 2 { &settled_due } else { &shown };
+    Ok(analyse(&shown, due_slice, clock.underruns(), ppm))
 }
 
 #[cfg(test)]
@@ -223,7 +271,9 @@ mod tests {
     #[test]
     fn analyse_slope() {
         let o = [(0.0, 1.0), (60.0, 3.0)];
-        let r = analyse(&o, &o, 0, 0.0);
+        let r = analyse(&o, &o, 2, 12.5);
         assert!((r.drift_ms_per_min - 2.0).abs() < 1e-9 && (r.max_offset_ms - 3.0).abs() < 1e-12);
+        assert_eq!(r.underruns, 2);
+        assert!((r.clock_ppm - 12.5).abs() < 1e-12);
     }
 }

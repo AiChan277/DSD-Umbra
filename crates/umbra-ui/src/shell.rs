@@ -86,6 +86,11 @@ impl std::fmt::Debug for MediaProbe {
 pub trait AudioClock {
     /// Timeline frame now leaving the speaker.
     fn frame(&self, fps: umbra_core::time::Rational) -> i64;
+
+    /// Consume any asynchronous stream error that occurred after playback started (`R-16`).
+    fn take_error(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Starts audio playback of a timeline at a frame with the Audio I/O preferences; the app passes
@@ -169,12 +174,18 @@ impl AudioPlayback {
             }
         }
         if let Some(c) = &self.running {
-            let end = (rec.duration - 1).max(0);
-            let f = c.frame(fps).clamp(0, end);
-            self.dropped += (f - self.last - 1).max(0) as u64;
-            rec.position = f;
-            if f >= end {
-                rec.speed = 0.0;
+            if let Some(err) = c.take_error() {
+                self.running = None;
+                self.failed = true;
+                notice = Some(err);
+            } else {
+                let end = (rec.duration - 1).max(0);
+                let f = c.frame(fps).clamp(0, end);
+                self.dropped += (f - self.last - 1).max(0) as u64;
+                rec.position = f;
+                if f >= end {
+                    rec.speed = 0.0;
+                }
             }
         }
         self.last = rec.position;
@@ -1615,11 +1626,69 @@ impl UiShellState {
         }
     }
 
+    /// Record an undoable marker on the active timeline at `frame` and mirror marker positions to
+    /// the record transport so `mark.prev_marker` / `mark.next_marker` stay synchronized.
+    fn add_timeline_marker(&mut self, frame: i64) {
+        if let Some((_, project)) = self.current_project.as_mut() {
+            let already_present = umbra_core::edit::active_timeline(project)
+                .ok()
+                .is_some_and(|tl| tl.markers.iter().any(|m| m.frame == frame));
+            if !already_present {
+                let cmd = umbra_core::edit::TimelineEdit::on_active("Add Marker", project, |tl| {
+                    let next_num = tl.markers.len() + 1;
+                    let idx = tl.markers.partition_point(|m| m.frame < frame);
+                    tl.markers.insert(
+                        idx,
+                        umbra_core::timeline::Marker {
+                            frame,
+                            duration: 1,
+                            name: format!("Marker {next_num}"),
+                            note: String::new(),
+                            color: umbra_core::timeline::MarkerColor::Blue,
+                        },
+                    );
+                    Ok(())
+                });
+                match cmd {
+                    Ok(edit) => {
+                        if let Err(e) = self.project_undo.execute(project, Box::new(edit)) {
+                            self.last_command_status = Some((e.to_string(), true));
+                        } else {
+                            self.last_command_status = Some(("Add Marker".to_owned(), false));
+                        }
+                    }
+                    Err(e) => self.last_command_status = Some((e.to_string(), true)),
+                }
+            }
+            if let Ok(tl) = umbra_core::edit::active_timeline(project) {
+                self.panel_content.record.markers = tl.markers.iter().map(|m| m.frame).collect();
+            }
+        } else {
+            self.panel_content.record.add_marker_here();
+        }
+    }
+
+    fn sync_record_markers_from_timeline(&mut self) {
+        if let Some((_, project)) = self.current_project.as_ref()
+            && let Ok(tl) = umbra_core::edit::active_timeline(project)
+        {
+            self.panel_content.record.markers = tl.markers.iter().map(|m| m.frame).collect();
+        }
+    }
+
     /// Source viewer transport and mark commands (EMAD 3.4, M3-02).
     fn run_transport_command(&mut self, id: &str) {
         use umbra_core::transport::ShuttleKey;
         let timeline_focus =
             matches!(self.focused_panel, Some(Panel::Timeline | Panel::TimelineViewer));
+        if timeline_focus && matches!(id, "mark.prev_marker" | "mark.next_marker") {
+            self.sync_record_markers_from_timeline();
+        }
+        if timeline_focus && id == "mark.add_marker" {
+            let pos = self.panel_content.record.position;
+            self.add_timeline_marker(pos);
+            return;
+        }
         let content = &mut self.panel_content;
         let t = if timeline_focus { &mut content.record } else { &mut content.source };
         match id {
@@ -6157,9 +6226,13 @@ mod tests {
         shell.current_project = Some(("k".into(), p));
         shell.panel_content.record.position = 20;
 
+        fn stepped_param_value(s: &umbra_core::params::ParamSpec) -> f64 {
+            if s.default + 3.0 <= s.max { s.default + 3.0 } else { (s.default - 25.0).max(s.min) }
+        }
+
         let mut actions: Vec<A> = umbra_core::params::CLIP_PARAMS
             .iter()
-            .map(|s| A::Set { clip, id: s.id.into(), value: (s.default + 3.0).min(s.max) })
+            .map(|s| A::Set { clip, id: s.id.into(), value: stepped_param_value(s) })
             .collect();
         actions.extend([
             A::Set { clip, id: "fx.0.radius".into(), value: 4.5 },
@@ -6184,7 +6257,8 @@ mod tests {
         let (a, b) = (find(project).ok_or("clip")?, find(&back).ok_or("clip back")?);
         assert_eq!(a, b, "clip round-trips through .umbra");
         for s in umbra_core::params::CLIP_PARAMS.iter().filter(|s| s.id != "position_x") {
-            let want = (s.default + 3.0).min(s.max);
+            let want = stepped_param_value(s);
+            assert!((want - s.default).abs() > 1e-3, "{} test value equals default {}", s.id, want);
             let got = umbra_core::params::get(&b, s.id).ok_or("value")?;
             assert!((got - want).abs() < 1e-3, "{}: {got} vs {want}", s.id);
         }
@@ -6755,5 +6829,74 @@ mod tests {
         assert!(active_count >= 23);
         let _ = std::fs::remove_dir_all(&library_root);
         Ok(())
+    }
+
+    #[test]
+    fn timeline_add_marker_is_undoable_and_persisted() -> Result<(), Box<dyn std::error::Error>> {
+        let preset = builtin_presets().into_iter().next().ok_or("no presets")?.1;
+        let mut shell =
+            UiShellState::new(preset, Theme::builtin("umbra-dark")?, LocaleStrings::builtin_en()?)?;
+        let mut p = umbra_core::project::Project::new("Markers");
+        let tl = umbra_core::timeline::Timeline::new("T", umbra_core::time::Rational::FPS_24);
+        p.active_timeline = Some(tl.id);
+        p.timelines.push(tl);
+        shell.current_project = Some(("k".into(), p));
+        shell.focused_panel = Some(Panel::Timeline);
+        shell.panel_content.record.position = 42;
+
+        shell.dispatch_command("mark.add_marker");
+        {
+            let tl = umbra_core::edit::active_timeline(shell.current_project().ok_or("proj")?)?;
+            assert_eq!(tl.markers.len(), 1);
+            assert_eq!(tl.markers[0].frame, 42);
+        }
+        assert_eq!(shell.panel_content.record.markers, vec![42]);
+
+        shell.dispatch_command("app.undo");
+        assert!(
+            umbra_core::edit::active_timeline(shell.current_project().ok_or("proj")?)?
+                .markers
+                .is_empty()
+        );
+
+        shell.dispatch_command("app.redo");
+        let proj = shell.current_project().ok_or("proj")?;
+        assert_eq!(umbra_core::edit::active_timeline(proj)?.markers.len(), 1);
+        let back = umbra_core::io::from_str(&umbra_core::io::to_string(proj)?)?;
+        assert_eq!(back.timelines[0].markers[0].frame, 42);
+        Ok(())
+    }
+
+    #[test]
+    fn audio_playback_reports_midstream_device_error_once() {
+        use std::sync::{Arc, Mutex};
+        struct ErrClock(Arc<Mutex<Option<String>>>);
+        impl AudioClock for ErrClock {
+            fn frame(&self, _: umbra_core::time::Rational) -> i64 {
+                5
+            }
+
+            fn take_error(&self) -> Option<String> {
+                self.0.lock().ok().and_then(|mut g| g.take())
+            }
+        }
+        let err_slot = Arc::new(Mutex::new(None));
+        let slot_start = Arc::clone(&err_slot);
+        let fps = umbra_core::time::Rational::FPS_24;
+        let mut a = AudioPlayback::default();
+        let mut rec = umbra_core::transport::Transport::new(100);
+        rec.toggle_play();
+        assert!(
+            a.drive(&mut rec, 0, fps, |_| {
+                Some(Ok(Box::new(ErrClock(Arc::clone(&slot_start))) as Box<dyn AudioClock>))
+            })
+            .is_none()
+        );
+        if let Ok(mut g) = err_slot.lock() {
+            *g = Some("device disconnected".to_owned());
+        }
+        let notice = a.drive(&mut rec, 5, fps, |_| None);
+        assert_eq!(notice.as_deref(), Some("device disconnected"));
+        assert!(a.running.is_none() && a.failed);
     }
 }

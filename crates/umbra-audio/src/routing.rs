@@ -123,7 +123,7 @@ impl DelayComp {
         let or = self.buf_r[self.pos];
         self.buf_l[self.pos] = l;
         self.buf_r[self.pos] = r;
-        self.pos = (self.pos + 1) % self.buf_l.len();
+        self.pos = if self.pos + 1 == self.buf_l.len() { 0 } else { self.pos + 1 };
         (ol, or)
     }
 }
@@ -248,6 +248,9 @@ impl BusRouter {
             strip.eq_r.process_block(&mut strip.scratch_r[..frames]);
             let fader = db_to_gain(strip.fader_db);
             let (pl, pr) = pan_gains(strip.pan, self.pan_law);
+            let post_l_gain = fader * pl;
+            let post_r_gain = fader * pr;
+            let bus_ok = strip.output_bus < self.bus_l.len();
             for i in 0..frames {
                 let l0 = strip.gate_l.process_sample(f64::from(strip.scratch_l[i]));
                 let r0 = strip.gate_r.process_sample(f64::from(strip.scratch_r[i]));
@@ -256,21 +259,29 @@ impl BusRouter {
                 let l2 = strip.lim_l.process_sample(l1) as f32;
                 let r2 = strip.lim_r.process_sample(r1) as f32;
                 let (pre_l, pre_r) = strip.delay.process(l2, r2, strip.delay_active);
-                let post_l = pre_l * fader * pl;
-                let post_r = pre_r * fader * pr;
-                if strip.output_bus < self.bus_l.len() {
-                    self.bus_l[strip.output_bus][i] += post_l;
-                    self.bus_r[strip.output_bus][i] += post_r;
+                strip.scratch_l[i] = pre_l;
+                strip.scratch_r[i] = pre_r;
+                if bus_ok {
+                    self.bus_l[strip.output_bus][i] += pre_l * post_l_gain;
+                    self.bus_r[strip.output_bus][i] += pre_r * post_r_gain;
                 }
-                for send in &strip.sends {
-                    if !send.enabled || send.bus_idx >= self.bus_l.len() {
-                        continue;
-                    }
-                    let sg = db_to_gain(send.level_db);
-                    let (sl, sr) = pan_gains(send.pan, self.pan_law);
-                    let (bl, br) = if send.pre_fader { (pre_l, pre_r) } else { (post_l, post_r) };
-                    self.bus_l[send.bus_idx][i] += bl * sg * sl;
-                    self.bus_r[send.bus_idx][i] += br * sg * sr;
+            }
+            for send in &strip.sends {
+                if !send.enabled || send.bus_idx >= self.bus_l.len() {
+                    continue;
+                }
+                let sg = db_to_gain(send.level_db);
+                let (sl, sr) = pan_gains(send.pan, self.pan_law);
+                let (gl, gr) = if send.pre_fader {
+                    (sg * sl, sg * sr)
+                } else {
+                    (post_l_gain * sg * sl, post_r_gain * sg * sr)
+                };
+                let dst_l = &mut self.bus_l[send.bus_idx][..frames];
+                let dst_r = &mut self.bus_r[send.bus_idx][..frames];
+                for i in 0..frames {
+                    dst_l[i] += strip.scratch_l[i] * gl;
+                    dst_r[i] += strip.scratch_r[i] * gr;
                 }
             }
         }
@@ -308,8 +319,10 @@ mod tests {
         assert!(after < 1.0 && after > 0.6, "expected 250 ms glide toward 0.6, got {after}");
     }
 
+    /// Quick unit check of 32-track bus summing & send math. Full 10-minute `AllocDisabler`
+    /// enforcement lives in `crates/umbra-audio/tests/rt_safety.rs`.
     #[test]
-    fn vg_aud_003_32_tracks_zero_alloc() {
+    fn bus_router_32_tracks_send_and_pan_smoke() {
         const BLOCK: usize = 480;
         let mut router = BusRouter::new(48_000, BLOCK, 32, vec![BusKind::Main, BusKind::Aux]);
         router.strips[0].sends.push(SendSlot {

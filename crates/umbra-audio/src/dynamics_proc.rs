@@ -84,40 +84,74 @@ pub struct ExpanderGate {
     bal: BallisticsF64,
     is_open: bool,
     hold_left: u32,
+    cached_thresh_db: f64,
+    open_lin: f64,
+    cached_att_ms: f64,
+    att_c: f64,
+    cached_rel_ms: f64,
+    rel_c: f64,
 }
 
 impl ExpanderGate {
     #[must_use]
     pub fn new(fs: f64, params: GateParams) -> Self {
-        Self { fs, params, bal: BallisticsF64::default(), is_open: false, hold_left: 0 }
+        let att_c = time_coeff_f64(params.attack_ms, fs);
+        let rel_c = time_coeff_f64(params.release_ms, fs);
+        let open_lin = 10_f64.powf(params.threshold_db / 20.0);
+        Self {
+            fs,
+            params,
+            bal: BallisticsF64::default(),
+            is_open: false,
+            hold_left: 0,
+            cached_thresh_db: params.threshold_db,
+            open_lin,
+            cached_att_ms: params.attack_ms,
+            att_c,
+            cached_rel_ms: params.release_ms,
+            rel_c,
+        }
     }
 
     #[inline]
     pub fn process_sample(&mut self, x: f64) -> f64 {
-        let lvl = x.abs().max(1e-12);
-        let x_db = 20.0 * lvl.log10();
-        let open_th = self.params.threshold_db;
-        let close_th = open_th - self.params.hysteresis_db.abs();
-        if x_db >= open_th {
+        if self.params.threshold_db.to_bits() != self.cached_thresh_db.to_bits() {
+            self.cached_thresh_db = self.params.threshold_db;
+            self.open_lin = 10_f64.powf(self.cached_thresh_db / 20.0);
+        }
+        let abs_x = x.abs();
+        let target_gr = if abs_x >= self.open_lin {
             self.is_open = true;
             self.hold_left = (self.params.hold_ms * 0.001 * self.fs).round() as u32;
-        } else if self.is_open && x_db < close_th {
-            if self.hold_left > 0 {
-                self.hold_left -= 1;
-            } else {
-                self.is_open = false;
-            }
-        }
-        let target_gr = if self.is_open {
             0.0
         } else {
-            (x_db - gate_curve_f64(x_db, close_th, self.params.ratio, self.params.range_db))
-                .max(0.0)
+            let lvl = abs_x.max(1e-12);
+            let x_db = 20.0 * lvl.log10();
+            let close_th = self.cached_thresh_db - self.params.hysteresis_db.abs();
+            if self.is_open && x_db < close_th {
+                if self.hold_left > 0 {
+                    self.hold_left -= 1;
+                } else {
+                    self.is_open = false;
+                }
+            }
+            if self.is_open {
+                0.0
+            } else {
+                (x_db - gate_curve_f64(x_db, close_th, self.params.ratio, self.params.range_db))
+                    .max(0.0)
+            }
         };
-        let att = time_coeff_f64(self.params.attack_ms, self.fs);
-        let rel = time_coeff_f64(self.params.release_ms, self.fs);
-        let gr = self.bal.process(target_gr, att, rel);
-        x * 10_f64.powf(-gr / 20.0)
+        if self.params.attack_ms.to_bits() != self.cached_att_ms.to_bits() {
+            self.cached_att_ms = self.params.attack_ms;
+            self.att_c = time_coeff_f64(self.cached_att_ms, self.fs);
+        }
+        if self.params.release_ms.to_bits() != self.cached_rel_ms.to_bits() {
+            self.cached_rel_ms = self.params.release_ms;
+            self.rel_c = time_coeff_f64(self.cached_rel_ms, self.fs);
+        }
+        let gr = self.bal.process(target_gr, self.att_c, self.rel_c);
+        if gr == 0.0 { x } else { x * 10_f64.powf(-gr / 20.0) }
     }
 }
 
@@ -149,34 +183,76 @@ pub struct Compressor {
     fs: f64,
     pub params: CompressorParams,
     bal: BallisticsF64,
+    cached_thresh_db: f64,
+    cached_knee_db: f64,
+    below_knee_lin: f64,
+    cached_att_ms: f64,
+    att_c: f64,
+    cached_rel_ms: f64,
+    rel_c: f64,
 }
 
 impl Compressor {
     #[must_use]
     pub fn new(fs: f64, params: CompressorParams) -> Self {
-        Self { fs, params, bal: BallisticsF64::default() }
+        let att_c = time_coeff_f64(params.attack_ms, fs);
+        let rel_c = time_coeff_f64(params.release_ms, fs);
+        let below_knee_lin =
+            10_f64.powf((params.threshold_db - 0.5 * params.knee_db.max(0.0)) / 20.0);
+        Self {
+            fs,
+            params,
+            bal: BallisticsF64::default(),
+            cached_thresh_db: params.threshold_db,
+            cached_knee_db: params.knee_db,
+            below_knee_lin,
+            cached_att_ms: params.attack_ms,
+            att_c,
+            cached_rel_ms: params.release_ms,
+            rel_c,
+        }
     }
 
     /// Process sample `x` keyed by `sidechain_key` (pass `x` for self-keyed compression).
     #[inline]
     pub fn process_sample(&mut self, x: f64, sidechain_key: f64) -> f64 {
-        let lvl = sidechain_key.abs().max(1e-12);
-        let k_db = 20.0 * lvl.log10();
-        let y_db = compressor_curve_f64(
-            k_db,
-            self.params.threshold_db,
-            self.params.ratio,
-            self.params.knee_db,
-        );
-        let gr_target = (k_db - y_db).max(0.0);
-        let att = time_coeff_f64(self.params.attack_ms, self.fs);
-        let rel = time_coeff_f64(self.params.release_ms, self.fs);
-        let gr = self.bal.process(gr_target, att, rel);
-        x * 10_f64.powf((self.params.makeup_db - gr) / 20.0)
+        if self.params.threshold_db.to_bits() != self.cached_thresh_db.to_bits()
+            || self.params.knee_db.to_bits() != self.cached_knee_db.to_bits()
+        {
+            self.cached_thresh_db = self.params.threshold_db;
+            self.cached_knee_db = self.params.knee_db;
+            self.below_knee_lin =
+                10_f64.powf((self.cached_thresh_db - 0.5 * self.cached_knee_db.max(0.0)) / 20.0);
+        }
+        let abs_k = sidechain_key.abs();
+        let gr_target = if abs_k < self.below_knee_lin {
+            0.0
+        } else {
+            let lvl = abs_k.max(1e-12);
+            let k_db = 20.0 * lvl.log10();
+            let y_db = compressor_curve_f64(
+                k_db,
+                self.cached_thresh_db,
+                self.params.ratio,
+                self.cached_knee_db,
+            );
+            (k_db - y_db).max(0.0)
+        };
+        if self.params.attack_ms.to_bits() != self.cached_att_ms.to_bits() {
+            self.cached_att_ms = self.params.attack_ms;
+            self.att_c = time_coeff_f64(self.cached_att_ms, self.fs);
+        }
+        if self.params.release_ms.to_bits() != self.cached_rel_ms.to_bits() {
+            self.cached_rel_ms = self.params.release_ms;
+            self.rel_c = time_coeff_f64(self.cached_rel_ms, self.fs);
+        }
+        let gr = self.bal.process(gr_target, self.att_c, self.rel_c);
+        let diff_db = self.params.makeup_db - gr;
+        if diff_db == 0.0 { x } else { x * 10_f64.powf(diff_db / 20.0) }
     }
 }
 
-/// True-peak look-ahead limiter (`1.5 ms` look-ahead buffer, `EMAD 5.4`).
+/// True-peak look-ahead limiter (`1.5 ms` look-ahead buffer, 4x polyphase FIR oversampling, `EMAD 5.4`).
 #[derive(Debug, Clone)]
 pub struct Limiter {
     fs: f64,
@@ -186,13 +262,22 @@ pub struct Limiter {
     pos: usize,
     gain: f64,
     hold_left: usize,
-    prev_sample: f64,
+    tp: crate::loudness_meter::TruePeakDetector,
+    tp_quiet: usize,
+    safe_peak_lin: f64,
+    cached_ceiling_db: f64,
+    ceiling_lin: f64,
+    cached_rel_ms: f64,
+    rel_c: f64,
 }
 
 impl Limiter {
     #[must_use]
     pub fn new(fs: f64, ceiling_db: f64, release_ms: f64) -> Self {
         let lookahead = ((0.0015 * fs).round() as usize).max(1);
+        let ceiling_lin = 10_f64.powf(ceiling_db / 20.0);
+        let rel_c = time_coeff_f64(release_ms, fs);
+        let safe_peak_lin = ceiling_lin / crate::loudness_meter::true_peak_l1_bound();
         Self {
             fs,
             ceiling_db,
@@ -201,7 +286,13 @@ impl Limiter {
             pos: 0,
             gain: 1.0,
             hold_left: 0,
-            prev_sample: 0.0,
+            tp: crate::loudness_meter::TruePeakDetector::new(),
+            tp_quiet: crate::loudness_meter::TP_TAPS_PER_PHASE,
+            safe_peak_lin,
+            cached_ceiling_db: ceiling_db,
+            ceiling_lin,
+            cached_rel_ms: release_ms,
+            rel_c,
         }
     }
 
@@ -212,13 +303,33 @@ impl Limiter {
 
     #[inline]
     pub fn process_sample(&mut self, x: f64) -> f64 {
-        // Peak detector includes midpoint estimate for inter-sample protection.
-        let mid = 0.5 * (self.prev_sample + x);
-        self.prev_sample = x;
-        let peak = x.abs().max(mid.abs());
-        let ceiling = 10_f64.powf(self.ceiling_db / 20.0);
-        let desired_gain = if peak > ceiling && peak > 1e-12 { ceiling / peak } else { 1.0 };
-        let rel = time_coeff_f64(self.release_ms, self.fs);
+        if self.ceiling_db.to_bits() != self.cached_ceiling_db.to_bits() {
+            self.cached_ceiling_db = self.ceiling_db;
+            self.ceiling_lin = 10_f64.powf(self.ceiling_db / 20.0);
+            self.safe_peak_lin = self.ceiling_lin / crate::loudness_meter::true_peak_l1_bound();
+        }
+        let ceiling = self.ceiling_lin;
+        let abs_x = x.abs();
+        let desired_gain = if abs_x <= self.safe_peak_lin {
+            self.tp_quiet = self.tp_quiet.saturating_add(1);
+            if self.tp_quiet >= crate::loudness_meter::TP_TAPS_PER_PHASE {
+                // Proven by triangle inequality on `TP_L1_BOUND`: no 4x FIR phase exceeds ceiling.
+                self.tp.push_only(x);
+                1.0
+            } else {
+                let peak = abs_x.max(self.tp.push_and_max(x));
+                if peak > ceiling && peak > 1e-12 { ceiling / peak } else { 1.0 }
+            }
+        } else {
+            self.tp_quiet = 0;
+            let peak = abs_x.max(self.tp.push_and_max(x));
+            if peak > ceiling && peak > 1e-12 { ceiling / peak } else { 1.0 }
+        };
+        if self.release_ms.to_bits() != self.cached_rel_ms.to_bits() {
+            self.cached_rel_ms = self.release_ms;
+            self.rel_c = time_coeff_f64(self.cached_rel_ms, self.fs);
+        }
+        let rel = self.rel_c;
         if desired_gain <= self.gain {
             // Instant look-ahead attack + hold for the full look-ahead window so the delayed peak
             // never exits after gain has already started releasing.
@@ -226,12 +337,15 @@ impl Limiter {
             self.hold_left = self.delay.len();
         } else if self.hold_left > 0 {
             self.hold_left -= 1;
-        } else {
+        } else if self.gain < 1.0 {
             self.gain = rel * self.gain + (1.0 - rel) * desired_gain;
+            if self.gain > 1.0 - 1e-12 && desired_gain >= 1.0 - 1e-12 {
+                self.gain = 1.0;
+            }
         }
         let delayed = self.delay[self.pos];
         self.delay[self.pos] = x;
-        self.pos = (self.pos + 1) % self.delay.len();
+        self.pos = if self.pos + 1 == self.delay.len() { 0 } else { self.pos + 1 };
         delayed * self.gain
     }
 }
@@ -285,5 +399,34 @@ mod tests {
             max_out = max_out.max(lim.process_sample(x).abs());
         }
         assert!(max_out <= ceiling + 1e-6, "limiter exceeded ceiling: {max_out} > {ceiling}");
+    }
+
+    #[test]
+    fn limiter_suppresses_intersample_true_peak_4x() {
+        // Sampled `fs / 4` sine shifted by pi/4: discrete sample amplitudes equal `s = 0.85`
+        // (-1.41 dBFS, below -1.0 dBTP), which a naive 2x midpoint measures as 0.85,
+        // while the true continuous waveform reaches `0.85 * sqrt(2) ~= 1.202` (+1.60 dBTP).
+        let mut lim = Limiter::new(48_000.0, -1.0, 50.0);
+        let ceiling = 10_f64.powf(-1.0 / 20.0);
+        let s = 0.85_f64;
+        let pattern = [s, s, -s, -s];
+        let mut detector = crate::loudness_meter::TruePeakDetector::new();
+        let mut max_sample_out = 0.0_f64;
+        let mut max_tp_out = 0.0_f64;
+        for i in 0..1024 {
+            let x = if (120..600).contains(&i) { pattern[(i - 120) % pattern.len()] } else { 0.0 };
+            let y = lim.process_sample(x);
+            let tp = detector.push_and_max(y);
+            // Check after filter fill-in.
+            if i >= 220 {
+                max_sample_out = max_sample_out.max(y.abs());
+                max_tp_out = max_tp_out.max(tp);
+            }
+        }
+        assert!(max_sample_out < s, "4x true-peak limiter should attenuate, got {max_sample_out}");
+        assert!(
+            max_tp_out <= ceiling + 0.05,
+            "4x true peak escaped ceiling: {max_tp_out} > {ceiling}"
+        );
     }
 }

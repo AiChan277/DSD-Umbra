@@ -142,6 +142,12 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2 # decoders, naga and DSP stay fast in debug builds
 
+[profile.dev.package.umbra-audio]
+opt-level = 2 # keep real-time 10-min VG-AUD-003 bus-router suite fast with debug assertions on
+
+[profile.test.package.umbra-audio]
+opt-level = 2
+
 [profile.golden]
 # Deterministic profile for golden-image gates (UMBRA-VG-*).
 inherits = "release"

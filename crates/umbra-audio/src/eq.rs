@@ -110,9 +110,16 @@ struct BandStrip {
     st_cur: Tdf2,
     st_prev: Tdf2,
     dirty: bool,
+    unity: bool,
 }
 
 impl BandStrip {
+    fn is_unity(p: EqBandParams) -> bool {
+        !p.enabled
+            || (matches!(p.kind, BandKind::LowShelf | BandKind::Peaking | BandKind::HighShelf)
+                && p.gain_db.abs() < 1e-12)
+    }
+
     fn new(params: EqBandParams, fs: f64) -> Self {
         let c = params.design_at(fs);
         Self {
@@ -122,6 +129,7 @@ impl BandStrip {
             st_cur: Tdf2::default(),
             st_prev: Tdf2::default(),
             dirty: false,
+            unity: Self::is_unity(params),
         }
     }
 }
@@ -155,12 +163,13 @@ impl SixBandEq {
             if b.params == params {
                 return;
             }
-            let was_enabled = b.params.enabled;
+            let was_active = !b.unity;
             b.prev = b.cur;
             b.st_prev = b.st_cur;
             b.params = params;
+            b.unity = BandStrip::is_unity(params);
             b.cur = params.design_at(self.fs);
-            b.dirty = was_enabled || params.enabled;
+            b.dirty = was_active || !b.unity;
         }
     }
 
@@ -189,12 +198,12 @@ impl SixBandEq {
         }
         let inv_n = 1.0 / n as f64;
         for b in &mut self.bands {
-            if !b.params.enabled && !b.dirty {
+            if b.unity && !b.dirty {
                 continue;
             }
             if b.dirty {
                 let was_on = true;
-                let now_on = b.params.enabled;
+                let now_on = !b.unity;
                 for (i, s) in samples.iter_mut().enumerate() {
                     let x = f64::from(*s);
                     let y_old = if was_on { b.st_prev.process(&b.prev, x) } else { x };

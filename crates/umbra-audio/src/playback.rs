@@ -2,8 +2,8 @@
 //! the playhead into a [`SampleRing`]; the device callback (T3) copies it out and advances the
 //! [`MasterClock`], which is the master clock of video playback.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -140,6 +140,8 @@ pub struct Player {
     t4: Option<JoinHandle<()>>,
     _stream: cpal::Stream,
     device: String,
+    stream_error: Arc<Mutex<Option<String>>>,
+    error_flag: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for Player {
@@ -183,6 +185,9 @@ impl Player {
         let mut pos = start;
         prepare_ahead(&plan, &ring, &mut pos, &mut block);
         let (r, c) = (Arc::clone(&ring), Arc::clone(&clock));
+        let stream_error = Arc::new(Mutex::new(None));
+        let error_flag = Arc::new(AtomicBool::new(false));
+        let (se_cb, ef_cb) = (Arc::clone(&stream_error), Arc::clone(&error_flag));
         let ch = usize::from(channels);
         let stream = dev
             .build_output_stream(
@@ -193,7 +198,12 @@ impl Player {
                     c.set_latency_frames((lat.as_secs_f64() * RATE as f64) as u64);
                     fill_output(&r, &c, data, ch);
                 },
-                |_e| {},
+                move |e| {
+                    if let Ok(mut g) = se_cb.lock() {
+                        *g = Some(e.to_string());
+                    }
+                    ef_cb.store(true, Ordering::Release);
+                },
                 None,
             )
             .map_err(dev_err)?;
@@ -208,7 +218,26 @@ impl Player {
                 }
             })
             .map_err(dev_err)?;
-        Ok(Self { clock, stop, t4: Some(t4), _stream: stream, device: name })
+        Ok(Self {
+            clock,
+            stop,
+            t4: Some(t4),
+            _stream: stream,
+            device: name,
+            stream_error,
+            error_flag,
+        })
+    }
+
+    /// Consume any asynchronous audio device error reported after stream start.
+    #[must_use]
+    pub fn take_error(&self) -> Option<String> {
+        if !self.error_flag.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut guard = self.stream_error.lock().ok()?;
+        self.error_flag.store(false, Ordering::Release);
+        guard.take()
     }
 
     #[must_use]

@@ -4,13 +4,97 @@
 //! -10 LU rel), LRA (EBU Tech 3342: 10th-95th percentile at -20 LU rel gate), and 4x
 //! oversampled true peak (polyphase windowed sinc matching BS.1770 Annex 2).
 
+use std::sync::OnceLock;
+
 use crate::biquad::{Coeffs, Tdf2};
 use crate::loudness::{
     ABSOLUTE_GATE_LUFS, RELATIVE_GATE_LU, k_weighting, loudness_from_mean_square,
 };
 
 /// 4x oversampling polyphase filter (12 taps per phase = 48 total taps, BS.1770-5 Annex 2).
-const TP_TAPS_PER_PHASE: usize = 12;
+pub(crate) const TP_TAPS_PER_PHASE: usize = 12;
+
+static TP_PHASES: OnceLock<[[f64; TP_TAPS_PER_PHASE]; 4]> = OnceLock::new();
+static TP_L1_BOUND: OnceLock<f64> = OnceLock::new();
+
+pub(crate) fn true_peak_phases() -> &'static [[f64; TP_TAPS_PER_PHASE]; 4] {
+    TP_PHASES.get_or_init(build_true_peak_phases)
+}
+
+/// Strict upper bound `sup_{p} sum_k |phase[p][k]|` so that if every sample in the 12-tap FIR
+/// window has `|x| <= ceiling / l1_bound`, no 4x interpolated sample can exceed `ceiling`.
+pub(crate) fn true_peak_l1_bound() -> f64 {
+    *TP_L1_BOUND.get_or_init(|| {
+        let mut max_l1 = 1.0_f64;
+        for phase in &true_peak_phases()[1..] {
+            let l1: f64 = phase.iter().map(|t| t.abs()).sum();
+            max_l1 = max_l1.max(l1);
+        }
+        max_l1 * (1.0 + 1e-9)
+    })
+}
+
+/// Zero-allocation 4x oversampled polyphase FIR true-peak detector (`ITU-R BS.1770-5` Annex 2).
+#[derive(Debug, Clone)]
+pub(crate) struct TruePeakDetector {
+    /// Mirrored double-ring `[f64; 2 * TP_TAPS_PER_PHASE]` for contiguous FIR dot products.
+    hist: [f64; TP_TAPS_PER_PHASE * 2],
+    pos: usize,
+    phases: &'static [[f64; TP_TAPS_PER_PHASE]; 4],
+}
+
+impl Default for TruePeakDetector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TruePeakDetector {
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self { hist: [0.0; TP_TAPS_PER_PHASE * 2], pos: 0, phases: true_peak_phases() }
+    }
+
+    /// Push `x` into the delay ring without evaluating FIR phases (used only when the window is
+    /// provably below the L1 ceiling bound).
+    #[inline]
+    pub(crate) fn push_only(&mut self, x: f64) {
+        let p = self.pos;
+        self.hist[p] = x;
+        self.hist[p + TP_TAPS_PER_PHASE] = x;
+        self.pos = if p + 1 == TP_TAPS_PER_PHASE { 0 } else { p + 1 };
+    }
+
+    /// Feed one sample `x` and return the maximum absolute magnitude across all 4 fractional
+    /// phases `[t - 6, t - 5.25]`. Never allocates.
+    #[inline]
+    pub(crate) fn push_and_max(&mut self, x: f64) -> f64 {
+        let p = self.pos;
+        self.hist[p] = x;
+        self.hist[p + TP_TAPS_PER_PHASE] = x;
+        let next = if p + 1 == TP_TAPS_PER_PHASE { 0 } else { p + 1 };
+        self.pos = next;
+        let w = &self.hist[next..next + TP_TAPS_PER_PHASE];
+        // Phase 0 evaluates the exact integer sample at the FIR center tap (`k = 5`).
+        let mut max_abs = w[5].abs();
+        for phase in &self.phases[1..] {
+            let acc = phase[0] * w[0]
+                + phase[1] * w[1]
+                + phase[2] * w[2]
+                + phase[3] * w[3]
+                + phase[4] * w[4]
+                + phase[5] * w[5]
+                + phase[6] * w[6]
+                + phase[7] * w[7]
+                + phase[8] * w[8]
+                + phase[9] * w[9]
+                + phase[10] * w[10]
+                + phase[11] * w[11];
+            max_abs = max_abs.max(acc.abs());
+        }
+        max_abs
+    }
+}
 
 fn build_true_peak_phases() -> [[f64; TP_TAPS_PER_PHASE]; 4] {
     // Kaiser/Hann-windowed sinc interpolation kernel for 4x fractional offsets p/4.
@@ -66,9 +150,8 @@ pub struct LoudnessMeter {
     hop_energy: [f64; 6],
     /// History of 100 ms weighted mean-square energy values.
     block_100ms: Vec<f64>,
-    /// True-peak history ring per channel.
-    tp_hist: [[f64; TP_TAPS_PER_PHASE]; 6],
-    tp_phases: [[f64; TP_TAPS_PER_PHASE]; 4],
+    /// 4x oversampled true-peak detectors per channel.
+    tp_detectors: [TruePeakDetector; 6],
     tp_max: f64,
 }
 
@@ -96,8 +179,7 @@ impl LoudnessMeter {
             hop_pos: 0,
             hop_energy: [0.0; 6],
             block_100ms: Vec::new(),
-            tp_hist: [[0.0; TP_TAPS_PER_PHASE]; 6],
-            tp_phases: build_true_peak_phases(),
+            tp_detectors: std::array::from_fn(|_| TruePeakDetector::new()),
             tp_max: 0.0,
         }
     }
@@ -114,16 +196,7 @@ impl LoudnessMeter {
             for c in 0..ch {
                 let x = f64::from(frame[c]);
                 // 4x oversampled true peak.
-                let h = &mut self.tp_hist[c];
-                h.rotate_left(1);
-                h[TP_TAPS_PER_PHASE - 1] = x;
-                for phase in &self.tp_phases {
-                    let mut acc = 0.0;
-                    for (t, &s) in phase.iter().zip(h.iter()) {
-                        acc += t * s;
-                    }
-                    self.tp_max = self.tp_max.max(acc.abs());
-                }
+                self.tp_max = self.tp_max.max(self.tp_detectors[c].push_and_max(x));
                 // K-weighting.
                 let k1 = self.s1[c].process(&self.s1_c, x);
                 let k2 = self.s2[c].process(&self.s2_c, k1);
@@ -284,5 +357,14 @@ mod tests {
         );
         let gain = normalize_gain_db(r, -23.0, -1.0);
         assert!((r.integrated_lufs + gain - (-23.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn true_peak_phase0_matches_unit_impulse() {
+        let p0 = &true_peak_phases()[0];
+        for (i, &w) in p0.iter().enumerate() {
+            let expected = if i == TP_TAPS_PER_PHASE / 2 - 1 { 1.0 } else { 0.0 };
+            assert!((w - expected).abs() < 1e-12, "phase0 tap {i}: {w} vs {expected}");
+        }
     }
 }

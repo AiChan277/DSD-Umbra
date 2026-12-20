@@ -23,6 +23,17 @@ impl AudioClock for Playing {
     fn frame(&self, fps: Rational) -> i64 {
         self.0.clock().frame(fps)
     }
+
+    fn take_error(&self) -> Option<String> {
+        let err = self.0.take_error();
+        if let Some(ref e) = err {
+            tracing::warn!(
+                "audio stream error on '{}': {e}; falling back to system clock",
+                self.0.device()
+            );
+        }
+        err
+    }
 }
 
 /// Decode the first audio stream of `path` to interleaved stereo at [`RATE`] (mono is
@@ -90,19 +101,22 @@ pub fn output() -> AudioOutput {
     }))
 }
 
-/// `--av-sync-test`: VG-EDT-003 on the default output device, or in virtual time when no device
-/// opens (reported as such).
+/// `--av-sync-test`: VG-EDT-003 on the default output device. Fails if no physical output
+/// device can be opened (virtual diagnostics are still printed) or if any underrun occurs.
 pub fn av_sync_test(seconds: u32) -> anyhow::Result<std::process::ExitCode> {
     let fps = Rational::FPS_24;
     let hz = 48.0;
     let (mode, r) = match umbra_audio::sync::measure_device(seconds, fps, "", hz) {
         Ok(r) => ("device", r),
         Err(e) => {
-            println!("av-sync-test: {e}; measuring the virtual device instead");
+            println!("av-sync-test: {e}; reporting virtual baseline (physical device required)");
             ("virtual", umbra_audio::sync::simulate(seconds, fps, 480, 960, hz))
         }
     };
-    let pass = r.beeps + 2 >= seconds as usize
+    let pass = mode == "device"
+        && r.underruns == 0
+        && r.clock_ppm.abs() < 500.0
+        && r.beeps + 2 >= seconds as usize
         && r.max_offset_ms <= 41.7
         && r.drift_ms_per_min.abs() * f64::from(seconds) / 60.0 < 1.0;
     println!(
