@@ -18,6 +18,7 @@ kurbo.workspace = true
 resvg.workspace = true
 serde.workspace = true
 ron.workspace = true
+spade.workspace = true
 
 [lints]
 workspace = true

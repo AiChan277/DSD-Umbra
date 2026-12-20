@@ -23,5 +23,6 @@ pub mod noise;
 pub mod optics;
 pub mod puppet;
 pub mod render_cpu;
+pub mod rig;
 pub mod shadow;
 pub mod wayang;
