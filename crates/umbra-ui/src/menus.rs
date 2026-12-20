@@ -280,6 +280,8 @@ pub const MENU_BAR: &[MenuDef] = &[
             C("color.highlight_bw"),
             C("color.grab_still"),
             C("color.split_wipe"),
+            C("color.enhanced_viewer"),
+            C("color.unmix"),
             C("color.reset_node"),
             C("color.prev_node"),
             C("color.next_node"),

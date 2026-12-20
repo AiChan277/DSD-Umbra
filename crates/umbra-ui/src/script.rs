@@ -133,28 +133,7 @@ fn serve(shell: &mut UiShellState, req: Request) -> Response {
             other => Err(format!("{id}: {other:?}")),
         },
         Request::SelectColorNode(num) => {
-            let project = shell.current_project().ok_or("no project is open")?;
-            let owner = shell
-                .panel_content()
-                .color
-                .active_owner(project)
-                .ok_or("no clip available to grade")?;
-            let g = umbra_core::color_edit::grade_graph(project, &owner)
-                .ok_or("clip has no grade yet")?;
-            let id = g
-                .nodes
-                .iter()
-                .find(|n| {
-                    n.label_number == num
-                        && !matches!(
-                            n.kind,
-                            umbra_core::color_graph::ColorNodeKind::Source
-                                | umbra_core::color_graph::ColorNodeKind::Output
-                        )
-                })
-                .ok_or_else(|| format!("no node #{num}"))?
-                .id;
-            shell.panel_content_mut().color.selected_node = Some(id);
+            shell.select_color_node_by_number(num)?;
             text("")
         }
         Request::ColorGraphRon => {

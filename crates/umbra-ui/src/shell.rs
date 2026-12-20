@@ -1071,6 +1071,35 @@ impl UiShellState {
         Ok(label.to_owned())
     }
 
+    /// Ensure the active clip/timeline has a grade graph and select the grade node with
+    /// `label_number == num` (excluding `Source`/`Output`). Used by scripted UI tests (`M4-04`).
+    pub fn select_color_node_by_number(&mut self, num: u16) -> Result<(), String> {
+        let Some((_, project)) = self.current_project.as_mut() else {
+            return Err("no project is open".to_owned());
+        };
+        let owner = self
+            .panel_content
+            .color
+            .active_owner(project)
+            .ok_or_else(|| "no clip available to grade".to_owned())?;
+        let g = umbra_core::color_edit::ensure_grade_graph_mut(project, owner);
+        let id = g
+            .nodes
+            .iter()
+            .find(|n| {
+                n.label_number == num
+                    && !matches!(
+                        n.kind,
+                        umbra_core::color_graph::ColorNodeKind::Source
+                            | umbra_core::color_graph::ColorNodeKind::Output
+                    )
+            })
+            .ok_or_else(|| format!("no node #{num}"))?
+            .id;
+        self.panel_content.color.selected_node = Some(id);
+        Ok(())
+    }
+
     fn run_color_command(&mut self, id: &str) -> Result<String, String> {
         use umbra_core::color_edit as ce;
         use umbra_core::color_graph::{ColorNodeKind, WindowShape};
@@ -6375,6 +6404,11 @@ mod tests {
                         p.timelines[0].in_point = Some(0);
                         p.timelines[0].out_point = Some(9);
                     }
+                    let grades_before =
+                        shell.current_project().map(|p| p.grades.clone()).unwrap_or_default();
+                    let color_bypass_before = shell.panel_content.color.bypass_all;
+                    let color_vt_before = shell.panel_content.color.viewer_tools.clone();
+                    let color_sel_before = shell.panel_content.color.selected_node;
                     let tl_before = timeline(&shell);
                     let outcome = shell.dispatch_command(spec.id);
                     if spec.id == "edit.replace" {
@@ -6564,6 +6598,36 @@ mod tests {
                         "help.about" => shell.about_open,
                         "view.show_page_icons_and_labels" => shell.show_page_labels,
                         "view.show_page_icons_only" => !shell.show_page_labels,
+                        "color.add_serial"
+                        | "color.add_serial_before"
+                        | "color.add_parallel"
+                        | "color.add_layer"
+                        | "color.add_outside"
+                        | "color.add_splitter_combiner"
+                        | "color.append_node"
+                        | "color.add_serial_cpw"
+                        | "color.add_serial_lpw"
+                        | "color.add_serial_ppw"
+                        | "color.add_serial_pcw"
+                        | "color.toggle_node"
+                        | "color.toggle_all_nodes"
+                        | "color.reset_node" => {
+                            shell.current_project().is_some_and(|p| p.grades != grades_before)
+                        }
+                        "color.prev_node" | "color.next_node" => {
+                            shell.panel_content.color.selected_node != color_sel_before
+                                || shell.panel_content.color.selected_node.is_some()
+                        }
+                        "color.bypass_all" => {
+                            shell.panel_content.color.bypass_all != color_bypass_before
+                        }
+                        "color.highlight"
+                        | "color.highlight_bw"
+                        | "color.split_wipe"
+                        | "color.enhanced_viewer"
+                        | "color.unmix" => {
+                            shell.panel_content.color.viewer_tools != color_vt_before
+                        }
                         _ => false,
                     };
                     assert!(
