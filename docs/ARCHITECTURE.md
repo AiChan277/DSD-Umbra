@@ -45,7 +45,10 @@ line. It combines, in one project and one timeline:
 | Area | Page | Summary |
 |---|---|---|
 | Ingest and organisation | **Media** | Storage browser, media pool, bins, smart bins, metadata, proxies |
+| Still grading and albums | **Photo** | Albums, rating/flag filters, still grading, Quick Export (ADR-0009) |
+| Fast assembly | **Cut** | Source tape, dual timeline, sync bin and multiview, smart edit buttons (ADR-0009) |
 | Editing | **Edit** | Multitrack NLE: insert/overwrite/replace, ripple/roll/slip/slide, transitions, retime, text, 29 composite modes |
+| Node compositing | **Composite** | Flow node graph compositor (reproducing Resolve's Fusion slot, ADR-0009) |
 | 2.5D motion and puppetry | **Stage** | Multiplane camera compositor, optical shadow-puppet simulator, anime atmosphere, keying, 2D bone/mesh rigging, Flattened 3D layers |
 | Grading | **Color** | 1:1 functional model of the DaVinci Resolve Color page (node graph, palettes, scopes) with Umbra extensions |
 | Sound | **Audio** | Mixer, parametric EQ, dynamics, buses, automation, BS.1770 loudness |
@@ -56,8 +59,7 @@ a colourist or editor can work without retraining ("1:1 clone with modifications
 any Blackmagic code, artwork, trademark or file format; parity is defined by published documentation
 (see `docs/REFERENCES.md`) and by measurement tasks tagged `PAR` in `TASKS.md`.
 
-Out of scope for v1: Fusion-style node compositing beyond the Stage page, Fairlight ADR/dubbing,
-collaboration server, cloud rendering, plugin SDK for third parties (OFX hosting is a post-v1 ADR).
+Out of scope for v1: collaboration server, cloud rendering, third-party OpenFX hosting (post-v1 ADR).
 
 ---
 
@@ -91,7 +93,7 @@ flowchart LR
 ```
 
 Data flows one way per frame. The order mirrors the published DaVinci Resolve order of operations
-([RM18 p.3168], see `docs/REFERENCES.md`), with the Stage page taking the position of the Fusion page:
+([RM18 p.3168], see `docs/REFERENCES.md`), with Composite in Fusion's slot and Stage beside it (ADR-0009):
 
 ```text
 SOURCE PROCESSING (per media item)
@@ -99,8 +101,8 @@ SOURCE PROCESSING (per media item)
   --(upload, one copy)--> GPU --(yuv_to_rgb.wgsl)--> RGBA32F
   --> input colour space conversion (camera log / display-referred -> UWG scene-linear) or ACES IDT
   --> input LUT (optional, per clip) --> deinterlace --> super scale
-STAGE COMPOSITING (Stage clips only; replaces Resolve's Fusion page position)
-  --> multiplane / shadow puppet / Flattened 3D render, scene-linear UWG
+COMPOSITE / STAGE COMPOSITING (per clip, scene-linear UWG)
+  --> Composite node graph and/or Stage multiplane / shadow puppet / Flattened 3D render
 TIMELINE PROCESSING (per clip, then per track)
   --> edit sizing --> input sizing --> Stage effects on the clip
   --> Pre-Clip grade (group) --> Edit page FX --> Clip grade --> Post-Clip grade (group)
@@ -123,7 +125,7 @@ output, so compositing always sees scene-linear data (HR-05).
 
 ```text
 DSD-Umbra/
-  Cargo.toml              Rust workspace (8 crates), pinned dependencies, lints
+  Cargo.toml              Rust workspace (9 crates), pinned dependencies, lints
   CMakeLists.txt          Native build root (C++20), options UMBRA_WITH_*
   CMakePresets.json       windows-debug, windows-relwithdebinfo, windows-full (vcpkg), ci
   vcpkg.json              FFmpeg (LGPL feature set), OpenColorIO, Assimp, ozz-animation, OpenEXR
@@ -136,6 +138,7 @@ DSD-Umbra/
     umbra-ffi/            cxx bridge + build.rs driving CMake
     umbra-ui/             pages, panels, themes, keymaps, commands, workspace presets, scripting
     umbra-app/            binary: GUI shell and headless CLI (verification gate)
+    umbra-neural/         Neural Engine contracts, SHA-256 consent gate, tiling (M9-00..M9-15)
   cpp/
     common/               status.hpp (Status, Result<T>)
     media_io/             FFmpeg probe/decode/encode
@@ -680,8 +683,9 @@ NVMe SSD. All figures are targets to be validated in the milestone that introduc
 
 * Library crates use `thiserror` enums; `anyhow` only in `umbra-app`.
 * Errors shown to users name the object (clip name, file path) and the action that failed.
-* Logging uses `tracing` with `RUST_LOG`-style filters; a rolling file log is written to
-  `<data>/logs/`. The audio callback never logs.
+* Logging uses `tracing` with `RUST_LOG`-style filters; a rolling file log to `<data>/logs/` and
+  automated fuzz targets remain open items in `docs/STATUS.md` (currently `tracing_subscriber` writes
+  structured logs and `.umbra`/`.cube` parser bounds are unit-tested). The audio callback never logs.
 * CLI exit codes (stable, used by gates): `0` success, `1` error, `2` usage error, `3` feature not
   available yet (listed in `docs/STATUS.md`).
 
@@ -717,7 +721,7 @@ VG-HW-001 to VG-HW-006); support is probed at runtime, never derived from GPU na
 | Vendor | Minimum class (targets) | Test machine |
 |---|---|---|
 | NVIDIA | GeForce GTX 10 series (Pascal) and newer, including laptop GPUs | developer laptop: GeForce RTX 5060 Laptop GPU (Blackwell) |
-| AMD | Radeon RX 5000 (RDNA 1) and newer; Radeon 680M/780M integrated | **no local machine yet**: an RDNA 2 or newer GPU is required before a milestone with GPU work can be closed (R-15) |
+| AMD | Radeon RX 5000 (RDNA 1) and newer; Radeon 680M/780M integrated | **no local machine yet**: under ADR-0010 milestones close flagged `"not certified for AMD hardware, no test unit"` until an RDNA 2+ unit is tested |
 | Intel | Iris Xe (Gen12) integrated, Arc discrete, Core Ultra integrated | developer laptop: Intel integrated GPU (`--gpu-adapter intel`) |
 | Microsoft WARP | software DX12 rasteriser | GitHub Actions runners (no GPU) |
 
@@ -745,9 +749,9 @@ Performance targets for integrated GPUs (Intel Iris Xe / Core Ultra, AMD 680M/78
 | HR-05 | All grading/compositing intermediates are `Rgba32Float`, premultiplied, scene-referred | render graph asserts (`ImageDesc` format check) |
 | HR-06 | Every WGSL file validates with naga; CPU twins share constants with their shader | VG-SHD-001, parity tests |
 | HR-07 | No literal colours or pixel sizes in panel code; everything from theme tokens | `check_gates.py` (M1-08 adds the rule) |
-| HR-08 | User content (media, projects, LUTs, shaders, scripts) can never crash the app | fuzz targets, error paths tested |
+| HR-08 | User content (media, projects, LUTs, shaders, scripts) can never crash the app | bounds checks and error-path tests (fuzz targets listed in STATUS) |
 | HR-09 | Every `Unsupported` path and every to-do marker carries its owning task id in the form `TODO(M4-07)` and is listed in STATUS.md | `check_gates.py` |
-| HR-10 | Dependencies only from `docs/dependencies_allowlist.toml`; no GPL code or crates | `cargo deny`, ADR-0005 |
+| HR-10 | Dependencies only from `docs/dependencies_allowlist.toml`; no GPL code or crates | `cargo deny check licenses bans sources`, ADR-0005 |
 | HR-11 | No emoji or pictographs anywhere in the repository | `check_gates.py` |
 | HR-12 | Every milestone ends with its verification gate green, recorded in `docs/phases/` | `tools/ci.ps1`, AGENTS.md |
 | HR-13 | Hardware decode and encode are the default wherever the adapter supports the stream (EMAD 7.6); every hardware path has a software twin with a parity test, and a fallback is visible to the user | VG-HW-001 to VG-HW-005 |

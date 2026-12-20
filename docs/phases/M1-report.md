@@ -1,7 +1,7 @@
 # Milestone M1 Report — Foundation
 
 - **Milestone**: M1 — Foundation (workspace, native build, core model, shader library, CPU reference, GUI shell)
-- **Status**: All code, tests, and local vendor-matrix gates pass on **NVIDIA**, **Intel**, and **Microsoft WARP** (DX12 and Vulkan); **AMD GPU verification is marked pending hardware** (`AGENTS.md` R-15, `ADR-0006` §5).
+- **Status**: All code, tests, and local vendor-matrix gates pass on **NVIDIA**, **Intel**, and **Microsoft WARP** (DX12 and Vulkan); **not certified for AMD hardware, no test unit** (`AGENTS.md` R-15, `ADR-0006` §5, `ADR-0010`).
 - **Date**: 2026-12-11
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX (20 cores), 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`, driver `32.0.16.1771` / Vulkan `617.71`), Intel(R) Graphics (`0x8086:0x7D67`, driver `32.0.101.6737` / Vulkan `101.6737`), Microsoft Basic Render Driver WARP (`0x1414:0x008C`, `10.0.26100.10248`).
 
@@ -44,7 +44,7 @@
 | Intel(R) Graphics (`0x8086:0x7D67`) | DX12 | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=1.009 ms`, `p95=1.306 ms`, `target=16.6 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=2.179 ms`) |
 | Intel(R) Graphics (`0x8086:0x7D67`) | Vulkan | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=0.979 ms`, `p95=1.331 ms`, `target=16.6 ms`, `viewer_pick=ok`, `dxgi_watcher=true`) | Pass (`recoveries=1`, `post_loss_golden=ok`, `p95=3.433 ms`) |
 | Microsoft WARP (`0x1414:0x008C`, CI baseline) | DX12 | Pass (`max_diff=0`, `mean=0.0`) | Pass (`p50=131.686 ms`, `p95=139.629 ms`, software `target=n/a`, `viewer_pick=ok`) | Pass (`recoveries=1`, `post_loss_golden=ok`, debug `p95=154.590 ms`) |
-| **AMD Radeon (RDNA 2+)** | DX12 / Vulkan | **pending hardware** | **pending hardware** | **pending hardware** |
+| **AMD Radeon (RDNA 2+)** | DX12 / Vulkan | **not certified for AMD hardware, no test unit (ADR-0010)** | **not certified for AMD hardware, no test unit (ADR-0010)** | **not certified for AMD hardware, no test unit (ADR-0010)** |
 
 ---
 

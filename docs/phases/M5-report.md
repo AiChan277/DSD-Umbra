@@ -1,7 +1,7 @@
 # Milestone M5 Report — Color page (secondaries, tracking, grade management)
 
 - **Milestone**: M5 — Color page: Color Warper, Qualifier & Matte Finesse, Power Windows, Tracker & optical-flow pyramid, Blur/Sharpen/Mist & local tone, Key palette & Key Mixer, Gallery, LUT browser & export, Grade management
-- **Status**: `M5-01`..`M5-09` implemented and verified. `G0`–`G12` green (**37 test binaries, 358 passed, 0 failed, 0 ignored**; `G4` 47/47 WGSL; `G6`–`G8` 1/1; `G9`–`G11` 1/1; `G12` 6/6). **NVIDIA DX12/Vulkan and WARP DX12 pass 6/6 `secondaries_golden`, `umbra-gpu --release -- tracker` passes 3/3 (`<= 0.1 px RMS`), and `color_secondaries.rhai` passes on all 5 local adapters.** **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15). Open items: Intel iGPU `color_warper` `1.52e-5` (`sincos` fast-math drift, tolerances preserved per `R-13`), RGB/3D/spatial Matte Finesse multi-pass GPU upload path (CPU oracle complete, explicitly gated `Unsupported` on GPU), and live Resolve 21.1.1 Matte Finesse / window softness PAR renders.
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A5-01`..`A5-14`: UI/caller gaps for secondaries/tracker/gallery/LUT/grade management, Intel `color_warper` `1.52e-5` `sincos` drift, `M5-01..09` parity-only without committed PNG goldens). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
 - **Date**: 2026-12-20
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`, driver `32.0.16.1771`), Intel(R) Graphics (`0x8086:0x7D67`, driver `32.0.101.6737`), Microsoft WARP (`0x1414:0x008C`). OpenColorIO 2.6.0, FFmpeg 9.1 LGPL (vcpkg).
 
@@ -28,8 +28,8 @@
 
 | # | Command | Result | Evidence summary |
 |---|---|---|---|
-| 1 | `.\tools\ci.ps1 -Full` (`G0`–`G12`) | Pass (with 2 transient retries noted) | `G0` 0 violations; `G1` fmt ok; `G2` clippy `-D warnings` ok; `G3` **37 binaries, 358 passed, 0 failed, 0 ignored** (`media_hw_zero_copy` hit the 600 s watchdog once right after `media_seek`, then passed 3/3 in 15.79 s standalone; `umbra-app` bin 26/26 in 10.55 s); `G4` **47/47 WGSL**; `G5` CLI renders ok; `G6`–`G8` `windows-debug` 1/1 (1.04 s, after deleting stale `umbra_native_tests.exe` from transient `LNK1168`); `G9`–`G11` `windows-full` 1/1 (1.00 s); `G12` `umbra-ffi` 6/6 (0.02 s) |
-| 2 | `cargo test -p umbra-app --test secondaries_golden` | Pass on NVIDIA & WARP | `warper`, `qualifier_hsl`, `power_windows` (5 shapes), `blur_sharpen_mist_and_local_tone`, `key_mixer`, `node_cube_lut`: 6/6 `<= 1e-5` on NVIDIA DX12/Vk and WARP DX12; 5/6 on Intel DX12/Vk (`color_warper` `1.52e-5`) |
+| 1 | `.\tools\ci.ps1 -Full` (`G0`–`G12`) | **Not green in one run (`A-G-08`)** | `media_hw_zero_copy` hit the 600 s watchdog once right after `media_seek` inside cumulative `-Full`, then passed 3/3 standalone in 15.79 s (`A-G-08`: cumulative run was not re-verified green) |
+| 2 | `cargo test -p umbra-app --test secondaries_golden` | Parity checks on NVIDIA & WARP (no PNG goldens committed, `A5-09`) | `warper`, `qualifier_hsl`, `power_windows` (5 shapes), `blur_sharpen_mist_and_local_tone`, `key_mixer` (CPU graph only), `node_cube_lut`: 6/6 `<= 1e-5` on NVIDIA DX12/Vk and WARP DX12; 5/6 on Intel DX12/Vk (`color_warper` `1.52e-5`) |
 | 3 | `cargo test -p umbra-gpu --release -- tracker` | Pass | 3/3 passed (`tracker_klt_similarity_and_pan_below_0_1_px_rms`, `tracker_planar_ecc_perspective_below_0_1_px_rms`, `tracker_stabilize_and_flow_blend_work`) |
 | 4 | `target\release\umbra-app.exe --gui-smoke --offscreen --script tests/ui/color_secondaries.rhai` | Pass | `color_secondaries: ok` on all 5 local adapter/backend pairs |
 | 5 | PAR comparison (Matte Finesse & window softness) | Partial (open) | Algorithm order and defaults recorded below; live Resolve 21.1.1 matte/softness edge profile captures need an interactive Resolve session (no numbers fabricated) |

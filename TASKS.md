@@ -83,7 +83,7 @@ Conventions:
 |---|---|---|
 | 1 | `.\tools\ci.ps1 -Full` | `ALL GATES PASSED` (G0 to G12) |
 | 2 | `cargo run -p umbra-app -- --probe target/test-media/prores_hq_10bit.mov` | JSON: codec `prores`, profile `HQ`, 10-bit, 1920x1080, 24000/1001 or 24/1 as generated, frame count exact |
-| 3 | `cargo test -p umbra-ffi --features ffmpeg -- seek` | 200/200 seeks bit-exact for each test file |
+| 3 | `cargo test -p umbra-app --test media_seek` | 200/200 seeks bit-exact for each test file |
 | 4 | `cargo run -p umbra-app --release -- --decode-bench target/test-media/hevc_4k_10bit.mp4 --seconds 60` (new flag) | hardware decode + upload + RGBA32F conversion sustains >= 24 fps, 0 dropped frames |
 | 5 | `cargo test -p umbra-app -- media_` | media golden frames exact |
 | 6 | `python tools/check_gates.py` | 0 violations; FFmpeg probe stub removed from STATUS |
@@ -127,7 +127,7 @@ Conventions:
 | # | Command | Pass criterion |
 |---|---|---|
 | 1 | `.\tools\ci.ps1 -Full` | `ALL GATES PASSED` |
-| 2 | `cargo test -p umbra-core -- timeline_property --release` | VG-EDT-001: 10 000 sequences, 0 invariant failures |
+| 2 | `cargo test -p umbra-core -- vg_edt_001 --release` | VG-EDT-001: 10 000 sequences, 0 invariant failures |
 | 3 | `cargo test -p umbra-app -- composite_modes` | VG-EDT-002 passes for all 29 modes |
 | 4 | `cargo run -p umbra-app --release -- --av-sync-test --seconds 60` (new flag) | offset within +/-41.7 ms at every beep, drift < 1 ms over 60 s |
 | 5 | `cargo run -p umbra-app --release -- --gui-smoke --script tests/ui/edit_basic.rhai` | scripted import, insert, trim, blade, transition, undo all succeed; exit 0 |
@@ -159,7 +159,7 @@ Conventions:
 | # | Command | Pass criterion |
 |---|---|---|
 | 1 | `.\tools\ci.ps1 -Full` | `ALL GATES PASSED` |
-| 2 | `cargo test -p umbra-color -p umbra-gpu -- --include-ignored parity` | VG-CLR-003, 004, 005 pass |
+| 2 | `cargo test -p umbra-color -p umbra-app -- --include-ignored parity` | VG-CLR-003, 004, 005 pass |
 | 3 | `cargo test -p umbra-app -- node_graph_golden` | VG-CLR-006: 12 graphs exact; GPU vs CPU max 1 |
 | 4 | `cargo run -p umbra-app --release -- --scope-bench --seconds 10` (new flag) | VG-CLR-008: p95 <= 2.0 ms for all five scopes at 1080p, 60 Hz update |
 | 5 | `cargo run -p umbra-app --release -- --gui-smoke --script tests/ui/color_nodes.rhai` | every node shortcut of SPEC_COLOR 13 produces the expected graph |

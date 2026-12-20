@@ -6,7 +6,7 @@
 | Version | 1.0 |
 | Date | 2026-12-10 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Status | Normative. CPU reference partly implemented (`umbra-color`: transfer, gamut, luma, primaries); shaders written and naga-validated; GPU execution from M1-07; palettes M4/M5 |
+| Status | Normative spec; live implementation status is tracked only in `docs/STATUS.md` (R-20) |
 | Extends | UMBRA-ARCH-001 (`docs/ARCHITECTURE.md`) |
 | Parity target | DaVinci Resolve Color page, Resolve 18/20 manuals ([RM18], [BG20], [NF20], see `docs/REFERENCES.md`) |
 | Licence | DSD Umbra Source-Available, No-Derivatives, No-AI License v1.0 |
@@ -779,7 +779,7 @@ blocking operation).
   timeline space) plus the full grade (all levels, all versions) as RON, in
   `<project>.umbra.gallery/stills/<album>/<id>.{exr,ron}`.
 * **Albums**: Stills (per project), **PowerGrades** (shared across projects in
-  `<data>/powergrades/`), **Memories** (eight slots, apply with Ctrl+1..8 in the DaVinci keymap, PAR).
+  `<data>/powergrades/`), **Memories** (eight slots; `Ctrl+1..8` memory keybindings await `M5-07` / `PAR-COL-KEY-2` wiring).
 * **Apply grade** from a still: replaces the grade of the current level only (Clip or Timeline mode as
   shown by the Node Editor) [RM18 p.3166]; "Append node graph" appends as a Compound node.
 * **Wipe** (`color.split_wipe`, Ctrl+W): compares the viewer with the selected still or a reference
@@ -788,7 +788,7 @@ blocking operation).
 * **Versions**: each grade has local versions (`Grade::versions`), named, with "Default version"
   selection; switching versions is undoable.
 * **Copy grade**: middle-click on a thumbnail copies that clip's grade to the current clip;
-  "Apply Grade from One Clip Prior" (`Shift+=`, `PAR-COL-KEY-1`: confirmed in Resolve 21.1.1 `99_menu_color.png`) and two prior (`Shift+-`). Auto Color is `Alt+Shift+C`.
+  "Apply Grade from One Clip Prior" (`Shift+=`, `PAR-COL-KEY-1`: confirmed in Resolve 21.1.1 `99_menu_color.png`) and two prior (`Shift+-`). Auto Color (`Alt+Shift+C` in Resolve) awaits keymap/command wiring (`PAR-COL-KEY-2`).
 * **Groups**: add clips to a group to enable Pre-Clip and Post-Clip grades.
 * **Shared nodes**: right-click "Save as Shared Node"; editing any instance updates all; lock to
   prevent edits [RM18 p.3137].

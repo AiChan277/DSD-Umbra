@@ -2,7 +2,8 @@
 
 - Date: 2026-12-20
 - Branch: `main`
-- Status: **Complete on NVIDIA, Intel, and WARP (DX12 & Vulkan); not certified for AMD hardware, no test unit (ADR-0010, R-15)**
+- Status: **Superseded / Reopened in `AUDIT-2026-12-20-report.md` (gate not passed; see `F2`, `A7-01`..`A7-22`) — not certified for AMD hardware, no test unit (`ADR-0010`, R-15)**
+- Note: Initial M7 closeout lacked a full `.\tools\ci.ps1 -Full` run (`A7-20`), Deliver ProRes 422 HQ ran at `0.19x` realtime (`< 2x`), `VG-STG-009` glTF download was not run, `M7-18` clean VM check was not done, `rt_safety` `assert_no_alloc` compiled out in `--release` (`A-G-06`, citing debug run only), and multiple audio/UI/rig/3D integration gaps (`A7-01`..`A7-18`) remain open.
 
 ## 1. Gate Summary
 
@@ -12,7 +13,7 @@
 | G4 Shader validation | `dist\latest\umbra-app.exe --validate-shaders --shaders dist\latest\shaders` | **48 passed, 0 failed** |
 | G6–G8 Native CMake/CTest (`windows-debug`) | `cmake --build --preset windows-debug && ctest --preset windows-debug` | **1/1 passed (0.95 s)** (Assimp/ozz `OFF` return honest `Status::Unsupported`) |
 | G9–G11 Native CMake/CTest (`windows-full`) | `cmake --build --preset windows-full && ctest --preset windows-full` | **1/1 passed (1.07 s)** (`model3d_ozz_sampling_and_blending` & `model3d_assimp_imports_obj_cube` pass) |
-| Audio release gate | `cargo test --release -p umbra-audio` | **26/26 passed (0.32 s)** (`biquad` cross-check, zipper-free `< -90 dBFS`, `f64` dynamics + hold-window limiter, `VG-AUD-002` vs `ebur128` `<= 0.05 LU`, `VG-AUD-003` zero-alloc) |
+| Audio release gate | `cargo test --release -p umbra-audio` | **26/26 passed (0.32 s)** (`biquad` cross-check, zipper-free `< -90 dBFS`, `f64` dynamics + hold-window limiter, `VG-AUD-002` vs `ebur128` `<= 0.05 LU`; note `assert_no_alloc` is debug-only `A-G-06`) |
 | Audio RT-safety (10 min, 32 tracks) | `cargo test -p umbra-audio --test rt_safety` (debug w/ `AllocDisabler` & release) | **1/1 passed** (debug 27.77 s, release 5.34 s) |
 | Hot-reload WGSL FX | `cargo test -p umbra-gpu -- hot_reload` | **1/1 passed (0.00 s)** (param preservation, naga line/col error, old pipeline preserved) |
 | Sandboxed Lua 5.4 + macros | `cargo test -p umbra-ui -- lua_script` | **3/3 passed (0.00 s)** (`io`/`os`/`require`/`dofile`/`loadfile` blocked, atomic rollback, macro replay) |

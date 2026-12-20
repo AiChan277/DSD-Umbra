@@ -3,7 +3,7 @@
 //! Dispatches native WGSL compute shaders (`blend_modes.wgsl`, `penumbra_blur.wgsl`,
 //! `bloom.wgsl`, `layer_transform.wgsl`, `keyer.wgsl`, `enqueue_stage_scene_gpu`) and
 //! mirrors `umbra_stage::composite::eval_comp_graph_cpu` within `<= 1/255`.
-//! 3D nodes (`Plane3D`, `Camera3D`, `Light3D`, `Render3D`) return `Unsupported (M7-05)`.
+//! Non-WGSL nodes fall back to CPU evaluation (`umbra_stage::composite::eval_comp_graph_cpu`); 3D nodes landed partially in `M7-05` (see `AUDIT-2026-12-20-report.md`).
 
 use std::collections::{BTreeMap, HashMap};
 

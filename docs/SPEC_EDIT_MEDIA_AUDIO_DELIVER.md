@@ -6,7 +6,7 @@
 | Version | 1.0 |
 | Date | 2026-12-10 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Status | Normative. Data model, time, keyframes, undo, `.umbra` I/O, command registry, keymaps, themes, workspace presets, user FX annotation parser and audio DSP math implemented (M1); pages M1-09 to M3, M7 |
+| Status | Normative spec; live implementation status is tracked only in `docs/STATUS.md` (R-20) |
 | Extends | UMBRA-ARCH-001 (`docs/ARCHITECTURE.md`) |
 | Parity target | DaVinci Resolve Media, Edit, Fairlight (as Audio) and Deliver pages ([RM18], [EG20], [BG20]) |
 | Licence | DSD Umbra Source-Available, No-Derivatives, No-AI License v1.0 |
@@ -47,7 +47,7 @@ the parity task named in `TASKS.md` (M3-PAR for Edit and keyboard).
 | Page content: dock tree of panels for the current page (section 12.1)                 |
 |                                                                                      |
 +--------------------------------------------------------------------------------------+
-| Project name     |   Media   Edit   Stage   Color   Audio   Deliver   | Home  Settings |
+| Project name | Media  Photo  Cut  Edit  Composite  Stage  Color  Audio  Deliver | Home Settings |
 +--------------------------------------------------------------------------------------+
 ```
 
@@ -81,7 +81,7 @@ accent colour (`accent` token, `docs/UI_TOKENS.md`). Pages and default shortcuts
 
 All Resolve 21 pages are reproduced and Stage is an additional Umbra page placed after Composite
 (ADR-0009). Stage never takes a shortcut that a Resolve page uses; in the Umbra keymap preset it may
-have one. Page shortcuts checked with M3-PAR against [RM21 p.21] and [ED20]: Shift+1 Project
+have one. Page shortcuts checked with M3-PAR against [RM21 p.21] and [EG20]: Shift+1 Project
 Manager, Shift+2 to Shift+8 the pages above, Shift+9 Project Settings; Resolve 21 gives the Photo
 page no shortcut.
 Umbra extension: the switcher can be hidden (`View > Show Page Navigation`), and pages can be
@@ -250,7 +250,7 @@ autocomplete. Metadata presets are TOML. Changes are commands (undoable).
 
 ### 3.4 Source viewer
 
-JKL shuttle (J reverse, K stop, L forward; repeated presses double the speed up to 64x [ED20 p.53]; K+J / K+L
+JKL shuttle (J reverse, K stop, L forward; repeated presses double the speed up to 64x [EG20 p.53]; K+J / K+L
 step one frame; K held + L slow forward at 1/4 speed), I/O marks, markers (M), audio waveform overlay
 for audio-only clips, source timecode display. Dual viewer mode on the Edit page (source + timeline).
 
@@ -842,8 +842,7 @@ allowed (render requests have lower priority than viewer requests, ARCHITECTURE 
 ### 6.6 Headless render (CLI)
 
 `umbra-app --render <project.umbra> --timeline <name> --preset <name> --out <path>` (M7-15) renders
-without GUI. `--render-test <scene.umbra> --frame N --out out.png [--gpu]` (implemented for the CPU
-reference, M1-06) renders one frame for verification. Exit codes per ARCHITECTURE section 13.
+without GUI. `--render-test <scene.umbra> --frame N --out out.png [--backend gpu]` renders one frame for verification. Exit codes per ARCHITECTURE section 13.
 
 ---
 
@@ -1273,7 +1272,9 @@ base theme named by `extends`).
   Quit) live in File and Help on Windows, as in Resolve for Windows.
 * Keymap presets: `davinci` (default), `premiere`, `blender` in `assets/keymaps/`, switchable at
   runtime (Workspace > Keymap Preset, Preferences, or Keyboard Customisation) or via CLI
-  `--keymap <davinci|premiere|blender>`. A user overlay (`<data>/keymap.toml`, or `--keymap-overlay`)
+  `--keymap <davinci|premiere|blender>`. Note: `premiere` and `blender` define page keys only for
+  the six initial pages (`Media`, `Edit`, `Stage`, `Color`, `Audio`, `Deliver`); `Photo`, `Cut`,
+  and `Composite` stay unbound by default in those two presets (`A-D-10`). A user overlay (`<data>/keymap.toml`, or `--keymap-overlay`)
   adds (`[add]`), removes (`[remove]`), or replaces (`[bindings]`) bindings. The keyboard
   customisation dialog shows a visual ANSI keyboard (`EMAD 12.4`) with selected keys and conflicts
   highlighted using `Theme` semantic tokens (`accent`, `error`, `warning`).

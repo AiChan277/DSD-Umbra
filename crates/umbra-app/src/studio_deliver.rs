@@ -1,5 +1,7 @@
-//! Studio parity unencrypted IMF/DCP packaging and codec plugin C ABI (`UMBRA-SPEC-STUDIO` §1.5; M8-21, M8-22).
+//! Studio parity IMF/DCP helper prototypes & in-memory codec plugin trait (`UMBRA-SPEC-STUDIO` §1.5; M8-21, M8-22 open rebuild).
 //!
+//! Partial prototype helpers only (`CodecPlugin` is an internal Rust trait, not an `extern "C"` ABI;
+//! full OpenJPEG bitstream encoding and dynamic library discovery remain open in `M8-21` / `M8-22`).
 //! Encrypted DCP (KDM) and MainConcept proprietary codecs remain licence-gated (`R-18`, `STATUS.md`).
 
 /// M8-21: Convert linear sRGB/BT.709 `[0..1]` to DCI XYZ (`D65 -> XYZ`, SMPTE ST 428-1).
@@ -47,7 +49,7 @@ pub struct CodecPluginInfo {
     pub max_height: u32,
 }
 
-/// Trait implemented by registered third-party encoder plugins (including raw YUV test plugins).
+/// Rust trait prototype for codec plugins (`extern "C"` C ABI discovery stays open in `M8-22`).
 pub trait CodecPlugin: Send + Sync {
     fn info(&self) -> CodecPluginInfo;
     fn encode_yuv420_frame(&self, w: u32, h: u32, yuv: &[u8]) -> Result<Vec<u8>, String>;

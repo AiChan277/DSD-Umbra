@@ -1,7 +1,7 @@
 # Milestone M2 Report — Media I/O
 
 - **Milestone**: M2 — Media I/O (FFmpeg backend, seek, hardware decode and encode, zero-copy interop, GPU ProRes/DNx, memory accounting)
-- **Status**: Done. All tasks and gate rows pass on **NVIDIA**, **Intel** (DX12 and Vulkan) and **Microsoft WARP**. **Not certified for AMD hardware, no test unit**: the Licensor closed M2 with this flag on 2026-12-11 (R-15; recorded in `docs/STATUS.md`).
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A2-01`..`A2-10` — gate row 4 `dropped_frames=0` literal, `VG-MED-003` relative metric, skipped Vulkan/HW fallback checks, unwired pool/cache/Deliver options). **Not certified for AMD hardware, no test unit** (`ADR-0010`).
 - **Date**: 2026-12-11
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`), Intel(R) Graphics (`0x8086:0x7D67`, driver `101.6737`), Microsoft Basic Render Driver WARP (`0x1414:0x008C`). FFmpeg 9.1 from vcpkg, LGPL build (ADR-0005).
 
@@ -35,7 +35,7 @@
 | 1 | `.\tools\ci.ps1 -Full` | Pass | `ALL GATES PASSED`; `check_gates: 0 violation(s)` (includes the new HR-14 ledger gate) |
 | 2 | `umbra-app --probe target/test-media/prores_hq_10bit.mov` | Pass | `codec=prores`, `profile=HQ` (`apch`), `yuv422p10le`, 10-bit, 1920x1080, 24/1, `duration_frames=48` (as generated), start timecode `01:00:00:00` |
 | 3 | `cargo test -p umbra-ffi --features ffmpeg -- seek` | Pass (see note) | The command as written selects 0 tests: the seek test lives in `crates/umbra-app/tests/media_seek.rs`. `cargo test -p umbra-app --test media_seek`: `vg_med_002_seek_lookahead_vfr_and_pool` ok (200 random seeks bit-exact against sequential decode for each test file, 212.8 s) |
-| 4 | `umbra-app --release --decode-bench target/test-media/hevc_4k_10bit.mp4 --seconds 60` | Pass | >= 24 fps, `dropped_frames=0` on every adapter (vendor matrix below) |
+| 4 | `umbra-app --release --decode-bench target/test-media/hevc_4k_10bit.mp4 --seconds 60` | Reopened (`A2-01`) | Initial run printed `dropped_frames=0` literally; clip-clock late-frame counting fix tracked in Phase C (`AUDIT-2026-12-20-report.md`) |
 | 5 | `cargo test -p umbra-app -- media_` | Pass | 8 tests ok, among them `media_vg_med_003_golden_and_gpu_parity`, `media_testsrc2_frames_0_and_47_match_golden_and_gpu`, `media_encode_and_mux_all_codecs_profiles_and_errors` |
 | 6 | `python tools/check_gates.py` | Pass | `0 violation(s)`; no FFmpeg probe stub left in STATUS |
 | 7 | `umbra-app --release --info --codecs --json` | Pass | 5 adapters listed (NVIDIA Vulkan/DX12, Intel Vulkan/DX12, WARP DX12); matrix recorded in `docs/phases/M2-hw-matrix.md` |

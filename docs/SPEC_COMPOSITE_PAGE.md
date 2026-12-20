@@ -6,7 +6,7 @@
 | Version | 1.0 |
 | Date | 2026-12-20 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Status | Normative (M6-10 shell + node editor, M6-11 node set, 3D nodes arrive in M7-05) |
+| Status | Normative spec (`M6-10`, `M6-11`, 3D nodes `M7-05`); live implementation status in `docs/STATUS.md` (R-20) |
 | Extends | UMBRA-ARCH-001 (`docs/ARCHITECTURE.md`), ADR-0009 (`docs/adr/0009-full-resolve-page-set.md`) |
 | Licence | DSD Umbra Source-Available, No-Derivatives, No-AI License v1.0 |
 
@@ -48,7 +48,7 @@ Every panel supports tear-off (`UI-M4`) and zero literal hex colours (`HR-07`).
 | Warp | `GridWarp`, `DisplaceWarp` | M6-11 |
 | Particles | `ParticleEmit`, `ParticleForce`, `ParticleRender` | M6-11 |
 | Stage | `StageLayer` (embeds a `StageScene` as a node) | M6-11 |
-| 3D (deferred) | `Plane3D`, `Camera3D`, `Light3D`, `Render3D` | `Unsupported` until **M7-05** |
+| 3D (M7-05) | `Plane3D`, `Camera3D`, `Light3D`, `Render3D` | Implemented in `M7-05` (`Render3D` scene eval still partial; see `AUDIT-2026-12-20-report.md`) |
 
 ## 3. Graph rules and clip binding
 
@@ -57,7 +57,7 @@ Every panel supports tear-off (`UI-M4`) and zero literal hex colours (`HR-07`).
 - Evaluation walks topologically from `ClipOut` (rejecting cycles with an explicit error).
 - Every active node family provides a CPU reference (`umbra-stage::composite`) and GPU compute
   implementation (`umbra-app::composite_gpu`) matching within `1/255` (8-bit max diff `1`).
-- Unimplemented 3D nodes return explicit `Unsupported` with owning task id `M7-05`.
+- Remaining `Unsupported` nodes or CPU fallback paths are tracked in `docs/STATUS.md`.
 
 ## 4. Layout PAR (`UI_TOKENS 8.4`)
 

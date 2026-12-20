@@ -2,7 +2,7 @@
 
 - Date: 2026-12-20
 - Branch: `main`
-- Status: **Core modules and acceptance tests complete; live hardware/LAN/Resolve Studio 20 PAR checks and OpenJPEG/UI panel wiring recorded openly; not certified for AMD hardware, no test unit (ADR-0010, R-15)**
+- Status: **Superseded / Reopened in `AUDIT-2026-12-20-report.md` (`F1`, `A8-01`..`A8-11`: helper prototypes only (`5086b11`); no UI, CLI, GPU WGSL kernels, or M8 Accept/gate runs executed; `M8-01..M8-22` unticked for rebuild; `ADR-0010`, R-15)**
 
 ## 1. Gate Summary
 

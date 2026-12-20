@@ -1,7 +1,7 @@
-//! Studio parity immersive audio, VBAP, B-chain monitoring, ADM BWF XML, dialogue matcher,
-//! and audio assistant (`UMBRA-SPEC-STUDIO` §1.4; M8-19, M8-20).
+//! Studio parity immersive audio helper prototypes (`UMBRA-SPEC-STUDIO` §1.4; M8-19, M8-20 open rebuild).
 //!
-//! Dolby Atmos & Auro-3D proprietary renderers remain licence-gated (`R-18`, `STATUS.md`).
+//! Partial 2D VBAP panning, B-chain struct, ADM XML stub, and dialogue matcher math; Dolby Atmos
+//! & Auro-3D renderers remain licence-gated (`R-18`, `STATUS.md`).
 
 use std::fmt::Write as _;
 

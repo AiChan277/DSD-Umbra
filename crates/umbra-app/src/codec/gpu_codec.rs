@@ -1,4 +1,4 @@
-//! GPU-accelerated ProRes and DNxHR compute pipeline (`M2-13`, `ARCH Â§9.1`, `EMAD Â§7.6`).
+//! GPU-accelerated ProRes and DNxHR compute pipeline (`M2-13`, `ARCH §9.1`, `EMAD §7.6`).
 //!
 //! Coordinates T4 slice/row entropy threads with persistent wgpu compute pipelines for:
 //! - `shaders/codec/prores_dequant.wgsl`

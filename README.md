@@ -9,7 +9,7 @@ a 2.5D multiplane compositor with an optical shadow-puppet simulator, motion gra
 flattened-3D rigging, audio mixing, and a colour page that reproduces DaVinci Resolve's Color page
 node for node, all on a linear RGBA32F pipeline.**
 
-`0.0.1` · pre-alpha (M1 in progress) · Windows 10/11 x64 first · Rust 2024 · C++20 · WGSL
+`0.0.1` · pre-alpha (see [STATUS](docs/STATUS.md)) · Windows 10/11 x64 first · Rust 2024 · C++20 · WGSL
 
 [![License: Source-Available, No-Derivatives, No-AI](https://img.shields.io/badge/license-Source--Available%20%C2%B7%20No--Derivatives%20%C2%B7%20No--AI-red)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)
@@ -76,8 +76,8 @@ transforms happen only at the viewer and at Deliver.
 
 Umbra reproduces every DaVinci Resolve 21 page and adds Stage
 ([ADR-0009](docs/adr/0009-full-resolve-page-set.md); order and shortcuts in
-[EMAD 1.2](docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md#12-page-switcher)). Photo, Cut and Composite are
-planned for M3 and M6 ([STATUS](docs/STATUS.md)).
+[EMAD 1.2](docs/SPEC_EDIT_MEDIA_AUDIO_DELIVER.md#12-page-switcher); live progress in
+[STATUS](docs/STATUS.md)).
 
 A page switcher sits at the bottom of the window, as in Resolve. Every panel on every page can be
 docked, tabbed, or torn off into its own operating-system window on any monitor, and the whole layout
@@ -230,6 +230,7 @@ crates/
   umbra-ffi/     cxx bridge to cpp/
   umbra-ui/      pages, panels, workspaces, themes, commands, keymaps, scripting
   umbra-app/     GUI and headless CLI, CPU reference renderer
+  umbra-neural/  Neural Engine offline contracts, SHA-256 consent gate, tiling (M9)
 cpp/             media_io, color_ocio, model_3d, common, bridge (C++20, CMake)
 shaders/         common, color, compositing, scopes, stage, user_fx_examples (WGSL)
 assets/          keymaps, themes, workspaces
@@ -251,7 +252,7 @@ docs/            architecture, page specs, ADRs, status, references, UI tokens, 
 | [`docs/UI_TOKENS.md`](docs/UI_TOKENS.md) | Colour, metric and typography tokens |
 | [`docs/REFERENCES.md`](docs/REFERENCES.md) | Manuals, standards, prior-art repositories, reuse policy |
 | [`docs/STATUS.md`](docs/STATUS.md) | Milestone progress and open stubs |
-| [`docs/adr/`](docs/adr) | Architecture decision records 0001 to 0009 |
+| [`docs/adr/`](docs/adr) | Architecture decision records 0001 to 0011 |
 | [`TASKS.md`](TASKS.md) | Milestones M1 to M9 with verification gates |
 | [`AGENTS.md`](AGENTS.md) | Notice to AI systems and rules for the implementation agent |
 | [`docs/README.md`](docs/README.md) | Document map: which document owns which topic |

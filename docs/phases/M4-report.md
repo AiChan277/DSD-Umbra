@@ -1,7 +1,7 @@
 # Milestone M4 Report — Color page (colour management, node graph, primaries, LUTs, scopes)
 
 - **Milestone**: M4 — Color page: OpenColorIO, output spaces, node graph compiler & editor, LUT parity, Primaries/Log/HDR/Curves, Scopes, Color viewer tools
-- **Status**: `M4-01`..`M4-11` implemented and verified. `G0`–`G12` green (36 test binaries, 337/337 passed, 0 failed, 0 ignored; G4 46/46 WGSL; G11 17/17 OCIO camera logs; G12 6/6 FFI). **NVIDIA DX12/Vulkan pass 10/10 GPU parity/golden tests, `--scope-bench` (`<= 2.0 ms`), and `color_nodes.rhai`.** **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15). Open items: Intel/WARP transcendental drift on `primaries_parity`/`curves_parity`, Intel iGPU `scope-bench` atomic contention, and live Resolve 21.1.1 ramp/chart `dE2000` measurements (`M4-PAR-01`..`03`).
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A4-01`..`A4-17`: `Scopes` UI hook, viewer wipe/highlight flags, `Curves` point UI & out-of-range clamp, Intel/WARP `pow`/`exp2` drift, Intel `--scope-bench` `35.6..43.4 ms`, `M4-PAR-01`..`03`). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
 - **Date**: 2026-12-20
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`, driver `32.0.16.1771`), Intel(R) Graphics (`0x8086:0x7D67`, driver `32.0.101.6737`), Microsoft WARP (`0x1414:0x008C`). OpenColorIO 2.6.0, FFmpeg 9.1 LGPL (vcpkg).
 
@@ -71,7 +71,7 @@ Verified from clean-room Resolve 21.1.1 captures (`docs/reference/_external/reso
 | Item | Resolve 21.1.1 capture | Umbra | Status |
 |---|---|---|---|
 | Log Low / High Range | `g05_color_primaries_log.png`: `0.333` / `0.550` | `LogWheels::default()`: `0.333` / `0.550` | Confirmed |
-| Primaries defaults | `g04_color_primaries_mode2.png`: Offset `25.00`, Pivot `0.435`, Sat `50.00`, Hue `50.00`, L. Mix `100.00` | `Primaries::default()` matches | Confirmed |
+| Primaries defaults | `g04_color_primaries_mode2.png`: Offset `25.00`, Pivot `0.435`, Sat `50.00`, Hue `50.00`, L. Mix `100.00` | Core model stores `-1..1` (`0` neutral); UI displays `-1..1` (`A4-13`: not scaled to Resolve's `25.00` Offset scale) | Needs scale decision |
 | RGB Mixer default | `g07_color_rgb_mixer.png`: `Preserve Luminance` checked | `RgbMixer::default()` matches | Confirmed |
 | HDR wheel defaults (`PAR-COL-HDR-1`) | `g06_color_hdr.png`: Dark `-1.50`/`0.20`, Shadow `+1.00`/`0.22`, Light `-1.00`/`0.22` | `HdrWheels::default()`: `-6/-4/-2/+2/+4/+6`, `0.5` | Open (live 21-step ramp needed) |
 | Output DRT (`PAR-COL-DRT-1`) | DaVinci Tone Mapping | `OutputDrt::None` default (preserves 1.0 SDR white) | Open (live 21-step ramp needed) |
@@ -86,7 +86,7 @@ Verified from clean-room Resolve 21.1.1 captures (`docs/reference/_external/reso
 - **Tolerances preserved (`R-13`)**: `primaries_parity` (`1e-5`) and `curves_parity` (`1e-5`) were NOT weakened; Intel (`2.03e-5` / `6.07e-5`) and WARP (`2.38e-5`) transcendental rounding differences (`pow`/`exp2`/`sin`/`cos`) are reported honestly above.
 - **Intel iGPU `scope-bench` atomic contention**: SMPTE 75% bars funnel all 2M pixels into 7 bins per scope, hammering global `atomicAdd` on integrated GPUs (`35.6..43.4 ms` vs `0.84..0.93 ms` on RTX 5060). Workgroup-shared histogram privatization is noted as a future optimization.
 - **HR-03 test placement**: `VG-CLR-003`, `VG-CLR-005`, and M4-01/02/07/08/09/10/11 GPU parity tests live in `crates/umbra-app/tests/` because `umbra-gpu` has no `umbra-color` or `umbra-ffi` dependency.
-- **5 Photo goldens updated (`24b4419`)**: `contrast_0`, `gain_2`, `gamma_2`, `temp_1`, `tint_2` shifted by 1–2 bytes out of 49,152 by exactly 1 LSB after `primaries.rs` short-circuited redundant identity round-trips (`0b68d25`).
+- **5 Photo goldens updated (`24b4419`)**: `contrast_0`, `gain_2`, `gamma_2`, `temp_1`, `tint_2` shifted by 1–2 bytes out of 49,152 by exactly 1 LSB (`A-G-12`: pixel change originated from `1da37bd` prior to `24b4419`).
 - **`tools/ci.ps1` G3 watchdog (`0a45f76`)**: switched from a cumulative 600 s per-package timeout to a 600 s per-binary timeout (matching brief §14.2), since `umbra-app`'s 25 test binaries sum to >750 s (`media_hw_matrix` alone is `517.5 s`).
 - **Node `.cube` disk loading & local-tone blur**: explicitly gated (`Unsupported`) until M5-08 / M5-05.
 - **AMD (`ADR-0010`)**: closed marked **"not certified for AMD hardware, no test unit"**.

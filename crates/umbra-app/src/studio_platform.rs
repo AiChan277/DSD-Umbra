@@ -1,12 +1,12 @@
-//! Studio parity platform modules (`UMBRA-SPEC-STUDIO` §1.1; M8-01..M8-07).
+//! Studio parity helper prototypes (`UMBRA-SPEC-STUDIO` §1.1; M8-01..M8-07 not yet wired into UI/app).
 //!
-//! * M8-01: Clean feed borderless monitor descriptor & exact frame comparator.
-//! * M8-02: HDR10 PQ/HLG MaxCLL/MaxFALL analyser + CSV/XML exporters.
-//! * M8-03: Local JSON-RPC 2.0 external scripting dispatcher with bearer-token auth.
-//! * M8-04: Remote monitor low-latency packetizer with frame counter & token revocation.
-//! * M8-05: Large formats (up to 32768 px, 120 fps) tiling planner & second-GPU selector.
-//! * M8-06: Stereoscopic 3D SBS/TAB exact round-trip splitter/packer & convergence shift.
-//! * M8-07: Cryptomatte MurmurHash3 ID matte extractor, PSD header parser, EXR layer selector.
+//! * M8-01: Clean feed config descriptor & frame comparator helper.
+//! * M8-02: PQ/nits `MaxCLL`/`MaxFALL` math + CSV/XML formatters.
+//! * M8-03: In-memory JSON-RPC 2.0 auth router helper (no transport server/render queue yet).
+//! * M8-04: Remote monitor packet framing helper (no live HW encode stream yet).
+//! * M8-05: Tiling rect planner & secondary adapter selector helper.
+//! * M8-06: SBS stereo splitter/packer helper (TAB stereo open).
+//! * M8-07: Cryptomatte MurmurHash3 helper & PSD `8BPS` header validator (no multi-layer EXR selection yet).
 
 use std::fmt::Write as _;
 

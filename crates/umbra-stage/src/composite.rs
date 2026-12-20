@@ -3,7 +3,7 @@
 //! Evaluates all 29 `CompositeMode`s, Generators, Blur family, Colour, Transform/Crop/Resample,
 //! Masks (Rect, Ellipse, Polygon, B-Spline, Wand), Matte (M6-07), Tracking transforms,
 //! Warp (Grid, Displace), Particles (Emit/Force/Render), and `StageLayer`.
-//! 3D nodes (`Plane3D`, `Camera3D`, `Light3D`, `Render3D`) return explicit `Unsupported (M7-05)`.
+//! 3D nodes (`Plane3D`, `Camera3D`, `Light3D`, `Render3D`) landed partially in `M7-05` (`Render3D` uses a fixed cube; see `AUDIT-2026-12-20-report.md`).
 
 use std::collections::{BTreeMap, HashMap};
 

@@ -1,7 +1,7 @@
 # Milestone M3 Report — Edit page and playback
 
 - **Milestone**: M3 — Edit page and playback (Project Manager, settings, command catalog, Media/Cut/Edit/Photo pages, playback, A/V sync, composites, transitions, text, Inspector, interchange, retime, licence-gated camera formats, Cineon sequences)
-- **Status**: Done. All tasks (`M3-00a`..`M3-19`, `M3-PAR`) and gate rows pass on **NVIDIA**, **Intel** (DX12 and Vulkan) and **Microsoft WARP** (DX12). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15; recorded in `docs/STATUS.md`).
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A3-01`..`A3-15`, incl. unrendered source viewer, stubs in `commands.rs`, `timeline_view`, `panel_content`, `sync.rs` wall-clock check, `render_gpu.rs` `from_env`). **Not certified for AMD hardware, no test unit** (`ADR-0010`, R-15).
 - **Date**: 2026-12-20
 - **Machine**: Windows 11 x64, Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (`0x10DE:0x2D19`, driver `32.0.16.1771`), Intel(R) Graphics (`0x8086:0x7D67`, driver `32.0.101.6737`), Microsoft Basic Render Driver WARP (`0x1414:0x008C`). FFmpeg 9.1 LGPL build from vcpkg (`ADR-0005`).
 
@@ -51,7 +51,7 @@ All test binaries ran after `cargo clean` with regenerated `target/test-media/` 
 | 4 | `target\release\umbra-app.exe --av-sync-test --seconds 60` | Pass | `mode=device beeps=59 max_offset_ms=6.504 drift_ms_per_min=0.0000 underruns=0 device_clock_ppm=7.2 result=PASS` |
 | 5 | `target\release\umbra-app.exe --gui-smoke --offscreen --script tests/ui/edit_basic.rhai` | Pass | 8 pages visited, tear-off (`2` OS windows) + redock (`1` OS window), `Shift+6=Color`, `viewer_pick=ok`, `edit_basic: ok` on all 5 local adapter/backend pairs |
 | 6 | `umbra-app` test `interchange` | Pass | `interchange_reference_timelines_round_trip_through_files` ok (0.01 s); 5 unit tests in `umbra-core` ok |
-| 7 | M3-PAR checklist (section 7 below) | Pass with open items noted | Verified against RM21/ED20 and clean-room Resolve 21.1.1 survey captures; open runtime-only PAR items listed below |
+| 7 | M3-PAR checklist (section 7 below) | Pass with open items noted | Verified against RM21/EG20 and clean-room Resolve 21.1.1 survey captures; open runtime-only PAR items listed below |
 | V | Vendor matrix (R-15, ADR-0010) | Pass except AMD | AMD: **not certified for AMD hardware, no test unit** |
 
 ### Vendor matrix (R-15, GV-10, ADR-0010)
@@ -114,12 +114,12 @@ All test binaries ran after `cargo clean` with regenerated `target/test-media/` 
 
 ## 7. M3-PAR checklist
 
-Checked against the Resolve 21.1 Reference Manual [RM21], the Resolve 20 Editor's Guide [ED20],
+Checked against the Resolve 21.1 Reference Manual [RM21], the Resolve 20 Editor's Guide [EG20],
 the Resolve 20 Beginner's Guide, and clean-room Resolve 21.1.1 survey captures (`docs/reference/_external/resolve21-survey/` and `resolve21-detail/`).
 
 | Item | Resolve | Umbra before | Result |
 |---|---|---|---|
-| Page shortcuts | Shift+1 Project Manager, Shift+2 Media, Shift+3 Cut, Shift+4 Edit, Shift+5 Fusion, Shift+6 Color, Shift+7 Fairlight, Shift+8 Deliver, Shift+9 Project Settings [RM21 p.21, ED20] | same, except Shift+5 is Stage | Verified. Shift+5 stays a recorded deviation until Composite lands (M6-10, STATUS deviations). |
+| Page shortcuts | Shift+1 Project Manager, Shift+2 Media, Shift+3 Cut, Shift+4 Edit, Shift+5 Fusion, Shift+6 Color, Shift+7 Fairlight, Shift+8 Deliver, Shift+9 Project Settings [RM21 p.21, EG20] | same, except Shift+5 is Stage | Verified. Shift+5 stays a recorded deviation until Composite lands (M6-10, STATUS deviations). |
 | Photo page shortcut | none in Resolve 21 | none | Verified: no page key. |
 | Photo page keys | ratings 0 to 5, S good, X rejected, Ctrl+[ / ] rotate, Shift+[ / ] flip, Ctrl+R reset, Shift+R remove effects, Ctrl+Shift+R both, Shift+Space effects search, Up/Left next and Down/Right previous photo [RM21 p.580] | not bound | Implemented as `photo.*` commands; remove effects and effects search wait for M6-09. Rejected tag added to `PhotoSettings`. Menu location `PAR-PHO-3` (no dedicated Photo menu in `c03_photo_pool_context.png`). |
 | Fit to Fill | Shift+F11 [RM21 p.898] | Shift+F11 | Verified. |
@@ -131,7 +131,7 @@ the Resolve 20 Beginner's Guide, and clean-room Resolve 21.1.1 survey captures (
 | Select Clips Forward | Y on the current track, Option-Y on all tracks, from the clip under the playhead [RM21 p.889, p.900] | Alt+Y only in a test keymap, missed the clip under the playhead | Fixed: Y and Alt+Y, clip under the playhead included. Direction settled (RM18 p.694 was wrong). Backward (Ctrl+Y, Ctrl+Alt+Y) not implemented. |
 | Deselect All | Shift+Command-A deselects edit points too [RM21 p.902] | same since gate 5 tooling | Verified; PAR-EDT-9 closed. |
 | Zoom keys | Command-= / Command-- centred on the playhead, Shift+Z toggles fit and the previous zoom [RM21 p.852] | keys right, zoom kept the left edge, Shift+Z only fitted | Fixed: playhead stays in place, Shift+Z toggles. |
-| JKL shuttle | repeated L / J up to 64x, K+L / K+J one frame [ED20 p.53] | capped at 32x | Fixed: 64x. Opposite-key behaviour stays PAR-MED-2 (not documented). |
+| JKL shuttle | repeated L / J up to 64x, K+L / K+J one frame [EG20 p.53] | capped at 32x | Fixed: 64x. Opposite-key behaviour stays PAR-MED-2 (not documented). |
 | Other M3-00c keys | Option-V paste attributes, D enable, Command-R retime controls, P cinema viewer, Command-/ loop, Shift+Up/Down markers, Option-X clear In/Out, Command-\ split, N snapping, Command-Shift-L linked selection, E extend edit, A / T / B tools [RM21 p.612 to p.1218] | same | Verified. |
 
 Not checked against a running Resolve: composite modes on 0..1 inputs (M3-09) and the Ripple Delete

@@ -1,8 +1,8 @@
-//! Studio parity Edit/Media modules (`UMBRA-SPEC-STUDIO` §1.2; M8-08..M8-10).
+//! Studio parity Edit/Media helper prototypes (`UMBRA-SPEC-STUDIO` §1.2; M8-08..M8-10 open rebuild).
 //!
-//! * M8-08: Adaptive histogram + edge-change scene cut detector (20-shot test -> 19 cuts, 0 FP).
-//! * M8-09: SMPTE ST 2067 / ST 429 IMF/DCP CPL XML parser into timeline reel spans.
-//! * M8-10: Onset-strength + DP beat tracker (Ellis 2007) and beat-boundary music retimer.
+//! * M8-08: L1 RGB histogram scene cut helper (not wired into UI/timeline).
+//! * M8-09: Partial CPL XML parser helper (does not parse standard SMPTE ST 2067/429 element names yet).
+//! * M8-10: Onset/DP beat tracker helper (requires known BPM) & cue retimer.
 
 /// M8-08: Detect hard scene cuts via normalized L1 RGB histogram difference with adaptive threshold.
 #[must_use]

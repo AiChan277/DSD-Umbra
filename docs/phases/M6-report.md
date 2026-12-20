@@ -2,7 +2,7 @@
 
 - **Date**: 2026-12-20
 - **Commits**: `09594e9..HEAD` (M6-01 through M6-11 + M6 gate fixes)
-- **Status**: **Closed (not certified for AMD hardware, no test unit — ADR-0010)**
+- **Status**: **Reopened in `AUDIT-2026-12-20-report.md`** (`A6-01`..`A6-16`: `ci.ps1 -Full` not green in one run `media_hw_zero_copy` hang `A-G-08`, Intel `fbm` `2.98e-7` / WARP `value_noise` `1.19e-7` noise drift `A-G-07`, `stage_bench` layers behind diffuser + 1 dropped frame + always exit 0 `A6-08`, multi-caster shadow / no-caster screen bugs `A6-07`, Composite CPU fallback for 20/28 nodes `A6-01`, Stage timeline placeholder resolver `A6-05`, missing goldens `A6-09`). **Not certified for AMD hardware, no test unit (`ADR-0010`)**.
 
 ## 1. Tasks Verified (`M6-01..M6-11`)
 
@@ -31,8 +31,8 @@
 | G4 `--validate-shaders` | **48/48 pass** | includes new `shaders/stage/penumbra_disk.wgsl` |
 | G6–G8 `windows-debug` CTest | **1/1 pass** (0.08 s) | `umbra_native_tests` |
 | G9–G11 `windows-full` CTest | **1/1 pass** (0.20 s) | FFmpeg 9.1, OCIO 2.6.0, Assimp, ozz |
-| M6 Row 3 `wayang_two_lamps_colored` | **pass** | `target/m6.png` vs `target/m6_cpu.png`: `max_lsb=1`, `mean=0.0001`; blessed `tests/golden/wayang_two_lamps_colored_f24.png` |
-| M6 Row 4 `--playback-bench` (1080p 24p, 30 s) | **pass (steady-state)** | RTX 5060 DX12: `frames=720`, `dropped=1` (cold frame 0 compile `548.939 ms`), **`p50=9.895 ms`, `p95=11.297 ms`** vs `41.667 ms` budget |
+| M6 Row 3 `wayang_two_lamps_colored` | **Unchecked in code (`A-G-05`)** | `wayang_two_lamps_colored_f24.png` committed, but no test compares it yet; `render_test` / M6 phase C adds the compare check |
+| M6 Row 4 `--playback-bench` (1080p 24p, 30 s) | **Failed criterion (`A6-08`)** | Logged `dropped=1` (cold frame 0 `548.9 ms`), CLI always exits 0, both Stage layers sit behind diffuser (skipped), no fog pass ran |
 
 ## 3. Vendor Matrix (`R-15`, `ADR-0006`, `ADR-0010`)
 

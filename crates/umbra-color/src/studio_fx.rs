@@ -1,14 +1,8 @@
-//! Studio parity Resolve FX CPU reference library (`UMBRA-SPEC-STUDIO` §1.3; M8-11..M8-18).
+//! Studio parity Resolve FX CPU helper prototypes (`UMBRA-SPEC-STUDIO` §1.3; M8-11..M8-18 open rebuild).
 //!
-//! Covers:
-//! * M8-11: Temporal/spatial NR + flow motion blur.
-//! * M8-12: Brown-Conrady radial/tangential lens distortion correction & inverse solver.
-//! * M8-13: Colour/refine FX (Color Compressor, Stabilizer, Contrast Pop, Dehaze, False Color,
-//!   Gamut Mapping, Alpha Shrink/Grow, Sharpen Edges).
-//! * M8-15: Light & stylise FX (Halation, Pencil Sketch, Tilt-Shift, Film Grain, Texture Pop).
-//! * M8-16: Restoration FX (Dead Pixel Fixer, CA Removal, Deband, Deflicker, Temporal Median Dirt).
-//! * M8-17: Surface tracker deformable mesh warp error & procedural Camera Shake.
-//! * M8-18: VR 180 equirectangular projection & reframing.
+//! Covers partial math prototypes only (temporal NR, Brown-Conrady inverse solver, Contrast Pop,
+//! Dehaze, False Color, Film Grain luma helper, Dead Pixel Fixer, Deflicker, temporal dirt,
+//! VR 180 equirectangular projection); standalone WGSL kernels & UI remain M8 rebuild work.
 
 /// M8-11: Compute PSNR (dB) between clean reference and noisy/filtered RGB buffers.
 #[must_use]

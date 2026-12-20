@@ -95,7 +95,7 @@ repositories with pinned SHA-256, and their licence files are installed next to 
 
 * Original line icons on a 24 x 24 grid, 1.5 px stroke, round caps and joins, `currentColor` stroke so
   the theme colours them (`text` normal, `accent` active, `text_dim` disabled).
-* Page icons: `docs/design/icons/pages/page-{media,edit,stage,color,audio,deliver}.svg`.
+* Page icons: `docs/design/icons/pages/page-{media,photo,cut,edit,composite,stage,color,audio,deliver}.svg`.
 * Tool icons: `docs/design/icons/tools/*.svg`.
 * Third-party icon sets (for example Flaticon) MAY be used only with a licence that allows
   redistribution inside the application binary and source tree; the attribution goes to

@@ -6,7 +6,7 @@
 | Version | 1.0 |
 | Date | 2026-12-10 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Status | Normative. CPU reference implemented for optics, lens, atmosphere and noise (`umbra-stage`); shaders written and naga-validated; page implementation M6 (2.5D, optics, atmosphere, keying) and M7 (rigging, Flattened 3D) |
+| Status | Normative spec; live implementation status is tracked only in `docs/STATUS.md` (R-20) |
 | Extends | UMBRA-ARCH-001 (`docs/ARCHITECTURE.md`) |
 | Licence | DSD Umbra Source-Available, No-Derivatives, No-AI License v1.0 |
 
@@ -544,6 +544,6 @@ light (the most useful readout for shadow-theatre staging).
 | VG-STG-004 | Magnification: shadow width of a 10 cm puppet vs `10 * M` | 0.5 px | M6-04 |
 | VG-STG-005 | Exact disk vs Gaussian quality mode on the knife edge | 10-90 width within 5 % | M6-04 |
 | VG-STG-006 | Parallax: camera dolly of 10 cm moves layers at 100 and 400 cm by `f_px * 10 / z` | 0.25 px | M6-02 |
-| VG-STG-007 | Golden scenes via `umbra-app --render-test`: `wayang_single_lamp`, `wayang_two_lamps_colored`, `multiplane_dolly`, `fog_godrays`, `toon_glb` | 8-bit exact vs blessed, GPU vs CPU max 1 | M6, M7 |
+| VG-STG-007 | Golden scenes via `umbra-app --render-test`: `wayang_two_lamps_colored_f24.png` committed in `tests/golden/`; `wayang_single_lamp`, `multiplane_dolly`, `fog_godrays`, `toon_glb` still need golden fixtures generated and compared | 8-bit exact vs blessed, GPU vs CPU max 1 | M6, M7 |
 | VG-STG-008 | IK two-bone: end effector reaches reachable targets | 0.01 px | M7-03 |
 | VG-STG-009 | glTF sample models (Khronos `Fox`, `CesiumMan`) animate; joint palette vs reference poses | 1e-4 | M7-09 |

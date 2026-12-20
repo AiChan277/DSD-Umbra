@@ -1,8 +1,7 @@
-//! DCTL subset parser & WGSL translator (`UMBRA-SPEC-STUDIO` §1.3; M8-14).
+//! Experimental DCTL subset parser & WGSL translator prototype (`UMBRA-SPEC-STUDIO` §1.3; M8-14 open rebuild).
 //!
-//! Translates C-style `transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)`
-//! kernels (plus `make_float3`, `_mix`, `_powf`, `_clampf`, `_fmaxf`, `_fminf`, `_fabs`)
-//! into validated compute WGSL with line/column diagnostics on unsupported constructs.
+//! Prototype `transform(...)` translation to WGSL (no UI/timeline wiring; full helper & line/column
+//! diagnostics remain open in `M8-14`).
 
 /// Line/column diagnostic returned when a DCTL snippet cannot be translated.
 #[derive(Debug, Clone, PartialEq, Eq)]

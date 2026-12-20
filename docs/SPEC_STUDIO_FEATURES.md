@@ -6,7 +6,7 @@
 | Version | 1.0 |
 | Date | 2026-12-11 |
 | Owner / Licensor | Rachel (AiChan277) |
-| Status | Normative scope. Every feature that Blackmagic marks "Studio Version Only" in [RM18] or [NF20] is in Umbra's scope, implemented in M8 (classical image, audio and delivery features) and M9 (neural features). |
+| Status | Normative scope (`UMBRA-SPEC-STUDIO`); live implementation status is tracked only in `docs/STATUS.md` (R-20) |
 | Extends | UMBRA-ARCH-001, UMBRA-SPEC-COLOR, UMBRA-SPEC-EMAD |
 | Licence | DSD Umbra Source-Available, No-Derivatives, No-AI License v1.0 |
 
