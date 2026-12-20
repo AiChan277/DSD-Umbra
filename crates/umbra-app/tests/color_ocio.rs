@@ -279,7 +279,7 @@ fn m4_01_ocio_cpu_vs_baked_gpu_1m_samples() {
             // multiplied by UI's linear slope 10.444 is ~1.6e-4), check relative error <= 1e-4.
             let scale = cpu_v.abs().max(1.0);
             let ratio = err / scale;
-            if cpu_v >= 0.0 && cpu_v <= 1.5 {
+            if (0.0..=1.5).contains(&cpu_v) {
                 max_abs_in_range = max_abs_in_range.max(err);
             } else {
                 max_rel_ext = max_rel_ext.max(ratio);
