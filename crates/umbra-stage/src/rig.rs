@@ -625,3 +625,205 @@ mod deform_tests {
         assert!((pinned[0][0] - 3.0).abs() < 1e-5 && (pinned[0][1] - 4.0).abs() < 1e-5);
     }
 }
+
+/// Optional min/max joint rotation limits in degrees (`SPEC_STAGE_PAGE.md` §10.5; M7-03).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JointLimit {
+    pub bone_idx: u16,
+    pub min_deg: f32,
+    pub max_deg: f32,
+}
+
+/// Evaluate 2D Forward Kinematics bone world matrices given per-bone animated `(angle_deg, stretch)`.
+#[must_use]
+pub fn evaluate_fk(rig: &Rig2d, pose: &[(f32, f32)], limits: &[JointLimit]) -> Vec<glam::Mat3> {
+    let n = rig.bones.len();
+    let mut locals = Vec::with_capacity(n);
+    for (i, b) in rig.bones.iter().enumerate() {
+        let (mut ang, stretch) = pose.get(i).copied().unwrap_or((b.angle.value, b.stretch.value));
+        for lim in limits {
+            if lim.bone_idx as usize == i {
+                ang = ang.clamp(lim.min_deg, lim.max_deg);
+            }
+        }
+        locals.push(
+            glam::Mat3::from_translation(glam::Vec2::from_array(b.rest_pos))
+                * glam::Mat3::from_angle((b.rest_angle_deg + ang).to_radians())
+                * glam::Mat3::from_scale(glam::Vec2::new(stretch.max(0.01), 1.0)),
+        );
+    }
+    let mut worlds = vec![glam::Mat3::IDENTITY; n];
+    let mut done = vec![false; n];
+    for i in 0..n {
+        resolve_bone_world(i, &rig.bones, &locals, &mut worlds, &mut done, 0);
+    }
+    worlds
+}
+
+/// Analytic two-bone law-of-cosines IK solver (`SPEC_STAGE_PAGE.md` §10.4; `VG-STG-008`).
+/// Returns `(local_angle_a_rad, local_angle_b_rad)` relative to the root's parent frame.
+#[must_use]
+pub fn solve_two_bone_ik(
+    root: [f32; 2],
+    target: [f32; 2],
+    len_a: f32,
+    len_b: f32,
+    bend_positive: bool,
+) -> (f32, f32) {
+    let la = len_a.max(1e-4);
+    let lb = len_b.max(1e-4);
+    let dx = target[0] - root[0];
+    let dy = target[1] - root[1];
+    let max_reach = la + lb;
+    let min_reach = (la - lb).abs().max(1e-4);
+    let d = dx.hypot(dy).clamp(min_reach, max_reach);
+    let base_ang = dy.atan2(dx);
+    let cos_a = ((la * la + d * d - lb * lb) / (2.0 * la * d)).clamp(-1.0, 1.0);
+    let cos_b = ((la * la + lb * lb - d * d) / (2.0 * la * lb)).clamp(-1.0, 1.0);
+    let s = if bend_positive { 1.0_f32 } else { -1.0_f32 };
+    let a_ang = base_ang - s * cos_a.acos();
+    let b_ang = s * (std::f32::consts::PI - cos_b.acos());
+    (a_ang, b_ang)
+}
+
+/// FABRIK solver for arbitrary chains (`max_iters = 16`, `tolerance_px = 0.01`; `SPEC_STAGE 10.4`).
+#[must_use]
+pub fn solve_fabrik(
+    joints_init: &[[f32; 2]],
+    lengths: &[f32],
+    target: [f32; 2],
+    max_iters: usize,
+    tolerance_px: f32,
+) -> Vec<[f32; 2]> {
+    let n = joints_init.len();
+    if n < 2 || lengths.len() + 1 != n {
+        return joints_init.to_vec();
+    }
+    let mut pts = joints_init.to_vec();
+    let root = pts[0];
+    let total_len: f32 = lengths.iter().sum();
+    let dist_rt = (target[0] - root[0]).hypot(target[1] - root[1]);
+    if dist_rt >= total_len {
+        let inv = if dist_rt > 1e-6 { 1.0 / dist_rt } else { 0.0 };
+        let dir = [(target[0] - root[0]) * inv, (target[1] - root[1]) * inv];
+        for i in 0..lengths.len() {
+            pts[i + 1] = [pts[i][0] + dir[0] * lengths[i], pts[i][1] + dir[1] * lengths[i]];
+        }
+        return pts;
+    }
+
+    for _ in 0..max_iters.max(1) {
+        let end = pts[n - 1];
+        if (end[0] - target[0]).hypot(end[1] - target[1]) <= tolerance_px {
+            break;
+        }
+        // Backward pass (tip -> root).
+        pts[n - 1] = target;
+        for i in (0..(n - 1)).rev() {
+            let dx = pts[i][0] - pts[i + 1][0];
+            let dy = pts[i][1] - pts[i + 1][1];
+            let d = dx.hypot(dy).max(1e-6);
+            let t = lengths[i] / d;
+            pts[i] = [pts[i + 1][0] + dx * t, pts[i + 1][1] + dy * t];
+        }
+        // Forward pass (root -> tip).
+        pts[0] = root;
+        for i in 0..(n - 1) {
+            let dx = pts[i + 1][0] - pts[i][0];
+            let dy = pts[i + 1][1] - pts[i][1];
+            let d = dx.hypot(dy).max(1e-6);
+            let t = lengths[i] / d;
+            pts[i + 1] = [pts[i][0] + dx * t, pts[i][1] + dy * t];
+        }
+    }
+    pts
+}
+
+/// Interpolate FK and IK bone angles (`SPEC_STAGE 10.4`: blend angles, never positions).
+#[must_use]
+pub fn blend_fk_ik_angle_deg(fk_deg: f32, ik_deg: f32, blend: f32) -> f32 {
+    let t = blend.clamp(0.0, 1.0);
+    let mut delta = (ik_deg - fk_deg).rem_euclid(360.0);
+    if delta > 180.0 {
+        delta -= 360.0;
+    }
+    fk_deg + delta * t
+}
+
+/// Classic Wayang puppet arm template: upper arm + forearm + 2-bone IK chain (`SPEC_STAGE 10.5`).
+#[must_use]
+pub fn wayang_arm_rig_template() -> Rig2d {
+    use umbra_core::scene::{Anim, Bone2d, IkChain2d};
+    Rig2d {
+        vertices: vec![
+            [0.0, -5.0],
+            [40.0, -5.0],
+            [80.0, -5.0],
+            [80.0, 5.0],
+            [40.0, 5.0],
+            [0.0, 5.0],
+        ],
+        uvs: vec![[0.0; 2]; 6],
+        triangles: vec![[0, 1, 5], [1, 4, 5], [1, 2, 4], [2, 3, 4]],
+        bones: vec![
+            Bone2d {
+                name: "upper_arm".into(),
+                parent: None,
+                rest_pos: [0.0, 0.0],
+                rest_angle_deg: 0.0,
+                length: 40.0,
+                angle: Anim::fixed(0.0),
+                stretch: Anim::fixed(1.0),
+            },
+            Bone2d {
+                name: "forearm".into(),
+                parent: Some(0),
+                rest_pos: [40.0, 0.0],
+                rest_angle_deg: 0.0,
+                length: 40.0,
+                angle: Anim::fixed(0.0),
+                stretch: Anim::fixed(1.0),
+            },
+        ],
+        weights: vec![
+            [(0, 1.0), (1, 0.0), (0, 0.0), (0, 0.0)],
+            [(0, 0.5), (1, 0.5), (0, 0.0), (0, 0.0)],
+            [(1, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)],
+            [(1, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)],
+            [(0, 0.5), (1, 0.5), (0, 0.0), (0, 0.0)],
+            [(0, 1.0), (1, 0.0), (0, 0.0), (0, 0.0)],
+        ],
+        ik_chains: vec![IkChain2d {
+            name: "rod_ik".into(),
+            bones: vec![0, 1],
+            target: [Anim::fixed(56.0), Anim::fixed(24.0)],
+            bend_positive: true,
+            fk_ik_blend: Anim::fixed(1.0),
+        }],
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod ik_tests {
+    use super::*;
+
+    #[test]
+    fn vg_stg_008_two_bone_and_fabrik_reach_target_within_0_01_px() {
+        let (la, lb) = (40.0_f32, 30.0_f32);
+        for target in [[50.0_f32, 20.0], [25.0, -35.0], [60.0, 5.0]] {
+            let (a, b) = solve_two_bone_ik([0.0, 0.0], target, la, lb, true);
+            let ex = la * a.cos() + lb * (a + b).cos();
+            let ey = la * a.sin() + lb * (a + b).sin();
+            let err = (ex - target[0]).hypot(ey - target[1]);
+            assert!(err <= 0.01, "VG-STG-008 2-bone target={target:?} err={err}");
+        }
+
+        let init = [[0.0, 0.0], [20.0, 0.0], [40.0, 0.0], [60.0, 0.0]];
+        let lens = [20.0, 20.0, 20.0];
+        let target = [32.0, 28.0];
+        let solved = solve_fabrik(&init, &lens, target, 16, 0.01);
+        let err_f = (solved[3][0] - target[0]).hypot(solved[3][1] - target[1]);
+        assert!(err_f <= 0.01, "VG-STG-008 FABRIK err={err_f}");
+    }
+}

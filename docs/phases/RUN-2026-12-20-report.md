@@ -123,7 +123,9 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [~] M7-02 Mesh deform and weights - IMPLEMENTED (Accept: run at the M7 gate)
   - Changed: `crates/umbra-stage/src/rig.rs` (`WeightBrushMode`, `RigPin`, `bone_rest_matrices`, `normalize_influences`, `compute_auto_weights` inverse-distance `p=4` + 3 Laplacian smoothing passes, `paint_bone_weights`, `deform_mesh_lbs` + unit test for normalization, rest identity, brush, and pins).
   - What I thought: Kept 2D bone skinning strictly top-4 normalized influences with Laplacian smoothing over triangle adjacency so joints bend smoothly without creasing.
-- [ ] M7-03 Bones, FK and IK - NOT STARTED
+- [~] M7-03 Bones, FK and IK - IMPLEMENTED (Accept: run at the M7 gate)
+  - Changed: `crates/umbra-stage/src/rig.rs` (`JointLimit`, `evaluate_fk`, `solve_two_bone_ik` analytic law-of-cosines, `solve_fabrik` 16 iters `0.01 px`, `blend_fk_ik_angle_deg`, `wayang_arm_rig_template` + `VG-STG-008` unit tests).
+  - What I thought: Blended FK/IK strictly in shortest-arc angle space so chains never collapse mid-blend, and enforced joint angle limits inside `evaluate_fk`.
 - [ ] M7-04 Rig editor UI - NOT STARTED
 - [ ] M7-05 Flattened 3D renderer - NOT STARTED
 - [ ] M7-06 Toon shading and outlines - NOT STARTED
