@@ -544,8 +544,8 @@ Vibrance: `s = chroma magnitude sqrt(Cb^2 + Cr^2)`, `w = 1 - smoothstep(0, 0.25,
 ### 7.2 Log wheels
 
 Shader `log_wheels.wgsl`, model `LogWheels`. Controls: Shadow, Midtone, Highlight colour wheels and
-masters, Offset (shared with 7.1), Low Range (default **0.333**, PAR), High Range (default **0.550**,
-PAR), Contrast and Pivot (shared with Primaries; applied once, see 6.1.1).
+masters, Offset (shared with 7.1), Low Range (default **0.333**, confirmed in Resolve 21.1.1 capture `g05_color_primaries_log.png`), High Range (default **0.550**,
+confirmed in `g05_color_primaries_log.png`), Contrast and Pivot (shared with Primaries; applied once, see 6.1.1). Offset displays `25.00` neutral in both `g04_color_primaries_mode2.png` and `g05_color_primaries_log.png`.
 
 ```text
 ws = 1 - smoothstep(0, low_range, x)
@@ -563,6 +563,7 @@ log-encoded data (Resolve warns of solarisation on normalised images; Umbra does
 
 Shader `hdr_wheels.wgsl`, model `HdrWheels`. Zones Black, Dark, Shadow, Light, Highlight, Specular and
 Global [RM18 p.2956]. Default ranges in stops relative to the zone pivot (0 = 18 % grey): Black -6,
+Note `PAR-COL-HDR-1`: clean-room Resolve 21.1.1 capture `g06_color_hdr.png` displays Dark range `-1.50` / falloff `0.20`, Shadow `+1.00` / `0.22`, Light `-1.00` / `0.22`, Global Exp `0.00` Sat `1.00`. Live ramp measurement in a Resolve session is required to confirm whether Resolve displays zone thresholds relative to the adjacent zone or absolute EV before changing `HdrWheels::default()`.
 Dark -4, Shadow -2, Light +2, Highlight +4 (Resolve: "The Specular zone starts at 4 stops" is the
 Specular Min Range in Resolve 17+; Umbra uses Highlight +4, Specular +6 and M4-PAR-02 aligns these
 defaults with the Resolve 20 Zone graph), Specular +6; Falloff 0.5 stop for each zone.
@@ -745,8 +746,8 @@ Clip input LUT (source processing), node LUT (6.2), timeline output LUT, Color p
 
 ### 9.4 Interpolation
 
-3D LUTs use **tetrahedral** interpolation (Resolve default); trilinear is available per LUT as an
-option. Given the cube cell containing the input, with fractional parts `fr, fg, fb`, the tetrahedron
+3D LUTs use **tetrahedral** interpolation (Umbra default); trilinear is available per LUT as an
+option. Note `PAR-COL-LUT-1`: clean-room Resolve 21.1.1 capture `a3_project_settings_color_mgmt.png` shows `3D lookup table interpolation` defaulting to `Trilinear` (`Color science = DaVinci YRGB`, `Timeline/Output color space = Rec.709 (Scene)`). Umbra retains tetrahedral by default for higher chroma accuracy and exposes trilinear as an option. Given the cube cell containing the input, with fractional parts `fr, fg, fb`, the tetrahedron
 is chosen by the ordering of the fractions:
 
 | Condition | Vertices (c000 to c111) |
@@ -787,7 +788,7 @@ blocking operation).
 * **Versions**: each grade has local versions (`Grade::versions`), named, with "Default version"
   selection; switching versions is undoable.
 * **Copy grade**: middle-click on a thumbnail copies that clip's grade to the current clip;
-  "Apply Grade from One Clip Prior" (= key) and two prior (- key) as in Resolve (PAR).
+  "Apply Grade from One Clip Prior" (`Shift+=`, `PAR-COL-KEY-1`: confirmed in Resolve 21.1.1 `99_menu_color.png`) and two prior (`Shift+-`). Auto Color is `Alt+Shift+C`.
 * **Groups**: add clips to a group to enable Pre-Clip and Post-Clip grades.
 * **Shared nodes**: right-click "Save as Shared Node"; editing any instance updates all; lock to
   prevent edits [RM18 p.3137].

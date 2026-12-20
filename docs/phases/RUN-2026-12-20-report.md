@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Agent | Antigravity (Gemini Helium, XHigh) |
-| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:20 +07:00 |
-| Start commit / last commit | `3d26c7e` / `30f6a2c` (committing M4-11) |
+| Started / last update | 2026-12-20 07:11 +07:00 / 2026-12-20 08:21 +07:00 |
+| Start commit / last commit | `3d26c7e` / `21d5524` (committing M4-PAR-01..03) |
 | Machine | Intel Core Ultra 7 255HX, 31.4 GiB RAM; NVIDIA GeForce RTX 5060 Laptop GPU (driver `32.0.16.1771`), Intel(R) Graphics (driver `32.0.101.6737`), Microsoft WARP; no AMD test unit (ADR-0010) |
 | Final gate | in progress (starting M3 Verification Gate) |
 
@@ -48,9 +48,15 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 - [ ] M4-11 Color viewer tools - IMPLEMENTED (Accept: run at the M4 gate)
   - Changed: `crates/umbra-color/src/viewer_tools.rs` (`HighlightMode`, `WipeMode`, `WipeParams`, `apply_highlight_cpu`, `apply_wipe_cpu`, `apply_unmix_cpu`, `compose_split_screen_2x2` + unit tests), `crates/umbra-color/src/lib.rs`, `shaders/color/viewer_wipe.wgsl` (modes 0..6 + invert), `crates/umbra-ui/src/node_editor.rs` (`HighlightViewMode`, `WipeViewMode`, `SplitScreenViewMode`, `ColorViewerToolsState`, `draw_color_viewer_toolbar`; zero hex literals HR-07), `crates/umbra-ui/src/commands.rs` (activated `color.bypass_all`, `color.highlight`, `color.highlight_bw`, `color.split_wipe`; added `color.enhanced_viewer`, `color.unmix`), `assets/keymaps/davinci.toml` (`Alt+F` -> `color.enhanced_viewer`), `crates/umbra-ui/src/panels.rs` (`Panel::ColorViewer` toolbar), `crates/umbra-ui/src/shell.rs` (command handlers), `crates/umbra-app/tests/color_viewer_tools.rs` (GPU vs CPU `<= 1e-5` across all highlight modes and all 7 wipe modes x invert).
   - What I thought: Kept highlight and wipe strictly display-only outside the timeline render path (`SPEC_COLOR 12.3`). Wrote `viewer_wipe.wgsl` to mirror `apply_wipe_cpu` branch-for-branch including Box, Alpha, Difference, and Venetian Blinds. Kept `umbra-ui` free of `umbra-color` (HR-03) and zero hex literals (HR-07). Note: live GPU display compositing of still wipe / highlight in `gui.rs` hooks into M5-07 Gallery stills when stills exist on disk.
-- [ ] M4-PAR-01 Primaries and log parity - NOT STARTED
-- [ ] M4-PAR-02 HDR and tone mapping parity - NOT STARTED
-- [ ] M4-PAR-03 Colour management parity - NOT STARTED
+- [ ] M4-PAR-01 Primaries and log parity - PARTIAL (UI defaults verified in Resolve 21.1.1 captures; live dE2000 ramp open)
+  - Changed: `docs/SPEC_COLOR_PAGE.md` (confirmed `LogWheels` `0.333`/`0.550`, `Primaries` `Offset 25.00`, `Pivot 0.435`, `Sat 50.00`, `Hue 50.00`, `L. Mix 100.00`, `Preserve Luminance` default on via `g04`/`g05`/`g07`/`g09`; added `PAR-COL-KEY-1` `Shift+=` / `Shift+-` and `Auto Color Alt+Shift+C` from `99_menu_color.png`).
+  - What I thought: Recorded exact clean-room facts from the existing Resolve 21.1.1 captures without fabricating `dE2000` numbers. Live chart/ramp renders for Offset UI scale, contrast S-curve `k`, and overlapping soft-circle matte math need a Licensor/interactive Resolve session.
+- [ ] M4-PAR-02 HDR and tone mapping parity - PARTIAL (UI defaults recorded; live 21-step ramp open)
+  - Changed: `docs/SPEC_COLOR_PAGE.md` (`PAR-COL-HDR-1`: `g06_color_hdr.png` shows Dark `-1.50` / falloff `0.20`, Shadow `+1.00` / `0.22`, Light `-1.00` / `0.22`; kept `HdrWheels::default()` and `OutputDrt::None` `PAR-COL-DRT-1` pending live ramp).
+  - What I thought: Left `HdrWheels::default()` untouched rather than guessing whether Resolve displays relative vs absolute EV bounds; flagged cleanly for a live Resolve 21.1.1 21-step exposure ramp.
+- [ ] M4-PAR-03 Colour management parity - PARTIAL (Project Settings defaults verified; RCM charts open)
+  - Changed: `docs/SPEC_COLOR_PAGE.md` (`PAR-COL-LUT-1`: `a3_project_settings_color_mgmt.png` shows `3D lookup table interpolation = Trilinear`, `Color science = DaVinci YRGB`, `Timeline/Output = Rec.709 (Scene)`).
+  - What I thought: Kept tetrahedral LUT interpolation as Umbra's higher-accuracy default while explicitly documenting Resolve 21.1.1's `Trilinear` default. Camera-log RCM chart renders for `VG-CLR-PAR` need a live Resolve session.
 - [ ] M5-01 Color Warper - NOT STARTED
 - [ ] M5-02 Qualifier and Matte Finesse - NOT STARTED
 - [ ] M5-03 Power Windows - NOT STARTED
@@ -154,7 +160,8 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 5. Needs the Licensor
 
-(Pending items discovered during the run.)
+- **Live Resolve 21.1.1 parity captures (M3-PAR / M4-PAR-01..03)**: `PAR-PHO-3`, `PAR-EDT-2`, M3-09 blend-mode comparison, and `VG-CLR-PAR` (`dE2000`) reference renders (Offset scale, contrast S-curve `k`, soft-circle overlap, 21-step HDR/tone-map ramp for `PAR-COL-DRT-1` & `PAR-COL-HDR-1`, and RCM camera-log charts).
+- **AMD hardware test unit (`ADR-0010`)**: no AMD GPU is present on this workstation; milestones close marked `"not certified for AMD hardware, no test unit"`.
 
 ## 6. Milestone status
 
@@ -172,5 +179,6 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 
 ## 7. Next steps
 
-1. Complete M4-PAR-01..M4-PAR-03 (clean-room Resolve 21.1.1 captures + keymap + PAR items in `docs/SPEC_COLOR_PAGE.md`).
-2. Run the full M4 Verification Gate (`cargo clean`, `.\tools\ci.ps1 -Full`, all M4 rows + vendor matrix), update `docs/phases/M4-report.md`, `dist\latest\`, and push `main`.
+1. Run the full M4 Verification Gate (`cargo clean`, regenerate `target/test-media/`, `.\tools\ci.ps1 -Full`, all M4 gate rows + `umbra-app` parity tests + `--scope-bench --seconds 10` + `--gui-smoke --offscreen --script tests/ui/color_nodes.rhai` + vendor matrix).
+2. Fix any root-cause failures, tick verified M4 boxes in `TASKS.md`, update `docs/STATUS.md`, write `docs/phases/M4-report.md`, build release to `dist\latest\`, commit, and `git push origin main`.
+3. Begin M5 (`M5-01` Color Warper onward).
