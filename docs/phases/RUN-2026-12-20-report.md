@@ -221,7 +221,7 @@ Note: Current `main` is `3d26c7e` (`M1-01..M1-13`, `M2-01..M2-14`, `M3-00a..M3-1
 | M3 | 23 / 23 (M3-00a..M3-19, M3-PAR) | Done (`M3-report.md`) | NVIDIA, Intel, WARP ok (DX12 & Vulkan); AMD not certified, no test unit (ADR-0010) |
 | M4 | 11 / 14 (`M4-01..11` done; `M4-PAR-01..03` partial) | Done (`M4-report.md`, G0-G12 green, 337/337) | NVIDIA DX12/Vk pass; Intel/WARP transcendental drift + Intel iGPU scope atomics noted; AMD not certified, no test unit (ADR-0010) |
 | M5 | 9 / 9 | Done (`M5-report.md`, G0-G12 green, 358/358) | NVIDIA DX12/Vk & WARP 6/6; Intel DX12/Vk 5/6 (`color_warper` `1.52e-5`); `color_secondaries.rhai` 5/5; AMD not certified, no test unit (ADR-0010) |
-| M6 | 0 / 11 | not started | pending |
+| M6 | 11 / 11 | Done (`M6-report.md`, G0-G11 green, 9 pages live) | NVIDIA DX12/Vk 7/7 (`stage_bench` 7.9..9.9 ms); Intel DX12/Vk 6/7 (`fbm` 2.98e-7) & WARP 6/7 (`value_noise` 1.19e-7); AMD not certified, no test unit (ADR-0010) |
 | M7 | 0 / 18 | not started | pending |
 | M8 | 0 / 22 | not started | pending |
 | M9 | 0 / 16 | not started | pending |

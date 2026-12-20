@@ -286,7 +286,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         let mut dropped = 0usize;
         for f in 0..target_frames {
             let t0 = std::time::Instant::now();
-            let _ = renderer.render_frame_rgba32f(&file, f as i64, Some(base_dir))?;
+            renderer.render_frame_gpu_only(&file, f as i64, Some(base_dir))?;
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             if ms > budget_ms {
                 dropped += 1;

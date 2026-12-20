@@ -14,10 +14,10 @@ fn rand01(i: i32, seed: u32) -> f32 {
 fn value_noise(t: f32, seed: u32) -> f32 {
     let i = i32(floor(t));
     let f = t - floor(t);
-    let u = f * f * (3.0 - 2.0 * f);
+    let u = f * f * fma(-2.0, f, 3.0);
     let a = rand01(i, seed);
     let b = rand01(i + 1, seed);
-    return (a + (b - a) * u) * 2.0 - 1.0;
+    return fma(fma(b - a, u, a), 2.0, -1.0);
 }
 
 fn fbm(t: f32, octaves: u32, seed: u32) -> f32 {

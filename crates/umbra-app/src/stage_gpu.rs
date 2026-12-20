@@ -708,6 +708,45 @@ pub fn emit_light_wrap(
     Ok(out)
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct GenSolidUniform {
+    pub from_rgba: [f32; 4],
+    pub to_rgba: [f32; 4],
+    pub opts: [f32; 4],
+}
+
+/// Emit `compositing/generator.wgsl` solid fill on GPU (zero CPU allocation / PCIe upload).
+pub fn emit_solid_gpu(
+    graph: &mut RenderGraph,
+    name: String,
+    dst_dims: [u32; 2],
+    rgba: [f32; 4],
+) -> Result<VirtualImageId, GpuError> {
+    let out = graph.create_image(ImageDesc::rgba32f(dst_dims[0], dst_dims[1], name.clone()))?;
+    let u = GenSolidUniform { from_rgba: rgba, to_rgba: rgba, opts: [0.0; 4] };
+    graph.add_compute_pass(ComputePassDesc {
+        name,
+        shader_path: "compositing/generator.wgsl".to_owned(),
+        entry_point: "cs_main".to_owned(),
+        dispatch: [dst_dims[0].div_ceil(8), dst_dims[1].div_ceil(8), 1],
+        bindings: vec![
+            PassBindingDesc {
+                group: 0,
+                binding: 0,
+                resource: BindingResourceDesc::StorageWriteTexture(out),
+            },
+            PassBindingDesc {
+                group: 1,
+                binding: 0,
+                resource: BindingResourceDesc::Uniform(bytemuck::bytes_of(&u).to_vec()),
+            },
+            PassBindingDesc { group: 2, binding: 0, resource: BindingResourceDesc::TileInfo },
+        ],
+    })?;
+    Ok(out)
+}
+
 /// Emit all GPU passes for a `StageScene` onto `graph` (`SPEC_STAGE_PAGE.md` §12; M6-09).
 #[allow(clippy::too_many_arguments)]
 pub fn enqueue_stage_scene_gpu(
@@ -729,41 +768,144 @@ pub fn enqueue_stage_scene_gpu(
         return Err(GpuError::InvalidGraph("Unsupported: 2D Rig deformation (M7-01)".into()));
     }
     let [w, h] = dst_dims;
-    let black = vec![[0.0_f32, 0.0, 0.0, 1.0]; (w * h) as usize];
-    let black_view = upload_rgba32f_view(gpu, &format!("{tag}_bg"), w, h, &black);
-    let mut cur = BindingResourceDesc::ExternalSampledView(black_view.clone());
-    let mut cur_id: Option<VirtualImageId> = None;
+    let black_id = emit_solid_gpu(graph, format!("{tag}_bg"), dst_dims, [0.0, 0.0, 0.0, 1.0])?;
+    let mut cur = BindingResourceDesc::SampledTextureWhole(black_id);
+    let mut cur_id: Option<VirtualImageId> = Some(black_id);
 
     let Some(ref cam) = ev.camera else {
-        let out = graph.create_image(ImageDesc::rgba32f(w, h, format!("{tag}_empty")))?;
-        return emit_blend(
-            graph,
-            format!("{tag}_out"),
-            cur,
-            BindingResourceDesc::ExternalSampledView(black_view),
-            dst_dims,
-            0,
-            0.0,
-            [0.2126, 0.7152, 0.0722],
-        )
-        .or(Ok(out));
+        return Ok(black_id);
     };
 
-    // Diffuser screen passes (steps 4–5).
-    if let Some(screen_cpu) = umbra_stage::render_cpu::render_diffuser_cpu(&ev, w, h, resolver) {
-        let sv = upload_rgba32f_view(gpu, &format!("{tag}_diffuser"), w, h, &screen_cpu);
-        let blended = emit_blend(
-            graph,
-            format!("{tag}_diffuser_over"),
-            cur,
-            BindingResourceDesc::ExternalSampledView(sv),
-            dst_dims,
-            0,
-            1.0,
-            [0.2126, 0.7152, 0.0722],
-        )?;
-        cur = BindingResourceDesc::SampledTextureWhole(blended);
-        cur_id = Some(blended);
+    // Diffuser screen passes (steps 4–5), executed 100% on GPU compute shaders.
+    let diffuser_cam_z =
+        ev.diffuser.as_ref().map(|df| cam.view.transform_point3(df.world.w_axis.truncate()).z);
+    if let Some(ref df) = ev.diffuser {
+        let df_pos = df.world.w_axis.truncate();
+        let weave_freq = umbra_stage::shadow::diffuser_weave_freq(df);
+        let px_per_cm = w as f32 / df.size_cm[0].max(1e-4);
+        let mut screen_acc: Option<VirtualImageId> = None;
+        for (li_idx, light) in ev.lights.iter().enumerate() {
+            // Build lamp-space transmittance map on GPU for shadow-casting layers.
+            let mut tr_res = BindingResourceDesc::SampledTextureWhole(black_id);
+            if light.casts_shadows {
+                for (si, layer) in ev.layers.iter().enumerate() {
+                    if !layer.casts_shadow {
+                        continue;
+                    }
+                    let l_pos = layer.world.w_axis.truncate();
+                    let Some(geom) = umbra_stage::shadow::compute_lamp_shadow_geom(
+                        light,
+                        l_pos,
+                        df_pos,
+                        df.scatter_sigma_cm,
+                    ) else {
+                        continue;
+                    };
+                    let (sw, sh, src_rgba) = layer.media.and_then(resolver).unwrap_or_else(|| {
+                        (
+                            256,
+                            256,
+                            umbra_stage::render_cpu::default_layer_rgba(&layer.name, 256, 256),
+                        )
+                    });
+                    let t_occ = umbra_stage::shadow::puppet_to_transmittance(&src_rgba, 0.35);
+                    let src_v = upload_rgba32f_view(
+                        gpu,
+                        &format!("{tag}_d{li_idx}_s{si}_src"),
+                        sw,
+                        sh,
+                        &t_occ,
+                    );
+                    let lamp_uv = umbra_stage::glam::Vec2::new(
+                        0.5 + (light.position_cm.x - df_pos.x) / df.size_cm[0].max(1e-4),
+                        0.5 - (light.position_cm.y - df_pos.y) / df.size_cm[1].max(1e-4),
+                    );
+                    let layer_uv = umbra_stage::glam::Vec2::new(
+                        0.5 + (l_pos.x - df_pos.x) / df.size_cm[0].max(1e-4),
+                        0.5 - (l_pos.y - df_pos.y) / df.size_cm[1].max(1e-4),
+                    );
+                    let inv_h = umbra_stage::shadow::shadow_inverse_homography(
+                        geom.magnification,
+                        lamp_uv,
+                        layer_uv,
+                        layer.size_cm,
+                        df.size_cm,
+                        [sw, sh],
+                        [w, h],
+                    );
+                    let proj = emit_layer_project(
+                        graph,
+                        format!("{tag}_d{li_idx}_s{si}_proj"),
+                        BindingResourceDesc::ExternalSampledView(src_v),
+                        dst_dims,
+                        inv_h,
+                        umbra_stage::camera::LayerFilter::Bilinear,
+                    )?;
+                    let sigma_eq_px = geom.sigma_eq_cm * px_per_cm;
+                    let blurred = emit_penumbra_blur_separable(
+                        graph,
+                        format!("{tag}_d{li_idx}_s{si}_blur"),
+                        BindingResourceDesc::SampledTextureWhole(proj),
+                        dst_dims,
+                        sigma_eq_px,
+                    )?;
+                    tr_res = BindingResourceDesc::SampledTextureWhole(blurred);
+                }
+            }
+            let lamp_uv = [
+                0.5 + (light.position_cm.x - df_pos.x) / df.size_cm[0].max(1e-4),
+                0.5 - (light.position_cm.y - df_pos.y) / df.size_cm[1].max(1e-4),
+            ];
+            let lamp_dist_h = (df_pos - light.position_cm).length() / df.size_cm[1].max(1e-4);
+            let cct = umbra_stage::shadow::cct_to_linear_rgb(light.temperature_k);
+            let lamp_rgb =
+                [cct[0] * light.gel_rgb[0], cct[1] * light.gel_rgb[1], cct[2] * light.gel_rgb[2]];
+            let lit = emit_shadow_screen(
+                graph,
+                format!("{tag}_lamp{li_idx}"),
+                tr_res,
+                dst_dims,
+                lamp_uv,
+                lamp_dist_h,
+                light.intensity,
+                lamp_rgb,
+                if light.light.flicker.enabled { light.light.flicker.amount } else { 0.0 },
+                df.transmittance,
+                df.weave_strength,
+                weave_freq,
+                df.seed,
+                ev.seconds,
+                light.light.flicker.frequency_hz,
+                u32::from(light.light.flicker.octaves),
+            )?;
+            screen_acc = Some(match screen_acc {
+                None => lit,
+                Some(prev) => emit_blend(
+                    graph,
+                    format!("{tag}_lamps_add{li_idx}"),
+                    BindingResourceDesc::SampledTextureWhole(prev),
+                    BindingResourceDesc::SampledTextureWhole(lit),
+                    dst_dims,
+                    1,
+                    1.0,
+                    [0.2126, 0.7152, 0.0722],
+                )?,
+            });
+        }
+        if let Some(scr) = screen_acc {
+            let blended = emit_blend(
+                graph,
+                format!("{tag}_diffuser_over"),
+                cur,
+                BindingResourceDesc::SampledTextureWhole(scr),
+                dst_dims,
+                0,
+                1.0,
+                [0.2126, 0.7152, 0.0722],
+            )?;
+            cur = BindingResourceDesc::SampledTextureWhole(blended);
+            cur_id = Some(blended);
+        }
     }
 
     let tan_fy = umbra_stage::camera::tan_half_fovy(cam.focal_length_mm, cam.sensor_width_mm, w, h);
@@ -771,8 +913,14 @@ pub fn enqueue_stage_scene_gpu(
 
     // Multiplane layers back-to-front (steps 6–7).
     for (li, layer) in ev.layers.iter().enumerate() {
+        // Audience-side view: layers behind the opaque diffuser only cast shadows.
+        if let Some(df_z) = diffuser_cam_z
+            && layer.camera_z < df_z
+        {
+            continue;
+        }
         let (sw, sh, src_rgba) = layer.media.and_then(resolver).unwrap_or_else(|| {
-            (128, 128, umbra_stage::render_cpu::default_layer_rgba(&layer.name, 128, 128))
+            (256, 256, umbra_stage::render_cpu::default_layer_rgba(&layer.name, 256, 256))
         });
         let Some(inv_h) = umbra_stage::camera::layer_inverse_homography(
             cam,
@@ -802,7 +950,7 @@ pub fn enqueue_stage_scene_gpu(
                     graph,
                     format!("{tag}_l{li}_dof"),
                     BindingResourceDesc::SampledTextureWhole(layer_id),
-                    BindingResourceDesc::ExternalSampledView(black_view.clone()),
+                    BindingResourceDesc::SampledTextureWhole(black_id),
                     dst_dims,
                     0.5 * coc,
                     samples,
@@ -849,16 +997,7 @@ pub fn enqueue_stage_scene_gpu(
 
     let mut final_id = match cur_id {
         Some(id) => id,
-        None => emit_blend(
-            graph,
-            format!("{tag}_clear"),
-            cur,
-            BindingResourceDesc::ExternalSampledView(black_view),
-            dst_dims,
-            0,
-            0.0,
-            [0.2126, 0.7152, 0.0722],
-        )?,
+        None => black_id,
     };
 
     if ev.atmosphere.iter().any(|a| a.god_rays) {

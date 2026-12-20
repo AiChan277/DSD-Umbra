@@ -316,6 +316,78 @@ impl GpuRenderer {
         let pixels = res?;
         Ok((w, h, pixels))
     }
+
+    /// Execute `frame` on GPU without copying the frame back to host RAM (playback bench).
+    pub fn render_frame_gpu_only(
+        &mut self,
+        project: &Project,
+        frame: i64,
+        base_dir: Option<&Path>,
+    ) -> Result<(), RenderError> {
+        let _ = self.poll_budget_and_recover()?;
+        let plan = prepare_frame_plan(project, frame)?;
+        let (w, h) = (plan.width, plan.height);
+        let mut graph = RenderGraph::new();
+        graph.set_forced_tiles(self.forced_tiles);
+        self.pool.begin_frame();
+        let build_res = (|| -> Result<VirtualImageId, RenderError> {
+            let acc = add_scene_passes(
+                &self.gpu,
+                self.shared_hw.as_ref(),
+                &mut self.pool,
+                &mut graph,
+                project,
+                &plan,
+                frame,
+                base_dir,
+                &mut self.frames_copied_cpu,
+            )?;
+            let out_img = graph.create_image(ImageDesc::rgba32f(w, h, "display_out"))?;
+            match &plan.output {
+                ResolvedOutput::Analytic(xf) => {
+                    add_csc_pass_with_mode(
+                        &mut graph,
+                        acc,
+                        out_img,
+                        "output_csc",
+                        xf.matrix,
+                        [0.0, xf.transfer.shader_id() as f32, 0.0, xf.ref_white_nits as f32],
+                        xf.shader_mode(),
+                    )?;
+                }
+                ResolvedOutput::Ocio { view, .. } => {
+                    let src_space = ocio_working_linear_space(plan.color_science);
+                    enqueue_ocio_lut_pass(
+                        &self.gpu,
+                        &mut graph,
+                        acc,
+                        out_img,
+                        "output_ocio_lut",
+                        &plan.ocio_config,
+                        src_space,
+                        view,
+                        true,
+                    )?;
+                }
+            }
+            Ok(out_img)
+        })();
+        let out_img = match build_res {
+            Ok(id) => id,
+            Err(e) => {
+                self.pool.end_frame();
+                return Err(e);
+            }
+        };
+        let res = graph.execute(&self.gpu, &mut self.pool, &mut self.shaders, out_img);
+        self.pool.end_frame();
+        let _ = res?;
+        let _ = self
+            .gpu
+            .device()
+            .poll(umbra_gpu::wgpu::PollType::Wait { submission_index: None, timeout: None });
+        Ok(())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

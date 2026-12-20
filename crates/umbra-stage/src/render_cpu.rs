@@ -68,14 +68,29 @@ pub fn stage_cache_key(
 }
 
 /// Deterministic fallback source image when a Stage layer has `media: None`.
-/// Names starting with `"puppet"` or `"wayang"` rasterize the articulated wayang figure.
+/// Names starting with `"puppet"` or `"wayang"` rasterize the articulated wayang figure
+/// centered inside a `256x256` canvas (cached once via `OnceLock`).
 #[must_use]
 pub fn default_layer_rgba(name: &str, width: u32, height: u32) -> Vec<[f32; 4]> {
     let low = name.to_ascii_lowercase();
-    if (low.starts_with("puppet") || low.starts_with("wayang"))
-        && let Ok(px) = rasterize_puppet(&sample_wayang_puppet(), width, height)
-    {
-        return px;
+    if low.starts_with("puppet") || low.starts_with("wayang") {
+        static WAYANG_256: std::sync::OnceLock<Vec<[f32; 4]>> = std::sync::OnceLock::new();
+        let cached = WAYANG_256.get_or_init(|| {
+            rasterize_puppet(&sample_wayang_puppet(), 256, 256)
+                .unwrap_or_else(|_| vec![[0.0; 4]; 256 * 256])
+        });
+        if width == 256 && height == 256 {
+            return cached.clone();
+        }
+        let mut out = vec![[0.0_f32; 4]; (width * height) as usize];
+        for y in 0..height {
+            let sy = ((u64::from(y) * 256) / u64::from(height.max(1))) as usize;
+            for x in 0..width {
+                let sx = ((u64::from(x) * 256) / u64::from(width.max(1))) as usize;
+                out[(y * width + x) as usize] = cached[sy * 256 + sx];
+            }
+        }
+        return out;
     }
     let mut hash = 2_166_136_261_u32;
     for b in name.bytes() {
@@ -134,7 +149,7 @@ pub fn render_diffuser_cpu(
                 let (sw, sh, src_rgba) = layer
                     .media
                     .and_then(resolver)
-                    .unwrap_or_else(|| (128, 128, default_layer_rgba(&layer.name, 128, 128)));
+                    .unwrap_or_else(|| (256, 256, default_layer_rgba(&layer.name, 256, 256)));
                 let t_occ = puppet_to_transmittance(&src_rgba, 0.35);
                 let lamp_uv = Vec2::new(
                     0.5 + (light.position_cm.x - df_pos.x) / df.size_cm[0].max(1e-4),
@@ -325,6 +340,8 @@ pub fn render_stage_scene_cpu(
     };
 
     let mut frame_buf = vec![[0.0_f32, 0.0, 0.0, 1.0]; (out_w * out_h) as usize];
+    let diffuser_cam_z =
+        ev.diffuser.as_ref().map(|df| cam.view.transform_point3(df.world.w_axis.truncate()).z);
     if let Some(screen_img) = render_diffuser_cpu(&ev, out_w, out_h, resolver) {
         composite_over_cpu(&mut frame_buf, &screen_img, 1.0, CompositeMode::Normal);
     }
@@ -333,16 +350,22 @@ pub fn render_stage_scene_cpu(
     let atm = ev.atmosphere.first();
 
     for layer in &ev.layers {
+        // In audience-side shadow-theatre view, layers behind the opaque diffuser only cast shadows.
+        if let Some(df_z) = diffuser_cam_z
+            && layer.camera_z < df_z
+        {
+            continue;
+        }
         let Some(inv_h) =
-            layer_inverse_homography(cam, layer.world, layer.size_cm, 128, 128, out_w, out_h)
+            layer_inverse_homography(cam, layer.world, layer.size_cm, 256, 256, out_w, out_h)
         else {
             continue;
         };
         let (sw, sh, src_rgba) = layer
             .media
             .and_then(resolver)
-            .unwrap_or_else(|| (128, 128, default_layer_rgba(&layer.name, 128, 128)));
-        let inv_h_eff = if sw == 128 && sh == 128 {
+            .unwrap_or_else(|| (256, 256, default_layer_rgba(&layer.name, 256, 256)));
+        let inv_h_eff = if sw == 256 && sh == 256 {
             inv_h
         } else {
             layer_inverse_homography(cam, layer.world, layer.size_cm, sw, sh, out_w, out_h)
