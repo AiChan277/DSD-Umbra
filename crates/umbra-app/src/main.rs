@@ -1066,6 +1066,27 @@ fn validate_shaders(dir: &Path) -> anyhow::Result<ExitCode> {
     Ok(if failed == 0 && ok > 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
+fn mix_timeline_audio_or_exit(
+    project: &umbra_core::project::Project,
+    tl: &umbra_core::timeline::Timeline,
+    total_frames: i64,
+    base_dir: Option<&Path>,
+) -> anyhow::Result<Result<(Vec<f32>, usize), ExitCode>> {
+    match umbra_app::deliver_queue::mix_timeline_audio_interleaved_48k(
+        project,
+        tl,
+        total_frames,
+        base_dir,
+    ) {
+        Ok(mix) => Ok(Ok(mix)),
+        Err(e) if e.contains("Unsupported:") => {
+            eprintln!("unsupported: {e}");
+            Ok(Err(ExitCode::from(EXIT_UNSUPPORTED)))
+        }
+        Err(e) => Err(anyhow::anyhow!(e)),
+    }
+}
+
 fn run_headless_deliver(
     project_path: &Path,
     timeline_name: Option<&str>,
@@ -1093,13 +1114,10 @@ fn run_headless_deliver(
     let base_dir = project_path.parent();
 
     if preset.container == "wav" {
-        let (interleaved, _) = umbra_app::deliver_queue::mix_timeline_audio_interleaved_48k(
-            &project,
-            &tl,
-            total_frames,
-            base_dir,
-        )
-        .map_err(|e| anyhow::anyhow!(e))?;
+        let interleaved = match mix_timeline_audio_or_exit(&project, &tl, total_frames, base_dir)? {
+            Ok((samples, _)) => samples,
+            Err(exit) => return Ok(exit),
+        };
         umbra_app::deliver_queue::write_wav_pcm24_atomic(out, 48_000, 2, &interleaved)
             .map_err(|e| anyhow::anyhow!(e))?;
         println!("delivered {} (wav) -> {}", project_path.display(), out.display());
@@ -1208,13 +1226,10 @@ fn run_headless_deliver(
         .map_err(|e| anyhow::anyhow!(e))?;
     let audio_mix = if spec.audio_codec != umbra_ffi::AudioEncodeCodec::None {
         let (interleaved, total_samples) =
-            umbra_app::deliver_queue::mix_timeline_audio_interleaved_48k(
-                &project,
-                &tl,
-                total_frames,
-                base_dir,
-            )
-            .map_err(|e| anyhow::anyhow!(e))?;
+            match mix_timeline_audio_or_exit(&project, &tl, total_frames, base_dir)? {
+                Ok(mix) => mix,
+                Err(exit) => return Ok(exit),
+            };
         Some((umbra_app::deliver_queue::interleaved_stereo_to_planar(&interleaved), total_samples))
     } else {
         None

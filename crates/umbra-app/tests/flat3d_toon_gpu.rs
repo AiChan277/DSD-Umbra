@@ -166,10 +166,10 @@ fn ensure_khronos_glb(name: &str, url: &str, expected_sha256: &str) -> Result<Pa
 fn stage_vg_stg_009_gltf_fox_and_cesium_man_animate() {
     let info = umbra_ffi::model3d_backend_info();
     if !info.assimp_enabled || !info.ozz_enabled {
-        eprintln!(
-            "skipping VG-STG-009 glTF ozz check: assimp_enabled={}, ozz_enabled={}",
+        umbra_ffi::skip_unless_full_backends(&format!(
+            "VG-STG-009 glTF Assimp/ozz check (assimp_enabled={}, ozz_enabled={})",
             info.assimp_enabled, info.ozz_enabled
-        );
+        ));
         return;
     }
 

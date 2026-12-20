@@ -303,6 +303,7 @@ fn deliver_presets_all_ten_load_tokens_queue_and_encode() -> Result<(), String> 
     let _ = std::fs::remove_dir_all(&alt_png_dir);
 
     let ffmpeg_enabled = media_backend_info().ffmpeg_enabled;
+    let mut skipped_presets: Vec<String> = Vec::new();
 
     // 3. Render and verify EVERY one of the 10 built-in presets against the 5 s reference timeline.
     for p in &presets {
@@ -325,8 +326,9 @@ fn deliver_presets_all_ten_load_tokens_queue_and_encode() -> Result<(), String> 
             .output()
             .map_err(|e| format!("spawn deliver for {}: {e}", p.id))?;
 
-        if !ffmpeg_enabled && !matches!(p.container.as_str(), "wav" | "exr_seq" | "png_seq") {
+        if !ffmpeg_enabled && !matches!(p.container.as_str(), "exr_seq" | "png_seq") {
             assert_eq!(status.status.code(), Some(3), "preset {} without FFmpeg", p.id);
+            skipped_presets.push(p.id.clone());
             continue;
         }
         assert!(
@@ -494,6 +496,12 @@ fn deliver_presets_all_ten_load_tokens_queue_and_encode() -> Result<(), String> 
         }
     }
 
+    if !skipped_presets.is_empty() {
+        umbra_ffi::skip_unless_full_backends(&format!(
+            "VG-DLV-001 FFmpeg audio/muxed presets [{}] skipped (UMBRA_WITH_FFMPEG=OFF; verified tokens, RenderQueue, --timeline error/Alt, exr-half-seq, png-alpha-seq)",
+            skipped_presets.join(", ")
+        ));
+    }
     let _ = std::fs::remove_dir_all(&tmp);
     Ok(())
 }
